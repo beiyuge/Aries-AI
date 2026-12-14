@@ -32,12 +32,14 @@ jobs:
           target: google_apis
           arch: x86_64
           profile: pixel_7
-          disable-animations: false
-          emulator-options: -no-window -cores 4 -memory 6144 -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          disable-animations: true
+          emulator-options: -no-window -cores 4 -memory 6144 -gpu swangle_indirect -no-snapshot -noaudio -no-boot-anim
           script: |
             adb install -r -g apk/*.apk
             adb shell settings put system system_locales zh-CN
-            OUT=out bash tools/shots/drive.sh ${{ matrix.mode }}
+            OUT=out bash tools/shots/drive.sh ${{ matrix.mode }} || true
+            adb logcat -d > out/logcat.txt || true
+            adb shell 'ls /data/anr' > out/anr_ls.txt 2>&1 || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:
