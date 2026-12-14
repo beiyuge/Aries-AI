@@ -1,9 +1,8 @@
 name: Android CI
 
 on:
-  workflow_dispatch:
   push:
-    branches: [main, develop, pr57-test-pkg]
+    branches: [main, develop]
   pull_request:
     branches: [main, develop]
 

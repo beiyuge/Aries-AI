@@ -1,0 +1,38 @@
+name: Test package build
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [pr57-test-pkg]
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+      - uses: gradle/actions/setup-gradle@v4
+      - uses: android-actions/setup-android@v3
+      - name: SDK packages
+        run: sdkmanager "platforms;android-37.0" "build-tools;37.0.0" "ndk;28.2.13676358" "cmake;3.22.1"
+      - name: Fetch X-ASR model
+        run: |
+          MODEL_NAME="sherpa-onnx-x-asr-480ms-streaming-zipformer-transducer-zh-en-punct-int8-2026-06-05"
+          MODEL_DIR="app/src/main/assets/sherpa-models/$MODEL_NAME"
+          curl -sL --retry 3 --max-time 900 -o m.tar.bz2 "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/$MODEL_NAME.tar.bz2"
+          echo "fa5f63d618e5a01526e275a358bb7772e403f84808a4769fba52cffd8160bf74  m.tar.bz2" | sha256sum -c -
+          mkdir -p "$MODEL_DIR" x && tar xjf m.tar.bz2 -C x
+          cp x/$MODEL_NAME/{encoder.int8.onnx,decoder.onnx,joiner.int8.onnx,tokens.txt} "$MODEL_DIR/"
+          rm -rf x m.tar.bz2
+      - name: Build debug APK
+        run: chmod +x gradlew && ./gradlew assembleDebug --no-daemon --stacktrace
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aries-pr57-test-apk
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 7
