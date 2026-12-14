@@ -32,7 +32,7 @@ jobs:
           target: google_apis
           arch: x86_64
           profile: pixel_7
-          disable-animations: true
+          disable-animations: false
           emulator-options: -no-window -cores 4 -memory 6144 -gpu swangle_indirect -no-snapshot -noaudio -no-boot-anim
           script: |
             adb install -r -g apk/*.apk
