@@ -36,7 +36,7 @@ def lab(n):
         if t: return t
     return ''
 for n in r.iter('node'):
-    if n.get('clickable')=='true':
+    if n.get('clickable')=='true' and n.get('checkable')!='true' and not any(c.get('checkable')=='true' for c in n.iter('node')):
         t=lab(n)
         if t and t not in skip and t not in seen and len(t)<30: seen.append(t)
 print('\n'.join(seen))
