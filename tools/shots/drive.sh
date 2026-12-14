@@ -17,10 +17,31 @@ W=$(adb shell wm size | grep -o '[0-9]*x[0-9]*' | tail -1); SW=${W%x*}; SH=${W#*
 swipel() { adb shell input swipe $((SW*85/100)) $((SH/2)) $((SW*10/100)) $((SH/2)) 300; sleep 1.5; echo SWIPE_L >> "$LOG"; }
 swiper() { adb shell input swipe $((SW*10/100)) $((SH/2)) $((SW*85/100)) $((SH/2)) 300; sleep 1.5; echo SWIPE_R >> "$LOG"; }
 scrolld() { adb shell input swipe $((SW/2)) $((SH*75/100)) $((SW/2)) $((SH*25/100)) 400; sleep 1.2; }
-launch() { adb shell am force-stop $PKG; adb shell monkey -p $PKG -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1; sleep 20; dump; }
+launch() { adb shell am force-stop $PKG; adb shell monkey -p $PKG -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1; sleep 15; dump; }
 reset() { adb shell pm clear $PKG >/dev/null; }
 if [ "$MODE" = dark ]; then adb shell cmd uimode night yes; else adb shell cmd uimode night no; fi
 sleep 2
+# explore: tap every clickable labelled item on current screen one at a time, shot, back
+labels() { dump; python3 - "$OUT/cur.xml" <<'PY'
+import sys,xml.etree.ElementTree as E
+r=E.parse(sys.argv[1]).getroot()
+skip={'返回','历史对话','主页','设置','语音输入','附件'}
+seen=[]
+def lab(n):
+    t=n.get('text') or n.get('content-desc') or ''
+    if t: return t
+    for c in n.iter('node'):
+        t=c.get('text') or c.get('content-desc') or ''
+        if t: return t
+    return ''
+for n in r.iter('node'):
+    if n.get('clickable')=='true':
+        t=lab(n)
+        if t and t not in skip and t not in seen and len(t)<30: seen.append(t)
+print('\n'.join(seen))
+PY
+}
+explore() { local tag=$1; local list; list=$(labels); while IFS= read -r L; do [ -z "$L" ] && continue; tap "$L" || continue; shot "${tag}__${L//\//_}"; back; done <<< "$list"; }
 source "$(dirname "$0")/steps.sh"
 adb shell uiautomator dump /sdcard/w.xml >/dev/null 2>&1
 echo DONE >> "$LOG"
