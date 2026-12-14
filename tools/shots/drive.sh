@@ -41,7 +41,14 @@ for n in r.iter('node'):
 print('\n'.join(seen))
 PY
 }
-explore() { local tag=$1; local list; list=$(labels); while IFS= read -r L; do [ -z "$L" ] && continue; tap "$L" || continue; shot "${tag}__${L//\//_}"; back; done <<< "$list"; }
+sig() { python3 -c "
+import sys,xml.etree.ElementTree as E
+try: r=E.parse(sys.argv[1]).getroot(); print('|'.join((n.get('text') or '') for n in r.iter('node')))
+except Exception: print('ERR')" "$OUT/cur.xml" | md5sum; }
+ensure() { if ! adb shell dumpsys window | grep -E "mCurrentFocus|mFocusedApp" | grep -q "$PKG"; then echo "RELAUNCH" >> "$LOG"; adb shell monkey -p $PKG -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1; sleep 5; fi; }
+# ts <shotname> <label>: tap, shot, go back only if the tap changed the screen
+ts() { dump; local pre; pre=$(sig); tap "$2" || return 1; shot "$1"; local post; post=$(sig); if [ "$pre" != "$post" ]; then back; fi; ensure; return 0; }
+explore() { local tag=$1; local list; list=$(labels); while IFS= read -r L; do [ -z "$L" ] && continue; ts "${tag}__${L//\//_}" "$L"; done <<< "$list"; }
 source "$(dirname "$0")/steps.sh"
 adb shell uiautomator dump /sdcard/w.xml >/dev/null 2>&1
 echo DONE >> "$LOG"
