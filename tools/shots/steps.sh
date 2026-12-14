@@ -1,4 +1,4 @@
-if [ "$MODE" = light ]; then reset; launch; sleep 60; dump; adb shell am force-stop $PKG; fi
+warm
 # --- Onboarding ---
 reset; launch
 shot onboarding_1_welcome 3
@@ -6,15 +6,15 @@ tap "继续"; shot onboarding_2_agreement
 tap "我已阅读"; shot onboarding_2_agreement_checked 1
 tap "下一步"; shot onboarding_3_permission
 tap "稍后再说"; shot home_chat 3
-# --- Chat page controls ---
-ts chat_task_mode_on "任务模式"; tap "任务模式"
+CUR_TAB="主页"
+tap "任务模式" && { shot chat_task_mode_on 1; tap "任务模式"; }
 ts chat_model_picker "glm-4.6v-flash"
 ts chat_attachments "附件"
 ts chat_input_focused "让 Aries AI 帮你操作手机"
 # --- History page ---
-tap "历史对话"; shot history; explore history
+CUR_TAB="历史对话"; tap "历史对话"; shot history
 # --- Settings ---
-tap "设置"; shot settings 2
+CUR_TAB="设置"; tap "设置"; shot settings 2
 ts settings_account "Aries 账户"
 if tap "外观设置"; then shot appearance; explore appearance; back; ensure; fi
 tap "设置"

@@ -9,7 +9,11 @@ on:
 jobs:
   shots:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 80
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [light, dark]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -33,11 +37,10 @@ jobs:
           script: |
             adb install -r -g apk/*.apk
             adb shell settings put system system_locales zh-CN
-            OUT=out bash tools/shots/drive.sh light
-            OUT=out bash tools/shots/drive.sh dark
+            OUT=out bash tools/shots/drive.sh ${{ matrix.mode }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: aries-screens
+          name: aries-screens-${{ matrix.mode }}
           path: out
           retention-days: 7
