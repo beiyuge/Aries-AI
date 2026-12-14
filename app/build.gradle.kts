@@ -55,7 +55,7 @@ android {
     ndkVersion = "28.2.13676358"
 
     defaultConfig {
-        applicationId = "com.ai.phoneagent"
+        applicationId = "com.ai.phoneagent.test"
         minSdk = 30
         targetSdk = 36
         versionCode = 21
