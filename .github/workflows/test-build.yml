@@ -4,6 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches: [pr57-test-pkg]
+    paths-ignore: ['tools/**', '.github/workflows/screens.yml']
 
 jobs:
   build:

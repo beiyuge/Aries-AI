@@ -1,0 +1,43 @@
+name: UI screenshots
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [pr57-test-pkg]
+    paths: ['tools/shots/**', '.github/workflows/screens.yml']
+
+jobs:
+  shots:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: aries-pr57-test-apk
+          run-id: 49217695980
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: apk
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_7
+          disable-animations: false
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          script: |
+            adb install -r -g apk/*.apk
+            adb shell settings put system system_locales zh-CN
+            OUT=out bash tools/shots/drive.sh light
+            OUT=out bash tools/shots/drive.sh dark
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: aries-screens
+          path: out
+          retention-days: 7
