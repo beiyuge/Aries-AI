@@ -21,78 +21,11 @@ env:
   ANDROID_NDK: ndk;28.2.13676358
 
 jobs:
-  signing-check:
-    name: Check Android signing configuration
-    if: github.repository == 'beiyuge/Aries-AI' && github.event_name == 'push' && github.ref == 'refs/heads/xuanyu/flutter-rust-preview'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 2
-    permissions: {}
-    steps:
-      - name: Check only for the presence of known signing settings
-        # No checkout or actions. Only boolean flags are passed to the shell.
-        env:
-          HAS_PREVIEW: >-
-            ${{ secrets.ARIES_PREVIEW_KEYSTORE_BASE64 != '' || secrets.ARIES_PREVIEW_KEYSTORE != '' ||
-                secrets.ARIES_KEYSTORE_BASE64 != '' || secrets.ARIES_KEYSTORE != '' ||
-                secrets.ARIES_AI_KEYSTORE_BASE64 != '' || secrets.ARIES_AI_KEYSTORE != '' ||
-                secrets.PREVIEW_KEYSTORE_BASE64 != '' || secrets.PREVIEW_KEYSTORE != '' ||
-                secrets.PREVIEW_SIGNING_KEY != '' || secrets.PREVIEW_SIGNING_KEY_BASE64 != '' }}
-          HAS_DEBUG: >-
-            ${{ secrets.ANDROID_DEBUG_KEYSTORE_BASE64 != '' || secrets.ANDROID_DEBUG_KEYSTORE != '' ||
-                secrets.ANDROID_DEBUG_KEYSTORE_B64 != '' || secrets.DEBUG_KEYSTORE_BASE64 != '' ||
-                secrets.DEBUG_KEYSTORE != '' || secrets.DEBUG_KEYSTORE_B64 != '' ||
-                secrets.DEBUG_SIGNING_KEY != '' || secrets.DEBUG_JKS_BASE64 != '' ||
-                secrets.DEBUG_KEYSTORE_FILE != '' || secrets.DEBUG_KEYSTORE_FILE_BASE64 != '' }}
-          HAS_ANDROID: >-
-            ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' || secrets.ANDROID_KEYSTORE != '' ||
-                secrets.ANDROID_KEYSTORE_B64 != '' || secrets.ANDROID_KEYSTORE_FILE != '' ||
-                secrets.ANDROID_KEYSTORE_FILE_BASE64 != '' || secrets.ANDROID_SIGNING_KEY != '' ||
-                secrets.ANDROID_SIGNING_KEY_BASE64 != '' || secrets.ANDROID_SIGNING_KEYSTORE != '' ||
-                secrets.ANDROID_SIGNING_KEYSTORE_BASE64 != '' || secrets.ANDROID_JKS_BASE64 != '' }}
-          HAS_RELEASE: >-
-            ${{ secrets.RELEASE_KEYSTORE_BASE64 != '' || secrets.RELEASE_KEYSTORE != '' ||
-                secrets.RELEASE_KEYSTORE_B64 != '' || secrets.RELEASE_KEYSTORE_FILE_BASE64 != '' ||
-                secrets.RELEASE_KEYSTORE_FILE != '' || secrets.RELEASE_SIGNING_KEY != '' ||
-                secrets.RELEASE_SIGNING_KEY_BASE64 != '' || secrets.ANDROID_RELEASE_KEYSTORE_BASE64 != '' ||
-                secrets.ANDROID_RELEASE_KEYSTORE != '' || secrets.ANDROID_RELEASE_SIGNING_KEY != '' }}
-          HAS_KEYSTORE: >-
-            ${{ secrets.KEYSTORE_BASE64 != '' || secrets.KEYSTORE != '' ||
-                secrets.KEYSTORE_B64 != '' || secrets.KEYSTORE_FILE != '' ||
-                secrets.KEYSTORE_FILE_BASE64 != '' || secrets.KEY_STORE_BASE64 != '' ||
-                secrets.KEY_STORE != '' || secrets.KEY_STORE_FILE != '' ||
-                secrets.KEYSTORE_DATA != '' || secrets.BASE64_KEYSTORE != '' ||
-                secrets.KEYSTORE_BASE64_ENCODED != '' || secrets.ENCODED_KEYSTORE != '' ||
-                secrets.STORE_FILE_BASE64 != '' || secrets.STORE_FILE != '' }}
-          HAS_SIGNING: >-
-            ${{ secrets.SIGNING_KEY_BASE64 != '' || secrets.SIGNING_KEY != '' ||
-                secrets.SIGNING_KEYSTORE != '' || secrets.SIGNING_KEYSTORE_BASE64 != '' ||
-                secrets.SIGNING_KEY_STORE != '' || secrets.SIGNING_KEY_STORE_BASE64 != '' ||
-                secrets.APK_KEYSTORE_BASE64 != '' || secrets.APK_KEYSTORE != '' ||
-                secrets.APK_SIGNING_KEY != '' || secrets.APK_SIGNING_KEY_BASE64 != '' ||
-                secrets.APK_SIGNING_KEYSTORE != '' || secrets.UPLOAD_KEYSTORE_BASE64 != '' ||
-                secrets.UPLOAD_KEYSTORE != '' }}
-          HAS_CERTIFICATE: >-
-            ${{ secrets.JKS_BASE64 != '' || secrets.JKS_FILE_BASE64 != '' ||
-                secrets.JKS_FILE != '' || secrets.JKS != '' ||
-                secrets.KEYSTORE_JKS_BASE64 != '' || secrets.KEYSTORE_JKS != '' ||
-                secrets.ANDROID_JKS != '' || secrets.RELEASE_JKS_BASE64 != '' ||
-                secrets.SIGNING_CERTIFICATE != '' || secrets.ANDROID_SIGNING_CERTIFICATE != '' ||
-                secrets.APK_CERTIFICATE != '' || secrets.CERTIFICATE_BASE64 != '' ||
-                secrets.P12_BASE64 != '' }}
-          HAS_ALIAS: >-
-            ${{ secrets.KEY_ALIAS != '' || secrets.KEYSTORE_ALIAS != '' ||
-                secrets.KEYSTORE_KEY_ALIAS != '' || secrets.SIGNING_KEY_ALIAS != '' ||
-                secrets.ANDROID_KEY_ALIAS != '' || secrets.ANDROID_KEYSTORE_ALIAS != '' ||
-                secrets.ANDROID_SIGNING_KEY_ALIAS != '' || secrets.RELEASE_KEY_ALIAS != '' ||
-                secrets.DEBUG_KEY_ALIAS != '' || secrets.APK_KEY_ALIAS != '' }}
-        run: |
-          set -eu
-          printf 'Signing settings present (known names only)\n'
-          printf 'Preview %s, debug %s, Android %s, release %s\n' "$HAS_PREVIEW" "$HAS_DEBUG" "$HAS_ANDROID" "$HAS_RELEASE"
-          printf 'Keystore %s, signing %s, certificate %s, alias %s\n' "$HAS_KEYSTORE" "$HAS_SIGNING" "$HAS_CERTIFICATE" "$HAS_ALIAS"
-
   build:
-    name: Build APK
+    name: Build and test Android
+    outputs:
+      input_id: ${{ steps.staging.outputs.artifact-id }}
+      input_sha256: ${{ steps.preview.outputs.sha256 }}
     runs-on: ubuntu-24.04
     # Build the Flutter module and Rust libraries before the Android app.
     timeout-minutes: 60
@@ -102,6 +35,9 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+
+      - name: Test signing configuration without credentials
+        run: python3 -B -m unittest discover -s scripts -p 'test_*.py'
 
       - name: Set up Gradle daemon JDK 25 and Flutter JDK 17
         uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6
@@ -166,47 +102,21 @@ jobs:
       - name: Check Rust and Flutter, generate bridge, build both ABIs
         run: |
           export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
-          python3 scripts/build_android.py --check
+          bash .github/scripts/retry-gradle.sh python3 scripts/build_android.py --check
           git diff --exit-code -- flutter_module/lib/core/task_api.g.dart app/src/main/java/com/ai/phoneagent/automation/TaskApi.g.kt
 
       - name: Run unit tests and lint, build and verify APKs
         run: |
-          ./gradlew testDebugUnitTest assembleDebug :app:assembleDebugAndroidTest :app:assembleRelease lintDebug --no-daemon --max-workers=2 '-Dorg.gradle.jvmargs=-Xmx4g -Dfile.encoding=UTF-8' --stacktrace
+          bash .github/scripts/retry-gradle.sh ./gradlew testDebugUnitTest assembleDebug :app:assembleDebugAndroidTest :app:assembleRelease lintDebug --no-daemon --max-workers=2 '-Dorg.gradle.jvmargs=-Xmx4g -Dfile.encoding=UTF-8' --stacktrace
           python3 scripts/build_android.py --verify-apk app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/release/app-release-unsigned.apk
           "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --verbose app/build/outputs/apk/debug/app-debug.apk
 
-      - name: Require the original preview signer
-        if: github.repository == 'beiyuge/Aries-AI' && github.event_name == 'push' && github.ref == 'refs/heads/xuanyu/flutter-rust-preview'
-        env:
-          # SHA-256 of the verified signing certificate in Android CI #13 (9288b80).
-          ORIGINAL_CERT: '7fd515858f4d2e45f64b358d020ea3f0473738fb5223e7f4afbfd8f9099e1632'
-        run: |
-          set -euo pipefail
-          signer="$ANDROID_HOME/build-tools/37.0.0/apksigner"
-          cert_digest() {
-            "$signer" verify --print-certs "$1" | awk '/certificate SHA-256 digest:/ {print $NF}'
-          }
-          current=$(cert_digest app/build/outputs/apk/debug/app-debug.apk)
-          echo "Current debug signing certificate SHA-256 $current"
-          if [[ ! "$ORIGINAL_CERT" =~ ^[0-9a-f]{64}$ || "$ORIGINAL_CERT" != "$current" ]]; then
-            echo '::error::Debug signer does not match build 13. The original private keystore is required.'
-            exit 1
-          fi
-          keystore="${ANDROID_USER_HOME:-$HOME/.android}/debug.keystore"
-          test -s "$keystore"
-          "$signer" sign --ks "$keystore" --ks-key-alias androiddebugkey \
-            --ks-pass pass:android --key-pass pass:android \
-            --out Aries-AI-preview.apk app/build/outputs/apk/release/app-release-unsigned.apk
-          test "$(cert_digest Aries-AI-preview.apk)" = "$ORIGINAL_CERT"
-          python3 scripts/build_android.py --verify-apk Aries-AI-preview.apk
-
       - name: Verify precompiled Flutter and native speech libraries
-        if: github.repository == 'beiyuge/Aries-AI' && github.event_name == 'push' && github.ref == 'refs/heads/xuanyu/flutter-rust-preview'
         run: |
           python3 - <<'PY'
           from zipfile import ZipFile
 
-          with ZipFile("Aries-AI-preview.apk") as apk:
+          with ZipFile("app/build/outputs/apk/release/app-release-unsigned.apk") as apk:
               if "assets/flutter_assets/kernel_blob.bin" in apk.namelist():
                   raise SystemExit("Preview must use the precompiled Flutter module")
               for abi in ("arm64-v8a", "x86_64"):
@@ -217,25 +127,31 @@ jobs:
                       print(f"Verified {name}")
           PY
 
-      - name: Upload APK
-        id: apk
+      - name: Check whether the preview signer is configured
         if: github.repository == 'beiyuge/Aries-AI' && github.event_name == 'push' && github.ref == 'refs/heads/xuanyu/flutter-rust-preview'
+        id: preview
+        env:
+          CERT: ${{ vars.ARIES_PREVIEW_CERT_SHA256 }}
+        run: |
+          if [[ -z "$CERT" ]]; then
+            echo '::notice::No preview signing certificate configured. No installable APK will be published.'
+            echo '### 预览版尚未配置签名' >> "$GITHUB_STEP_SUMMARY"
+            echo '已完成构建和测试。请在持有签名文件的电脑上运行 `python scripts/configure_preview_signing.py`，本次未发布安装包。' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          [[ "$CERT" =~ ^[0-9a-f]{64}$ ]]
+          echo "sha256=$(sha256sum app/build/outputs/apk/release/app-release-unsigned.apk | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+
+      - name: Stage verified build for the isolated signing job
+        if: steps.preview.outputs.sha256 != ''
+        id: staging
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          archive: false
-          path: Aries-AI-preview.apk
+          name: unsigned-signing-input-${{ github.run_attempt }}
+          path: app/build/outputs/apk/release/app-release-unsigned.apk
           if-no-files-found: error
-          retention-days: 7
-
-      - name: Show APK download and checksum
-        if: github.repository == 'beiyuge/Aries-AI' && github.event_name == 'push' && github.ref == 'refs/heads/xuanyu/flutter-rust-preview'
-        env:
-          APK_URL: ${{ steps.apk.outputs.artifact-url }}
-        run: |
-          {
-            printf '### [Download Aries-AI-preview.apk](%s)\n\n' "$APK_URL"
-            printf 'SHA-256 `%s`\n' "$(sha256sum Aries-AI-preview.apk | cut -d ' ' -f 1)"
-          } >> "$GITHUB_STEP_SUMMARY"
+          compression-level: 0
+          retention-days: 1
 
       - name: Upload test reports
         if: ${{ always() }}
@@ -258,3 +174,78 @@ jobs:
             **/build/intermediates/lint*/**/*.xml
           if-no-files-found: ignore
           retention-days: 7
+
+  publish:
+    name: Sign and publish preview
+    needs: build
+    if: >-
+      github.repository == 'beiyuge/Aries-AI' && github.event_name == 'push' &&
+      github.ref == 'refs/heads/xuanyu/flutter-rust-preview' && needs.build.outputs.input_id != ''
+    environment: flutter-rust-preview
+    permissions: {}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Download the verified signing input
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build.outputs.input_id }}
+          path: input
+          merge-multiple: true
+
+      - name: Sign with the selected local certificate and verify the result
+        env:
+          INPUT_SHA256: ${{ needs.build.outputs.input_sha256 }}
+          EXPECTED_CERT: ${{ vars.ARIES_PREVIEW_CERT_SHA256 }}
+          STORE_BASE64: ${{ secrets.ARIES_PREVIEW_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ARIES_PREVIEW_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$EXPECTED_CERT" =~ ^[0-9a-f]{64}$ ]]
+          [[ "$INPUT_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          echo "$INPUT_SHA256  input/app-release-unsigned.apk" | sha256sum --check
+          if [[ -z "$STORE_BASE64" || -z "$STORE_PASSWORD" ]]; then
+            echo '::error::Missing signing secrets in the flutter-rust-preview environment.'
+            exit 1
+          fi
+
+          scratch=$(mktemp -d "$RUNNER_TEMP/aries-sign.XXXXXXXX")
+          trap 'rm -f "$scratch/preview.p12"; rmdir "$scratch"' EXIT
+          printf '%s' "$STORE_BASE64" | base64 --decode > "$scratch/preview.p12"
+          unset STORE_BASE64
+          actual=$(keytool -exportcert -keystore "$scratch/preview.p12" -storetype PKCS12 \
+            -storepass:env STORE_PASSWORD -alias aries-preview | sha256sum | cut -d' ' -f1)
+          if [[ "$actual" != "$EXPECTED_CERT" ]]; then
+            echo '::error::Signing certificate does not match the pinned preview certificate.'
+            exit 1
+          fi
+
+          signer=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)
+          "$signer" sign --ks "$scratch/preview.p12" --ks-type PKCS12 --ks-key-alias aries-preview \
+            --ks-pass env:STORE_PASSWORD --key-pass env:STORE_PASSWORD --v4-signing-enabled false \
+            --out Aries-AI-preview.apk input/app-release-unsigned.apk
+          unset STORE_PASSWORD
+          signed=$("$signer" verify --print-certs Aries-AI-preview.apk | awk '/certificate SHA-256 digest:/ {print $NF}' | sort -u)
+          test "$signed" = "$EXPECTED_CERT"
+          echo "Verified preview signing certificate SHA-256 $signed"
+
+      - name: Upload APK
+        id: apk
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          archive: false
+          path: Aries-AI-preview.apk
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Show APK download and checksums
+        env:
+          APK_URL: ${{ steps.apk.outputs.artifact-url }}
+          CERT: ${{ vars.ARIES_PREVIEW_CERT_SHA256 }}
+        run: |
+          {
+            printf '### [Download Aries-AI-preview.apk](%s)\n\n' "$APK_URL"
+            printf 'APK SHA-256 `%s`\n\n' "$(sha256sum Aries-AI-preview.apk | cut -d ' ' -f 1)"
+            printf 'Signing certificate SHA-256 `%s`\n' "$CERT"
+          } >> "$GITHUB_STEP_SUMMARY"

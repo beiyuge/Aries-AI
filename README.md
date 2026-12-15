@@ -84,7 +84,7 @@ Aries AI 是一个开源的 Android UI 自动化引擎，通过接入大语言�
 
 **系统要求**为 Android 11（API 30）及以上，支持 `arm64-v8a` 与 `x86_64`。本地 MNN 推理仅支持 ARM64。
 
-1. **安装预览版** 登录 GitHub，打开[本分支的 Android CI](https://github.com/beiyuge/Aries-AI/actions/workflows/ci.yml?query=branch%3Axuanyu%2Fflutter-rust-preview)，选择成功的构建，在摘要中下载 `Aries-AI-preview.apk`。构建产物保留 7 天。预览包使用预编译的 Flutter 模块和构建机临时测试签名，包名与原版相同。不同构建可能无法直接覆盖安装，切换前请先备份重要数据。
+1. **安装预览版** 登录 GitHub，打开[本分支的 Android CI](https://github.com/beiyuge/Aries-AI/actions/workflows/ci.yml?query=branch%3Axuanyu%2Fflutter-rust-preview)。签名作业通过后，可以在摘要下载 `Aries-AI-preview.apk`，产物保留 7 天。预览包使用预编译的 Flutter 模块。首次发布需由维护者[配置固定签名](Aries-site/docs/开发规范与工具/构建脚本与工具链.md#配置预览签名)。未配置时只构建和测试。第 13 次构建使用临时签名，只有相同证书才能覆盖安装，请保留旧版和重要数据。
 2. **试用单次闹钟** 在首页直接输入「定个闹钟」，填入 `0730`，核对日期和时间后点「设置闹钟」。也可以先输入「定个早上七点半的闹钟」，再确认预填时间。有可用的悬浮窗时可在卡片上操作，否则使用应用内对话框。这个流程无需模型、无障碍或 Shizuku。系统时钟是否实际保存了闹钟，请在时钟应用中核实。
 3. **使用跨应用自动化** 在「设置 → 模型与 API」配置可用模型，再到「设置 → 自动化设置 → 自动化控制中心」检查无障碍连接。希望在后台完成任务时，还需要连接并授权 [Shizuku](https://shizuku.rikka.app/)。按需授予悬浮窗、麦克风或通知权限。
 
