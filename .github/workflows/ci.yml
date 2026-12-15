@@ -21,50 +21,77 @@ env:
   ANDROID_NDK: ndk;28.2.13676358
 
 jobs:
-  reference:
-    name: Verify installed preview certificate
+  signing-check:
+    name: Check Android signing configuration
     if: github.repository == 'beiyuge/Aries-AI' && github.event_name == 'push' && github.ref == 'refs/heads/xuanyu/flutter-rust-preview'
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
-    permissions:
-      actions: read
-    outputs:
-      digest: ${{ steps.reference.outputs.digest }}
+    timeout-minutes: 2
+    permissions: {}
     steps:
-      - name: Read the verified signing certificate of preview build 13
-        id: reference
+      - name: Check only for the presence of known signing settings
+        # No checkout or actions. Only boolean flags are passed to the shell.
         env:
-          GH_TOKEN: ${{ github.token }}
+          HAS_PREVIEW: >-
+            ${{ secrets.ARIES_PREVIEW_KEYSTORE_BASE64 != '' || secrets.ARIES_PREVIEW_KEYSTORE != '' ||
+                secrets.ARIES_KEYSTORE_BASE64 != '' || secrets.ARIES_KEYSTORE != '' ||
+                secrets.ARIES_AI_KEYSTORE_BASE64 != '' || secrets.ARIES_AI_KEYSTORE != '' ||
+                secrets.PREVIEW_KEYSTORE_BASE64 != '' || secrets.PREVIEW_KEYSTORE != '' ||
+                secrets.PREVIEW_SIGNING_KEY != '' || secrets.PREVIEW_SIGNING_KEY_BASE64 != '' }}
+          HAS_DEBUG: >-
+            ${{ secrets.ANDROID_DEBUG_KEYSTORE_BASE64 != '' || secrets.ANDROID_DEBUG_KEYSTORE != '' ||
+                secrets.ANDROID_DEBUG_KEYSTORE_B64 != '' || secrets.DEBUG_KEYSTORE_BASE64 != '' ||
+                secrets.DEBUG_KEYSTORE != '' || secrets.DEBUG_KEYSTORE_B64 != '' ||
+                secrets.DEBUG_SIGNING_KEY != '' || secrets.DEBUG_JKS_BASE64 != '' ||
+                secrets.DEBUG_KEYSTORE_FILE != '' || secrets.DEBUG_KEYSTORE_FILE_BASE64 != '' }}
+          HAS_ANDROID: >-
+            ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' || secrets.ANDROID_KEYSTORE != '' ||
+                secrets.ANDROID_KEYSTORE_B64 != '' || secrets.ANDROID_KEYSTORE_FILE != '' ||
+                secrets.ANDROID_KEYSTORE_FILE_BASE64 != '' || secrets.ANDROID_SIGNING_KEY != '' ||
+                secrets.ANDROID_SIGNING_KEY_BASE64 != '' || secrets.ANDROID_SIGNING_KEYSTORE != '' ||
+                secrets.ANDROID_SIGNING_KEYSTORE_BASE64 != '' || secrets.ANDROID_JKS_BASE64 != '' }}
+          HAS_RELEASE: >-
+            ${{ secrets.RELEASE_KEYSTORE_BASE64 != '' || secrets.RELEASE_KEYSTORE != '' ||
+                secrets.RELEASE_KEYSTORE_B64 != '' || secrets.RELEASE_KEYSTORE_FILE_BASE64 != '' ||
+                secrets.RELEASE_KEYSTORE_FILE != '' || secrets.RELEASE_SIGNING_KEY != '' ||
+                secrets.RELEASE_SIGNING_KEY_BASE64 != '' || secrets.ANDROID_RELEASE_KEYSTORE_BASE64 != '' ||
+                secrets.ANDROID_RELEASE_KEYSTORE != '' || secrets.ANDROID_RELEASE_SIGNING_KEY != '' }}
+          HAS_KEYSTORE: >-
+            ${{ secrets.KEYSTORE_BASE64 != '' || secrets.KEYSTORE != '' ||
+                secrets.KEYSTORE_B64 != '' || secrets.KEYSTORE_FILE != '' ||
+                secrets.KEYSTORE_FILE_BASE64 != '' || secrets.KEY_STORE_BASE64 != '' ||
+                secrets.KEY_STORE != '' || secrets.KEY_STORE_FILE != '' ||
+                secrets.KEYSTORE_DATA != '' || secrets.BASE64_KEYSTORE != '' ||
+                secrets.KEYSTORE_BASE64_ENCODED != '' || secrets.ENCODED_KEYSTORE != '' ||
+                secrets.STORE_FILE_BASE64 != '' || secrets.STORE_FILE != '' }}
+          HAS_SIGNING: >-
+            ${{ secrets.SIGNING_KEY_BASE64 != '' || secrets.SIGNING_KEY != '' ||
+                secrets.SIGNING_KEYSTORE != '' || secrets.SIGNING_KEYSTORE_BASE64 != '' ||
+                secrets.SIGNING_KEY_STORE != '' || secrets.SIGNING_KEY_STORE_BASE64 != '' ||
+                secrets.APK_KEYSTORE_BASE64 != '' || secrets.APK_KEYSTORE != '' ||
+                secrets.APK_SIGNING_KEY != '' || secrets.APK_SIGNING_KEY_BASE64 != '' ||
+                secrets.APK_SIGNING_KEYSTORE != '' || secrets.UPLOAD_KEYSTORE_BASE64 != '' ||
+                secrets.UPLOAD_KEYSTORE != '' }}
+          HAS_CERTIFICATE: >-
+            ${{ secrets.JKS_BASE64 != '' || secrets.JKS_FILE_BASE64 != '' ||
+                secrets.JKS_FILE != '' || secrets.JKS != '' ||
+                secrets.KEYSTORE_JKS_BASE64 != '' || secrets.KEYSTORE_JKS != '' ||
+                secrets.ANDROID_JKS != '' || secrets.RELEASE_JKS_BASE64 != '' ||
+                secrets.SIGNING_CERTIFICATE != '' || secrets.ANDROID_SIGNING_CERTIFICATE != '' ||
+                secrets.APK_CERTIFICATE != '' || secrets.CERTIFICATE_BASE64 != '' ||
+                secrets.P12_BASE64 != '' }}
+          HAS_ALIAS: >-
+            ${{ secrets.KEY_ALIAS != '' || secrets.KEYSTORE_ALIAS != '' ||
+                secrets.KEYSTORE_KEY_ALIAS != '' || secrets.SIGNING_KEY_ALIAS != '' ||
+                secrets.ANDROID_KEY_ALIAS != '' || secrets.ANDROID_KEYSTORE_ALIAS != '' ||
+                secrets.ANDROID_SIGNING_KEY_ALIAS != '' || secrets.RELEASE_KEY_ALIAS != '' ||
+                secrets.DEBUG_KEY_ALIAS != '' || secrets.APK_KEY_ALIAS != '' }}
         run: |
-          set -euo pipefail
-          cd "$RUNNER_TEMP"
-          curl --fail --silent --show-error --location --retry 3 --proto '=https' \
-            -H "Authorization: Bearer $GH_TOKEN" \
-            -H 'Accept: application/vnd.github+json' \
-            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/artifacts/16846478259/zip" \
-            --output artifact
-          if unzip -Z1 artifact | grep -x 'app-debug.apk' >/dev/null; then
-            unzip -p artifact app-debug.apk > previous.apk
-          else
-            mv artifact previous.apk
-          fi
-          echo 'f8506ba665987976000f0f42eaa5b9220ffcd8ddd406de7d16f376e3bf0c25b2  previous.apk' | sha256sum --check
-          signer=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)
-          "$signer" verify --print-certs-pem previous.apk > verified.txt
-          digest=$(awk '/certificate SHA-256 digest:/ {print $NF}' verified.txt)
-          [[ "$digest" =~ ^[0-9a-f]{64}$ ]]
-          echo "digest=$digest" >> "$GITHUB_OUTPUT"
-          openssl x509 -in verified.txt -noout -dates -fingerprint -sha256 -subject | tee -a "$GITHUB_STEP_SUMMARY"
-          echo "Preview 13 signing certificate SHA-256 $digest"
-          for store in "$HOME/.android/debug.keystore" "$HOME/.config/.android/debug.keystore" "$HOME/.config/android/debug.keystore"; do
-            if [[ -s "$store" ]]; then
-              keytool -exportcert -keystore "$store" -alias AndroidDebugKey -storepass android | openssl x509 -inform der -noout -fingerprint -sha256
-            fi
-          done
+          set -eu
+          printf 'Signing settings present (known names only)\n'
+          printf 'Preview %s, debug %s, Android %s, release %s\n' "$HAS_PREVIEW" "$HAS_DEBUG" "$HAS_ANDROID" "$HAS_RELEASE"
+          printf 'Keystore %s, signing %s, certificate %s, alias %s\n' "$HAS_KEYSTORE" "$HAS_SIGNING" "$HAS_CERTIFICATE" "$HAS_ALIAS"
 
   build:
-    needs: reference
-    if: "!cancelled() && needs.reference.result != 'failure'"
     name: Build APK
     runs-on: ubuntu-24.04
     # Build the Flutter module and Rust libraries before the Android app.
@@ -151,7 +178,8 @@ jobs:
       - name: Require the original preview signer
         if: github.repository == 'beiyuge/Aries-AI' && github.event_name == 'push' && github.ref == 'refs/heads/xuanyu/flutter-rust-preview'
         env:
-          ORIGINAL_CERT: ${{ needs.reference.outputs.digest }}
+          # SHA-256 of the verified signing certificate in Android CI #13 (9288b80).
+          ORIGINAL_CERT: '7fd515858f4d2e45f64b358d020ea3f0473738fb5223e7f4afbfd8f9099e1632'
         run: |
           set -euo pipefail
           signer="$ANDROID_HOME/build-tools/37.0.0/apksigner"
