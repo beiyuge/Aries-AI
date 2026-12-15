@@ -29,6 +29,9 @@ class AutomationResultsRepository(
         val startedAt = longPreferencesKey("started_at")
         val status = stringPreferencesKey("status")
         val lastLog = stringPreferencesKey("last_log")
+        val preview = booleanPreferencesKey("rust_preview")
+        val mode = stringPreferencesKey("preview_mode")
+        val level = stringPreferencesKey("preview_level")
     }
 
     val lastResultSuccessFlow: Flow<Boolean> =
@@ -122,8 +125,14 @@ class AutomationResultsRepository(
         goal: String = "",
         startedAt: Long = 0L,
         status: String = if (success) "SUCCEEDED" else "FAILED",
+        preview: Boolean = false,
+        mode: String = "",
+        level: String = "",
     ) {
         context.automationResultsDataStore.edit { prefs ->
+            prefs[Keys.preview] = preview
+            prefs[Keys.mode] = mode
+            prefs[Keys.level] = level
             prefs[Keys.runId] = runId
             prefs[Keys.goal] = goal
             prefs[Keys.startedAt] = startedAt
@@ -134,6 +143,18 @@ class AutomationResultsRepository(
             prefs[Keys.lastResultTime] = time
             prefs[Keys.lastLog] = log
         }
+    }
+
+    /** A persisted RUNNING marker is never a replayable command. Only the application runtime calls this on creation. */
+    suspend fun recoverInterruptedPreview(): LastResult {
+        val restored = context.automationResultsDataStore.edit { prefs ->
+            if (prefs[Keys.preview] == true && prefs[Keys.status] == "RUNNING") {
+                prefs[Keys.status] = "INTERRUPTED"
+                prefs[Keys.lastResultMessage] = context.getString(com.ai.phoneagent.R.string.preview_interrupted)
+                prefs[Keys.lastResultSuccess] = false
+            }
+        }
+        return decode(restored)
     }
 
     suspend fun clearAll() {
@@ -153,6 +174,9 @@ class AutomationResultsRepository(
         val goal: String = "",
         val startedAt: Long = 0L,
         val status: String = if (success) "SUCCEEDED" else "FAILED",
+        val preview: Boolean = false,
+        val mode: String = "",
+        val level: String = "",
     ) {
         fun matchesRun(id: String): Boolean = id.isNotBlank() && runId == id
     }
@@ -165,6 +189,9 @@ class AutomationResultsRepository(
         time = prefs[Keys.lastResultTime] ?: 0L,
         log = prefs[Keys.lastLog].orEmpty(),
         runId = prefs[Keys.runId].orEmpty(),
+        preview = prefs[Keys.preview] ?: false,
+        mode = prefs[Keys.mode].orEmpty(),
+        level = prefs[Keys.level].orEmpty(),
         goal = prefs[Keys.goal].orEmpty(),
         startedAt = prefs[Keys.startedAt] ?: 0L,
         status = prefs[Keys.status] ?: if (prefs[Keys.lastResultSuccess] == true) "SUCCEEDED" else "FAILED",

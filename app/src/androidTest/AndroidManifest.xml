@@ -1,0 +1,25 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <!-- A real, separate target keeps the application self-interaction guard enabled. -->
+        <activity
+            android:name="com.ai.phoneagent.automation.ChannelFixtureActivity"
+            android:allowEmbedded="true"
+            android:excludeFromRecents="true"
+            android:documentLaunchMode="always"
+            android:exported="true"
+            android:permission="com.ai.phoneagent.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
+            android:theme="@android:style/Theme.Material.Light.NoActionBar" />
+        <!-- Exercise the same virtual display launch as a real application. Only a shell with
+             existing diagnostic privileges can start the test alias. It requests no grant. -->
+        <activity-alias
+            android:name="com.ai.phoneagent.automation.VirtualFixture"
+            android:exported="true"
+            android:permission="android.permission.DUMP"
+            android:targetActivity="com.ai.phoneagent.automation.ChannelFixtureActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.INFO" />
+            </intent-filter>
+        </activity-alias>
+    </application>
+</manifest>

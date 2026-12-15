@@ -86,6 +86,7 @@ fun AutomationControlScreen(
     onExecutionModeChange: (Boolean) -> Unit,
     onShizukuModeChange: (Boolean) -> Unit,
     onCopyLog: () -> Unit,
+    onOpenTask: (() -> Unit)? = null,
 ) {
     val spacingXs = dimensionResource(com.ai.phoneagent.core.designsystem.R.dimen.m3t_spacing_xs)
     val spacingSm = dimensionResource(com.ai.phoneagent.core.designsystem.R.dimen.m3t_spacing_sm)
@@ -122,6 +123,11 @@ fun AutomationControlScreen(
                     contentPadding = PaddingValues(spacingXs),
                     verticalArrangement = Arrangement.spacedBy(spacingMd),
                 ) {
+                    if (onOpenTask != null) item {
+                        TextButton(onClick = onOpenTask, modifier = Modifier.fillMaxWidth()) {
+                            Text(stringResource(R.string.preview_open_task))
+                        }
+                    }
                     item {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(spacingSm)) {
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(spacingXs)) {

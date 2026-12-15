@@ -1,0 +1,219 @@
+//! Wire types shared by the portable state machine and its host.
+//! Images stay in a platform-owned buffer. An observation identifies a single usable frame.
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum Level {
+    Cautious,
+    #[default]
+    Balanced,
+    Convenient,
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum Mode {
+    #[default]
+    Accessibility,
+    Shizuku,
+    Virtual,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Config {
+    pub run_id: String,
+    pub goal: String,
+    pub launch: String,
+    pub level: Level,
+    pub mode: Mode,
+    pub cloud: bool,
+    pub require_description: bool,
+    pub max_steps: u32,
+    pub max_action_repairs: u32,
+    pub max_parse_repairs: u32,
+    pub max_model_retries: u32,
+    pub retry_delay_ms: u64,
+    pub max_history_turns: usize,
+    pub max_context_tokens: usize,
+}
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            run_id: String::new(),
+            goal: String::new(),
+            launch: String::new(),
+            level: Level::Balanced,
+            mode: Mode::Accessibility,
+            cloud: true,
+            require_description: false,
+            max_steps: 100,
+            max_action_repairs: 1,
+            max_parse_repairs: 2,
+            max_model_retries: 3,
+            retry_delay_ms: 700,
+            max_history_turns: 6,
+            max_context_tokens: 25480,
+        }
+    }
+}
+
+#[derive(Debug, Default, Deserialize, Clone)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Observation {
+    /// Stable signature of the surface and visible targets (independent of transient screen ids).
+    pub key: String,
+    /// Structural key independent of whether a screenshot was attached. Only used
+    /// for progress checks. Approval and dispatch always require the complete key.
+    pub content_key: String,
+    pub package: String,
+    pub text: String,
+    pub targets: BTreeMap<String, String>,
+    pub has_image: bool,
+    pub poor_tree: bool,
+    pub protected: bool,
+    pub host: bool,
+    pub focused: bool,
+    pub width: u32,
+    pub height: u32,
+}
+
+impl Observation {
+    pub fn progress_key(&self) -> &str {
+        if self.content_key.is_empty() {
+            &self.key
+        } else {
+            &self.content_key
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Action {
+    pub name: String,
+    pub fields: BTreeMap<String, String>,
+}
+impl Action {
+    pub fn new(name: &str) -> Self {
+        Self {
+            name: name.into(),
+            fields: BTreeMap::new(),
+        }
+    }
+    pub fn field(&self, name: &str) -> &str {
+        self.fields.get(name).map(String::as_str).unwrap_or("")
+    }
+    pub fn message(&self) -> &str {
+        ["message", "text", "content", "desc"]
+            .into_iter()
+            .map(|k| self.field(k))
+            .find(|s| !s.trim().is_empty())
+            .unwrap_or("")
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum Dispatch {
+    Dispatched,
+    Stale,
+    TargetNotFound,
+    InvalidArgument,
+    FocusRequired,
+    Unsupported,
+    Denied,
+    OutcomeUnknown,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Event {
+    Start,
+    Observed {
+        observation: Observation,
+    },
+    Reply {
+        text: String,
+    },
+    RequestFailed {
+        retryable: bool,
+        #[serde(rename = "retryAfterMs")]
+        retry_after_ms: Option<u64>,
+    },
+    Resolved {
+        package: String,
+    },
+    Executed {
+        result: Dispatch,
+    },
+    Answer {
+        accepted: bool,
+        text: String,
+    },
+    Wake,
+    Pause,
+    Resume,
+    Cancel,
+    Timeout,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum Prompt {
+    Confirm,
+    Input,
+    TakeOver,
+    Verify,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum Terminal {
+    Succeeded,
+    ModelReportedComplete,
+    Failed,
+    Cancelled,
+    Stop,
+    Interrupted,
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+pub struct Message {
+    pub role: String,
+    pub content: String,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Effect {
+    Observe {
+        image: bool,
+    },
+    Request {
+        messages: Vec<Message>,
+        image: bool,
+        #[serde(rename = "delayMs")]
+        delay_ms: u64,
+    },
+    Resolve {
+        app: String,
+    },
+    Dispatch {
+        action: Action,
+        key: String,
+    },
+    Wait {
+        millis: u64,
+    },
+    Ask {
+        kind: Prompt,
+        message: String,
+    },
+    Paused,
+    Done {
+        status: Terminal,
+        message: String,
+    },
+}

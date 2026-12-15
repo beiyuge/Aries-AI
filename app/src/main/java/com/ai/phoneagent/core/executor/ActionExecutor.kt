@@ -58,6 +58,8 @@ class ActionExecutor(
     private var sessionGuard: (() -> Boolean)? = null
     private var sessionPackage: String? = null
     private var sessionRejection: DispatchResult? = null
+    // Only the exact command emitted by the per-run Rust policy can carry an approval.
+    private var approvedCommand: ParsedAgentAction? = null
 
     internal suspend fun executeSession(
         action: ParsedAgentAction,
@@ -69,7 +71,9 @@ class ActionExecutor(
         packageName: String?,
         guard: () -> Boolean,
         log: (String) -> Unit,
+        policyChecked: Boolean = false,
     ): DispatchResult {
+        approvedCommand = action.takeIf { policyChecked }
         sessionDisplay = displayId
         sessionPackage = packageName
         sessionGuard = guard
@@ -79,6 +83,7 @@ class ActionExecutor(
                 DispatchResult.DISPATCHED
             } else sessionRejection ?: DispatchResult.UNKNOWN
         } finally {
+            approvedCommand = null
             sessionDisplay = null
             sessionPackage = null
             sessionGuard = null
@@ -91,8 +96,8 @@ class ActionExecutor(
         return false
     }
 
-    private fun refuseSession(): Boolean {
-        sessionRejection = DispatchResult.REFUSED
+    private fun refuseSession(reason: DispatchResult = DispatchResult.REFUSED): Boolean {
+        sessionRejection = if (approvedCommand != null) reason else DispatchResult.REFUSED
         return false
     }
 
@@ -274,7 +279,7 @@ class ActionExecutor(
         val id = action.fields["id"]?.trim()?.toIntOrNull()
 
         // 安全策略（参考 phone.SafetyGate）：写入类操作对黑名单应用直接阻断；confirm 应用请求用户确认。
-        if (nameKey in WRITE_ACTIONS) {
+        if (nameKey in WRITE_ACTIONS && approvedCommand !== action) {
             val policy = SafetyPolicyStore.current
             val currentPkg = if (sessionDisplay != null) sessionPackage else service?.currentAppPackage()?.takeIf { it.isNotBlank() }
             if (currentPkg != null && policy.isBlocked(currentPkg)) {
@@ -391,8 +396,8 @@ class ActionExecutor(
         service: PhoneAgentAccessibilityService?,
         onLog: (String) -> Unit
     ): Boolean {
-        val element = snapshot?.element(id) ?: return refuseSession()
-        val bounds = element.bounds ?: return false
+        val element = snapshot?.element(id) ?: return refuseSession(DispatchResult.TARGET_NOT_FOUND)
+        val bounds = element.bounds ?: return if (approvedCommand != null) refuseSession(DispatchResult.TARGET_NOT_FOUND) else false
         val x = bounds.centerX().toFloat()
         val y = bounds.centerY().toFloat()
         onLog("[执行] 点击元素#$id（$x,$y）")
@@ -489,7 +494,8 @@ class ActionExecutor(
                 }.distinct()
 
         val finalCandidates =
-                if (candidates.isEmpty()) {
+                if (approvedCommand === action) listOf(t)
+                else if (candidates.isEmpty()) {
                     val allApps = appPackageManager.getAllInstalledApps()
                     allApps
                             .filter { (_, appName) ->
@@ -519,11 +525,14 @@ class ActionExecutor(
         onLog("执行操作: launch($pkgName)")
         if (intent == null) {
             onLog("启动失败: 未找到可启动入口 $pkgName (候选: ${candidates.joinToString()})")
-            return false
+            return if (approvedCommand === action) refuseSession(DispatchResult.TARGET_NOT_FOUND) else false
         }
 
         // 安全策略：启动的目标应用也需过 deny/confirm（不只是当前前台应用）。
-        if (pkgName.isNotBlank()) {
+        if (approvedCommand === action && (pkgName != t || intent.component?.packageName != t)) {
+            return refuseSession()
+        }
+        if (pkgName.isNotBlank() && approvedCommand !== action) {
             val policy = SafetyPolicyStore.current
             if (policy.isBlocked(pkgName)) {
                 onLog("安全策略: 启动目标被策略限制（$pkgName）")
@@ -757,14 +766,18 @@ class ActionExecutor(
     ): Boolean {
         if (ActionUtils.looksSensitive(uiDump, config.sensitiveKeywords)) {
             onLog("检测到敏感内容，已跳过输入操作")
-            return false
+            return if (approvedCommand === action) refuseSession() else false
         }
 
         val inputText = readField(action.fields, "text").orEmpty()
         if (sessionDisplay != null) {
             val display = sessionDisplay ?: return false
-            if (service?.hasAutomationInputFocus(display) != true) return refuseSession()
+            if (service?.hasAutomationInputFocus(display) != true) return refuseSession(DispatchResult.FOCUS_REQUIRED)
             if (!mayDispatch()) return false
+            if (approvedCommand === action) {
+                return service.setVerifiedAutomationText(display, inputText, action.fields,
+                    screenW, screenH, sessionPackage, ::mayDispatch) ?: refuseSession(sessionRejection ?: DispatchResult.FOCUS_REQUIRED)
+            }
             return service.setAutomationFocusedText(display, inputText)
         }
         val isAsciiInput = isAsciiOnlyText(inputText)
@@ -955,7 +968,7 @@ class ActionExecutor(
     ): Boolean {
         if (ActionUtils.looksSensitive(uiDump, config.sensitiveKeywords)) {
             onLog("检测到敏感内容，已跳过点击操作")
-            return false
+            return if (approvedCommand === action) refuseSession() else false
         }
 
         val resourceId = readField(action.fields, "resourceId", "resource_id", "resourceid")

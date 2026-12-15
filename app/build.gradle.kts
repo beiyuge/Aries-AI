@@ -49,7 +49,23 @@ fun localProperty(name: String, defaultValue: String): String =
 fun escapedBuildConfigString(value: String): String =
     value.replace("\\", "\\\\").replace("\"", "\\\"")
 
+// The CI build prepares the Flutter AAR and Rust libraries first. A plain Android
+// checkout can still run without either SDK. Never silently omit a requested preview.
+val rustArtifacts = rootProject.file("rust/target/android")
+val flutterArtifacts = rootProject.file("flutter_module/build/host/outputs/repo/com/ai/aries/aries_ui")
+val previewReady = listOf("arm64-v8a", "x86_64").all { rustArtifacts.resolve("$it/libaries_android.so").isFile } &&
+    listOf("debug", "release").all { flutterArtifacts.resolve("flutter_$it/1.0/flutter_$it-1.0.aar").isFile }
+val ariesPreview = providers.gradleProperty("ariesPreview").map(String::toBooleanStrict).orElse(previewReady).get()
+check(!ariesPreview || previewReady) { "Run python3 scripts/build_preview.py to prepare both Rust ABIs and Flutter AARs." }
+val previewSources = if (ariesPreview) "preview" else "standard"
+
 android {
+    sourceSets["main"].kotlin.directories.add("src/$previewSources/java")
+    if (ariesPreview) {
+        sourceSets["main"].res.directories.add("src/preview/res")
+        sourceSets["main"].jniLibs.directories.add(rustArtifacts.absolutePath)
+        sourceSets["androidTest"].kotlin.directories.add("src/previewAndroidTest/java")
+    }
     namespace = "com.ai.phoneagent"
     compileSdk = 37
     ndkVersion = "28.2.13676358"
@@ -58,6 +74,7 @@ android {
         applicationId = "com.ai.phoneagent"
         minSdk = 30
         targetSdk = 36
+        buildConfigField("boolean", "ARIES_PREVIEW", ariesPreview.toString())
         versionCode = 21
         versionName = "2.0.0 Alpha"
 
@@ -108,8 +125,8 @@ android {
     }
 
     compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_11
-        targetCompatibility = JavaVersion.VERSION_11
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
     }
 
     buildFeatures {
@@ -133,7 +150,7 @@ android {
 
 kotlin {
     compilerOptions {
-        jvmTarget.set(JvmTarget.JVM_11)
+        jvmTarget.set(JvmTarget.JVM_17)
     }
 }
 
@@ -145,6 +162,11 @@ configurations.all {
 }
 
 dependencies {
+    if (ariesPreview) {
+        debugImplementation("com.ai.aries.aries_ui:flutter_debug:1.0")
+        releaseImplementation("com.ai.aries.aries_ui:flutter_release:1.0")
+        implementation("androidx.fragment:fragment-compose:1.8.9")
+    }
     implementation(project(":core:common"))
     implementation(project(":core:designsystem"))
     implementation(project(":core:prompt"))

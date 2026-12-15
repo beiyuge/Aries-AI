@@ -18,7 +18,10 @@
 package com.ai.phoneagent.core.automation
 
 import android.graphics.Rect
+import android.os.Build
 import android.view.accessibility.AccessibilityNodeInfo
+import java.security.MessageDigest
+import java.util.Base64
 
 /**
  * 结构化屏幕模型 — 模型可对元素进行 ID 寻址，而不是依赖原始无障碍树。
@@ -55,6 +58,10 @@ data class ScreenSnapshot(
     val keys: Set<String>,
     val poorTree: Boolean,
     val hidden: Int,
+    /** Includes nodes outside the rendered text budget. Never infer privacy from the truncated list. */
+    val protectedContent: Boolean = elements.any { it.password },
+    /** Host-only identity of the unclipped tree. Never sent as text or stored as task history. */
+    val treeIdentity: String? = null,
 ) {
     fun element(id: Int): ScreenElement? =
             elements.getOrNull(id - 1)?.takeIf { it.id == id } ?: elements.firstOrNull { it.id == id }
@@ -82,27 +89,71 @@ fun buildScreenSnapshot(
     previousKeys: Set<String>?,
     sensitiveWords: List<String>,
     charBudget: Int = ScreenTextCaps.CHAR_BUDGET,
+    bindActions: Boolean = false,
 ): ScreenSnapshot {
-    val walker = TreeWalker()
+    val walker = TreeWalker(sensitiveWords, bindActions)
     walker.collect(root)
     val items = walker.items.sortedWith(compareBy({ it.bounds?.top ?: 0 }, { it.bounds?.left ?: 0 }, { -(it.bounds?.height() ?: 0) }))
+    val protected = walker.protectedContent
+    val identity = walker.treeIdentity()
     if (items.isEmpty()) {
-        return ScreenSnapshot(screenId, appLabel, "(没有可读的元素)", emptyList(), emptySet(), poorTree = true, hidden = 0)
+        return ScreenSnapshot(screenId, appLabel, "(没有可读的元素)", emptyList(), emptySet(), poorTree = true, hidden = 0, protectedContent = protected, treeIdentity = identity)
     }
     val keys = items.mapTo(mutableSetOf()) { it.observationKey() }
     val all = items.mapIndexed { i, item -> item.toElement(i + 1, previousKeys) }
     val (text, hidden, visible) = render(all, appLabel, packageName ?: "", screenWidth, screenHeight, keyboardShown, charBudget)
     val poorTree = items.size <= 4 || items.any { it.password }
-    return ScreenSnapshot(screenId, appLabel, text, visible, keys, poorTree, hidden)
+    return ScreenSnapshot(screenId, appLabel, text, visible, keys, poorTree, hidden, protectedContent = protected, treeIdentity = identity)
 }
 
 /** 走一遍无障碍树，折叠布局节点，保留文本/交互节点。 */
-private class TreeWalker {
+private class TreeWalker(sensitiveWords: List<String>, bindActions: Boolean) {
     val items = mutableListOf<Item>()
+    private val sensitive = sensitiveWords.filter(String::isNotBlank)
+    private val digest = if (bindActions) MessageDigest.getInstance("SHA-256") else null
+    var protectedContent = false
+        private set
 
     fun collect(root: AccessibilityNodeInfo?) {
         if (root == null) return
+        inspect(root, Rect().also(root::getBoundsInScreen), nodeText(root))
         walk(root, depth = 0)
+    }
+
+    fun treeIdentity(): String? = digest?.let { Base64.getEncoder().encodeToString(it.digest()) }
+
+    // Inspect before clipping, sorting, or dropping nodes from the model's text budget.
+    // State changes on a switch need to invalidate a pending approval even if its label is stable.
+    private fun inspect(node: AccessibilityNodeInfo, bounds: Rect, text: String) {
+        val state = node.stateDescription?.toString().orEmpty()
+        val hint = node.hintText?.toString().orEmpty()
+        if (node.isPassword || (!protectedContent && sensitive.any { word ->
+                text.contains(word, true) || state.contains(word, true) || hint.contains(word, true)
+            })
+        ) protectedContent = true
+        val hash = digest ?: return
+        fun add(value: String) {
+            hash.update(value.length.toString().toByteArray())
+            hash.update(':'.code.toByte())
+            hash.update(value.toByteArray())
+        }
+        add(node.viewIdResourceName.orEmpty())
+        add(node.className?.toString().orEmpty())
+        add(bounds.flattenToString())
+        add(node.childCount.toString())
+        @Suppress("DEPRECATION")
+        val checked = if (Build.VERSION.SDK_INT >= 36) node.getChecked() else if (node.isChecked) 1 else 0
+        hash.update(checked.toByte())
+        for (flag in booleanArrayOf(node.isEnabled, node.isVisibleToUser, node.isClickable, node.isLongClickable,
+                node.isCheckable, node.isSelected, node.isEditable, node.isPassword, node.isFocused, node.isScrollable)) {
+            hash.update(if (flag) 1.toByte() else 0.toByte())
+        }
+        if (!node.isPassword) {
+            add(node.text?.toString().orEmpty())
+            add(node.contentDescription?.toString().orEmpty())
+            add(state)
+            add(hint)
+        }
     }
 
     private fun walk(node: AccessibilityNodeInfo, depth: Int) {
@@ -112,7 +163,8 @@ private class TreeWalker {
             val bounds = Rect()
             child.getBoundsInScreen(bounds)
             val text = nodeText(child)
-            if (child.isClickable || child.isFocusable || child.isEditable || child.isLongClickable || text.isNotBlank()) {
+            inspect(child, bounds, text)
+            if (child.isPassword || child.isClickable || child.isFocusable || child.isEditable || child.isLongClickable || text.isNotBlank()) {
                 items += Item(
                     bounds = bounds,
                     role = roleOf(child),

@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="preview_enabled">试用 Flutter 任务页与 Rust 引擎</string>
+    <string name="preview_explanation">仅影响新任务。关闭后使用原有引擎，保留原先的执行模式和自动确认设置。</string>
+    <string name="preview_risk_level">操作确认方式</string>
+    <string name="preview_level_cautious">谨慎</string>
+    <string name="preview_level_cautious_note">首次进入敏感应用前也会询问。</string>
+    <string name="preview_level_balanced">均衡</string>
+    <string name="preview_level_balanced_note">浏览、滚动和返回可直接执行，修改内容前询问。</string>
+    <string name="preview_level_convenient">便捷</string>
+    <string name="preview_level_convenient_note">还允许在普通输入框中编辑。发送、删除和交易仍需确认或接管。</string>
+    <string name="preview_auto_confirm_note">仅跳过首页普通任务的启动倒计时确认。敏感页面、系统授权和工具调用仍有独立限制。</string>
+    <string name="preview_library_error">无法加载 Rust 引擎。请检查安装包，或关闭实验开关后重新发起任务。</string>
+    <string name="preview_task_error">任务运行中断。请检查设备连接和模型配置，核实上一步结果后再试。</string>
+    <string name="preview_service_error">请手动开启并连接无障碍服务后重试。</string>
+    <string name="preview_shizuku_error">当前模式需要已连接且已授权的 Shizuku。请检查连接或手动切换模式。</string>
+    <string name="preview_virtual_error">无法连接后台虚拟屏。请检查无障碍服务、Shizuku 授权和设备的多屏支持。任务未切换到主屏。</string>
+    <string name="preview_store_error">（本次结果未能保存）</string>
+    <string name="preview_interrupted">应用进程已退出，未重新执行上次动作</string>
+    <string name="preview_open_task">查看当前任务</string>
+    <string name="preview_busy">当前有任务在执行，请先停止再重试</string>
+    <string name="preview_action_needed">等待你处理，点按打开任务</string>
+    <string name="preview_interrupted_title">任务已中断</string>
+    <string name="preview_log_image">正在补充截图</string>
+    <string name="preview_log_read">正在读取界面</string>
+    <string name="preview_log_model">正在分析下一步</string>
+    <string name="preview_log_retry">模型暂时不可用，正在等待重试</string>
+    <string name="preview_log_resolve">正在定位应用</string>
+    <string name="preview_log_dispatch">正在执行操作</string>
+    <string name="preview_log_paused">已暂停，恢复时将重新检查界面</string>
+    <string name="preview_log_ask">等待用户处理</string>
+    <string name="preview_log_wait">等待页面加载</string>
+    <string name="preview_log_end">任务已结束</string>
+    <string name="preview_log_unknown">上一步结果不明，正在重新读取界面以便核实</string>
+    <string name="preview_log_stale">目标已变化，正在重新定位</string>
+    <string name="preview_log_repair">操作未派发，正在根据新界面重新规划</string>
+    <string name="preview_log_line">第 %1$d 步　%2$s</string>
+    <string name="preview_log_cancel">已停止</string>
+    <string name="preview_log_error">异常：%1$s</string>
+    <string name="preview_log_finish">结束：%1$s</string>
+</resources>

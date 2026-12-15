@@ -1,6 +1,7 @@
 package com.ai.phoneagent.vdiso
 
 import android.graphics.Bitmap
+import android.hardware.display.DisplayManager
 import android.os.Binder
 import android.os.Build
 import android.os.IInterface
@@ -16,7 +17,7 @@ import java.lang.reflect.Proxy
  *
  * **用途**
  * - 通过 Shizuku 包装的系统服务 binder（见 [ShizukuServiceHub]）反射调用 `IDisplayManager`，创建 VirtualDisplay。
- * - 默认输出到内部的离屏帧接收链路（GL 分发 + ImageReader/纹理）以支持：
+ * - 默认输出到内部的离屏帧接收链路（GL 分发 + 离屏纹理）以支持：
  * - 虚拟屏截图（给模型识别/决策）
  * - 在需要“0 bitmap 预览”时，支持把 VirtualDisplay 输出 surface 临时切换到 UI 的 `SurfaceView/TextureView`。
  * - 提供聚焦显示能力（通过 InputManager 的 `setFocusedDisplay` best-effort），减少黑屏/输入路由异常。
@@ -63,77 +64,9 @@ class ShizukuVirtualDisplayEngine {
 
     private var stopping: Boolean = false
 
-    private fun setVirtualDisplaySurfaceBestEffort(callback: Any, surface: Surface): Result<Unit> {
-        // 通过 IDisplayManager.setVirtualDisplaySurface*(...) 反射切换 VirtualDisplay 的输出 Surface。
-        // 用途：
-        // - 工具箱展开（虚拟隔离模式）时把输出切到 SurfaceView.surface，实现 0 bitmap 的直出预览。
-        // - 工具箱收起/切换回主屏模式时把输出切回 ImageReader.surface，便于继续做虚拟屏截图/识别。
-        return runCatching {
-            val displayManager = ShizukuServiceHub.getDisplayManager()
-
-            val cbInterface =
-                    runCatching {
-                                Class.forName("android.hardware.display.IVirtualDisplayCallback")
-                            }
-                            .getOrNull()
-            val asBinder =
-                    callback.javaClass.methods.firstOrNull { m ->
-                        m.name == "asBinder" &&
-                                m.parameterTypes.isEmpty() &&
-                                m.returnType.name == "android.os.IBinder"
-                    }
-            val binder = asBinder?.invoke(callback)
-
-            val candidates =
-                    displayManager.javaClass.methods.filter { m ->
-                        m.name == "setVirtualDisplaySurface" ||
-                                m.name == "setVirtualDisplaySurfaceAsync"
-                    }
-
-            for (m in candidates) {
-                try {
-                    val p = m.parameterTypes
-                    when {
-                        p.size == 2 &&
-                                cbInterface != null &&
-                                p[0].isAssignableFrom(cbInterface) &&
-                                p[1] == Surface::class.java -> {
-                            m.invoke(displayManager, callback, surface)
-                            return@runCatching
-                        }
-                        p.size == 2 &&
-                                p[0].name == "android.hardware.display.IVirtualDisplayCallback" &&
-                                p[1] == Surface::class.java -> {
-                            m.invoke(displayManager, callback, surface)
-                            return@runCatching
-                        }
-                        p.size == 2 &&
-                                p[0].name == "android.os.IBinder" &&
-                                p[1] == Surface::class.java &&
-                                binder != null -> {
-                            m.invoke(displayManager, binder, surface)
-                            return@runCatching
-                        }
-                        p.size == 2 &&
-                                IInterface::class.java.isAssignableFrom(p[0]) &&
-                                p[1] == Surface::class.java -> {
-                            m.invoke(displayManager, callback, surface)
-                            return@runCatching
-                        }
-                    }
-                } catch (t: Throwable) {
-                    Log.w(TAG, "setVirtualDisplaySurface failed on ${m.name}", t)
-                }
-            }
-            throw IllegalStateException("No setVirtualDisplaySurface method matched")
-        }
-    }
-
     @Synchronized
     fun ensureStarted(args: Args = Args()): Result<Int> {
-        // 入口：确保虚拟屏已启动。
-        // 注意：VirtualDisplay 启动时默认输出到 ImageReader.surface，用于缓存帧（截图/识别）。
-        // 当需要 0 bitmap 预览时，外部会调用 setOutputSurface(surfaceViewSurface) 临时切换输出。
+        // 输出固定到中转 SurfaceTexture，切换预览不会改变截图来源。
         val existing = displayId
         if (existing != null && glDispatcher != null && vdCallback != null) {
             return Result.success(existing)
@@ -148,7 +81,7 @@ class ShizukuVirtualDisplayEngine {
                 "ShizukuVirtualDisplayEngine.start: width=${args.width}, height=${args.height}, dpi=${args.dpi}"
         )
 
-        // 启动 Shizuku VirtualDisplay，并用 ImageReader 接收 RGBA 帧。
+        // 启动 Shizuku VirtualDisplay，并通过 SurfaceTexture 接收帧。
         // 帧接收线程在 HandlerThread 上运行，避免阻塞主线程。
         return runCatching {
             stop()
@@ -157,8 +90,8 @@ class ShizukuVirtualDisplayEngine {
 
             Log.i(TAG, "Starting VdGlFrameDispatcher...")
             val dispatcher = VdGlFrameDispatcher()
-            dispatcher.start(args.width, args.height)
             glDispatcher = dispatcher
+            dispatcher.start(args.width, args.height)
 
             // 等待 GL 初始化完成，拿到 VirtualDisplay 的输入 Surface（SurfaceTexture）。
             val deadline = SystemClock.uptimeMillis() + 1500L
@@ -192,7 +125,7 @@ class ShizukuVirtualDisplayEngine {
 
             Log.i(TAG, "started: displayId=${displayId} size=${args.width}x${args.height}")
             displayId ?: throw IllegalStateException("displayId is null")
-        }
+        }.onFailure { stop() }
     }
 
     fun getDisplayId(): Int? = displayId
@@ -257,7 +190,7 @@ class ShizukuVirtualDisplayEngine {
 
     @Synchronized
     fun restoreOutputSurfaceToImageReader(): Result<Unit> {
-        // OpenGL 分发架构下：截图走 dispatcher 的离屏 ImageReader，不需要切换 VirtualDisplay 输出。
+        // 保留原有接口。截图走离屏 Pbuffer，不需要切换 VirtualDisplay 输出。
         val d =
                 glDispatcher
                         ?: return Result.failure(IllegalStateException("GL dispatcher not started"))
@@ -381,7 +314,7 @@ class ShizukuVirtualDisplayEngine {
                         "VIRTUAL_DISPLAY_FLAG_TRUSTED",
                         fallback = (1 shl 10)
                 )
-        val flagsWithoutTrusted = if (trustedFlag != null) (flags and trustedFlag.inv()) else flags
+        var appliedFlags = flags
 
         val config = buildVirtualDisplayConfig(args, surface, flags)
 
@@ -424,8 +357,9 @@ class ShizukuVirtualDisplayEngine {
                                 "createVirtualDisplay with TRUSTED failed, retry without TRUSTED",
                                 cause
                         )
+                        appliedFlags = flags and trustedFlag.inv()
                         val configNoTrust =
-                                buildVirtualDisplayConfig(args, surface, flagsWithoutTrusted)
+                                buildVirtualDisplayConfig(args, surface, appliedFlags)
                         when (createMethod.parameterTypes.size) {
                             4 ->
                                     createMethod.invoke(
@@ -454,9 +388,11 @@ class ShizukuVirtualDisplayEngine {
                     }
                 }
 
-        Log.i(TAG, "createVirtualDisplay ok: displayId=$id flags=$flags")
+        check(id > Display.DEFAULT_DISPLAY) { "No isolated virtual display was created" }
+        Log.i(TAG, "createVirtualDisplay ok: displayId=$id flags=$appliedFlags")
 
-        applyImePolicyBestEffort(id)
+        // Android rejects per-display IME policy changes on untrusted displays.
+        if (trustedFlag != null && (appliedFlags and trustedFlag) != 0) applyImePolicyBestEffort(id)
 
         return id to callback
     }
@@ -479,10 +415,8 @@ class ShizukuVirtualDisplayEngine {
                 shouldShowIme.invoke(wm, displayId, false)
             }
 
-            // DISPLAY_IME_POLICY_HIDE = 2 → 完全隐藏虚拟屏上的 IME
-            // 文本输入通过 clipboard+paste 或 input text --display 命令实现，不需要可视键盘
+            // Only configure the target display. Preserve the user's main display and desktop settings.
             val DISPLAY_IME_POLICY_HIDE = 2
-            val DISPLAY_IME_POLICY_FALLBACK_DISPLAY = 1
             val setImePolicy =
                     wmClass.methods.firstOrNull { m ->
                         m.name == "setDisplayImePolicy" &&
@@ -490,24 +424,7 @@ class ShizukuVirtualDisplayEngine {
                                 m.parameterTypes[0] == Int::class.javaPrimitiveType &&
                                 m.parameterTypes[1] == Int::class.javaPrimitiveType
                     }
-            if (setImePolicy != null) {
-                setImePolicy.invoke(
-                        wm,
-                        Display.DEFAULT_DISPLAY,
-                        DISPLAY_IME_POLICY_FALLBACK_DISPLAY
-                )
-                try {
-                    setImePolicy.invoke(wm, displayId, DISPLAY_IME_POLICY_HIDE)
-                } catch (t: Throwable) {
-                    // 回退到 FALLBACK_DISPLAY
-                    setImePolicy.invoke(
-                            wm,
-                            Display.DEFAULT_DISPLAY,
-                            DISPLAY_IME_POLICY_FALLBACK_DISPLAY
-                    )
-                    throw t
-                }
-            }
+            setImePolicy?.invoke(wm, displayId, DISPLAY_IME_POLICY_HIDE)
         }
                 .onFailure { t ->
                     Log.w(TAG, "applyImePolicyBestEffort failed: displayId=$displayId", t)
@@ -522,9 +439,6 @@ class ShizukuVirtualDisplayEngine {
                                         "cmd window setDisplayImePolicy $displayId $DISPLAY_IME_POLICY_HIDE",
                                         "wm set-display-ime-policy $displayId $DISPLAY_IME_POLICY_HIDE",
                                         "wm setDisplayImePolicy $displayId $DISPLAY_IME_POLICY_HIDE",
-                                        "settings put global force_desktop_mode_on_external_displays 1",
-                                        "settings put global enable_freeform_support 1",
-                                        "wm set-pc-mode 1",
                                 )
                         for (c in candidates) {
                             val r = ShizukuBridge.execResult(c)
@@ -534,26 +448,18 @@ class ShizukuVirtualDisplayEngine {
                 }
     }
 
-    private fun buildFlags(rotatesWithContent: Boolean): Int {
-        val publicFlag =
-                getVirtualDisplayFlagBestEffort("VIRTUAL_DISPLAY_FLAG_PUBLIC", fallback = null) ?: 0
-        val presentationFlag =
-                getVirtualDisplayFlagBestEffort(
-                        "VIRTUAL_DISPLAY_FLAG_PRESENTATION",
-                        fallback = (1 shl 1)
-                )
-                        ?: 0
+    internal fun buildFlags(rotatesWithContent: Boolean): Int {
         val trustedFlag =
                 getVirtualDisplayFlagBestEffort(
                         "VIRTUAL_DISPLAY_FLAG_TRUSTED",
                         fallback = (1 shl 10)
                 )
 
-        // 不使用 OWN_CONTENT_ONLY：后台虚拟屏需要承载 Chrome/B 站等第三方 App。
-        // 带上该 flag 后，部分系统会只显示本应用自己的窗口，导致截图一直是空帧/黑帧。
-        var flags = publicFlag
-
-        flags = flags or presentationFlag
+        // PUBLIC lets other apps place windows on this display. OWN_CONTENT_ONLY
+        // keeps it blank when empty and prevents mirroring the user's main screen.
+        var flags = DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC or
+                DisplayManager.VIRTUAL_DISPLAY_FLAG_PRESENTATION or
+                DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY
         if (trustedFlag != null) {
             flags = flags or trustedFlag
         }
@@ -615,7 +521,7 @@ class ShizukuVirtualDisplayEngine {
             setRequestedRefreshRate.invoke(builder, args.refreshRate)
         }
 
-        return builderClass.getMethod("build").invoke(builder)
+        return checkNotNull(builderClass.getMethod("build").invoke(builder))
     }
 
     private fun createVirtualDisplayCallbackProxy(): Any {

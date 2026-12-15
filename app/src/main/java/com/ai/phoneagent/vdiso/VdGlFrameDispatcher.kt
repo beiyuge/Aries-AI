@@ -1,10 +1,7 @@
 package com.ai.phoneagent.vdiso
 
 import android.graphics.Bitmap
-import android.graphics.PixelFormat
 import android.graphics.SurfaceTexture
-import android.media.Image
-import android.media.ImageReader
 import android.opengl.EGL14
 import android.opengl.EGLConfig
 import android.opengl.EGLContext
@@ -15,10 +12,13 @@ import android.opengl.GLES11Ext
 import android.opengl.GLES20
 import android.os.Handler
 import android.os.HandlerThread
-import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
 import android.view.Surface
+import java.nio.ByteBuffer
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 
 /**
  * VirtualDisplay 帧分发器（OpenGL）。
@@ -26,7 +26,7 @@ import android.view.Surface
  * **用途**
  * - 将 VirtualDisplay 的输出绑定到内部 `SurfaceTexture`（OES 外部纹理），在 GL 线程中进行两路分发：
  * - 预览输出：渲染到可选的 `previewSurface`（悬浮窗 TextureView/SurfaceView）。
- * - 截图输出：渲染到离屏 `ImageReader`（captureSurface），供上层读取最新帧并转为 Bitmap/base64。
+ * - 截图输出：从离屏 EGL Pbuffer 同步读取当前纹理。没有悬浮预览也会接收新帧。
  * - 目标：实现"预览与截图互不干扰"，同时减少频繁的 bitmap 拷贝开销。
  *
  * **引用路径（常见）**
@@ -45,7 +45,7 @@ class VdGlFrameDispatcher {
 
     @Volatile private var inputSurface: Surface? = null
 
-    @Volatile private var imageReader: ImageReader? = null
+    private var pixels: ByteBuffer? = null
 
     @Volatile private var previewSurface: Surface? = null
 
@@ -60,8 +60,6 @@ class VdGlFrameDispatcher {
     @Volatile private var eglConfig: EGLConfig? = null
 
     @Volatile private var eglPreviewSurface: EGLSurface? = null
-
-    @Volatile private var eglCaptureSurface: EGLSurface? = null
 
     @Volatile private var eglPbufferSurface: EGLSurface? = null
 
@@ -80,18 +78,10 @@ class VdGlFrameDispatcher {
     @Volatile private var lastFrameTimeMs: Long = 0L
     @Volatile private var lastPreviewRenderTimeMs: Long = 0L
 
-    private val frameSync = Object()
-    private var frameAvailable: Boolean = false
-
-    private val renderSync = Object()
-    private var previewRenderPosted: Boolean = false
-    private val renderLock = Object()
-
     @Volatile private var initError: Throwable? = null
 
     fun start(targetWidth: Int, targetHeight: Int) {
-        stop()
-
+        check(glThread == null) { "Dispatcher is already running" }
         width = targetWidth
         height = targetHeight
         initError = null
@@ -125,35 +115,23 @@ class VdGlFrameDispatcher {
     }
 
     fun stop() {
-        val h = glHandler
-        val t = glThread
+        val handler = glHandler ?: return
+        val thread = glThread
         glHandler = null
-        glThread = null
-
-        if (h != null) {
-            h.post { releaseGlOnThread() }
+        // Release on the owner thread, after the last pending GL read has finished.
+        // Clearing SurfaceTexture here would leak it before releaseGlOnThread can run.
+        handler.post {
+            releaseGlOnThread()
+            width = 0
+            height = 0
+            lastFrameTimeMs = 0L
+            lastPreviewRenderTimeMs = 0L
+            glThread = null
         }
-
-        runCatching { t?.quitSafely() }
-
-        runCatching { previewSurface?.release() }
-        previewSurface = null
-
-        runCatching { inputSurface?.release() }
-        inputSurface = null
-
-        inputSurfaceTexture = null
-
-        runCatching { imageReader?.close() }
-        imageReader = null
-
-        width = 0
-        height = 0
-        lastFrameTimeMs = 0L
-        lastPreviewRenderTimeMs = 0L
+        thread?.quitSafely()
     }
 
-    fun getInputSurface(): Surface? = inputSurface
+    fun getInputSurface(): Surface? = inputSurface.takeIf { glHandler != null }
 
     fun getLatestFrameTimeMs(): Long = lastFrameTimeMs
 
@@ -164,16 +142,27 @@ class VdGlFrameDispatcher {
         h.post { setPreviewSurfaceOnThread(surface) }
     }
 
-    fun captureBitmapBlocking(timeoutMs: Long = 800L): Bitmap? {
-        val h = glHandler ?: return null
-        val latch = java.util.concurrent.CountDownLatch(1)
-        val out = arrayOfNulls<Bitmap>(1)
-        h.post {
-            out[0] = captureBitmapOnThread(timeoutMs)
-            latch.countDown()
+    fun captureBitmapBlocking(timeoutMs: Long = 1500L): Bitmap? {
+        val handler = glHandler ?: return null
+        val result = CompletableFuture<Bitmap?>()
+        val posted = handler.post {
+            if (result.isDone || glHandler !== handler) return@post
+            val bitmap = runCatching { captureBitmapOnThread() }
+                .onFailure { Log.w("AriesVdGl", "Virtual display readback failed", it) }
+                .getOrNull()
+            if (!result.complete(bitmap)) bitmap?.recycle()
         }
-        runCatching { latch.await(timeoutMs + 300L, java.util.concurrent.TimeUnit.MILLISECONDS) }
-        return out[0]
+        if (!posted) return null
+        try {
+            return result.get(timeoutMs, TimeUnit.MILLISECONDS)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+        } catch (_: TimeoutException) {
+            Log.w("AriesVdGl", "Virtual display readback timed out")
+        }
+        // Whichever side loses the race must release any late bitmap.
+        if (!result.complete(null)) result.getNow(null)?.recycle()
+        return null
     }
 
     private fun initGlOnThread() {
@@ -223,13 +212,13 @@ class VdGlFrameDispatcher {
                 throw IllegalStateException("eglCreateContext failed")
 
         // 任何 GLES* 调用前必须持有 current 的 EGL 上下文。
-        // 创建一个极小的 Pbuffer surface 并设为 current。
+        // 同尺寸的离屏 Pbuffer 用于读取虚拟屏，避免从异步缓冲队列误取上一帧。
         val pbufferAttrib =
                 intArrayOf(
                         EGL14.EGL_WIDTH,
-                        1,
+                        width,
                         EGL14.EGL_HEIGHT,
-                        1,
+                        height,
                         EGL14.EGL_NONE,
                 )
         val pb = EGL14.eglCreatePbufferSurface(d, cfg, pbufferAttrib, 0)
@@ -268,64 +257,36 @@ class VdGlFrameDispatcher {
 
         val st = SurfaceTexture(oesTexId)
         st.setDefaultBufferSize(width, height)
-        val callbackHandler = glHandler ?: Handler(Looper.myLooper() ?: Looper.getMainLooper())
-        st.setOnFrameAvailableListener(
-                { _: SurfaceTexture ->
-                    synchronized(frameSync) {
-                        frameAvailable = true
-                        frameSync.notifyAll()
-                    }
-
-                    // 绝不在回调内直接渲染：回调可能来自非 GL 线程且可重入。
-                    // 向 GL 线程最多投递一个待渲染的预览帧。
-                    val now = SystemClock.uptimeMillis()
-                    if (now - lastPreviewRenderTimeMs < PREVIEW_FRAME_INTERVAL_MS) {
-                        return@setOnFrameAvailableListener
-                    }
-                    val h = glHandler ?: return@setOnFrameAvailableListener
-                    synchronized(renderSync) {
-                        if (previewRenderPosted) return@setOnFrameAvailableListener
-                        previewRenderPosted = true
-                    }
-                    h.post {
-                        try {
-                            val ps = eglPreviewSurface
-                            if (ps != null) {
-                                renderLatestToSurface(ps, width, height)
-                                lastPreviewRenderTimeMs = SystemClock.uptimeMillis()
-                            }
-                        } finally {
-                            synchronized(renderSync) { previewRenderPosted = false }
-                        }
-                    }
-                },
-                callbackHandler
-        )
+        val callbackHandler = checkNotNull(glHandler)
+        st.setOnFrameAvailableListener({ texture ->
+            if (glHandler !== callbackHandler) return@setOnFrameAvailableListener
+            // The callback, readback and preview share the same GL handler. Never
+            // wait for a callback on that handler. Consume buffers even without a
+            // preview so the display producer cannot stall on a full buffer queue.
+            try {
+                texture.updateTexImage()
+                val now = SystemClock.uptimeMillis()
+                lastFrameTimeMs = now
+                val preview = eglPreviewSurface ?: return@setOnFrameAvailableListener
+                if (now - lastPreviewRenderTimeMs >= PREVIEW_FRAME_INTERVAL_MS &&
+                    renderLatestToSurface(preview, readback = false)
+                ) lastPreviewRenderTimeMs = now
+            } catch (e: RuntimeException) {
+                Log.w("AriesVdGl", "Could not consume virtual display frame", e)
+            }
+        }, callbackHandler)
 
         inputSurfaceTexture = st
-        inputSurface = Surface(st)
-
-        imageReader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 3)
-
         program = createProgram(VS, FS)
         aPos = GLES20.glGetAttribLocation(program, "aPos")
         aTex = GLES20.glGetAttribLocation(program, "aTex")
         uTex = GLES20.glGetUniformLocation(program, "uTex")
         uSTMatrix = GLES20.glGetUniformLocation(program, "uSTMatrix")
+        inputSurface = Surface(st)
     }
 
     private fun releaseGlOnThread() {
         runCatching { setPreviewSurfaceOnThread(null) }
-
-        runCatching {
-            eglCaptureSurface?.let { s ->
-                val d = eglDisplay
-                if (d != null) {
-                    EGL14.eglDestroySurface(d, s)
-                }
-            }
-        }
-        eglCaptureSurface = null
 
         runCatching {
             eglPbufferSurface?.let { s ->
@@ -344,8 +305,7 @@ class VdGlFrameDispatcher {
         runCatching { inputSurface?.release() }
         inputSurface = null
 
-        runCatching { imageReader?.close() }
-        imageReader = null
+        pixels = null
 
         if (program != 0) {
             runCatching { GLES20.glDeleteProgram(program) }
@@ -387,6 +347,7 @@ class VdGlFrameDispatcher {
         val old = eglPreviewSurface
         eglPreviewSurface = null
         if (old != null) {
+            eglPbufferSurface?.let { EGL14.eglMakeCurrent(d, it, it, eglContext) }
             runCatching { EGL14.eglDestroySurface(d, old) }
         }
 
@@ -403,68 +364,39 @@ class VdGlFrameDispatcher {
             return
         }
         eglPreviewSurface = es
-
         lastPreviewRenderTimeMs = 0L
+        if (lastFrameTimeMs != 0L) renderLatestToSurface(es, readback = false)
     }
 
-    private fun captureBitmapOnThread(timeoutMs: Long): Bitmap? {
-        val d = eglDisplay ?: return null
-        val cfg = eglConfig ?: return null
-        val reader = imageReader ?: return null
-
-        val surface = reader.surface
-        if (eglCaptureSurface == null) {
-            val attrib = intArrayOf(EGL14.EGL_NONE)
-            val es = EGL14.eglCreateWindowSurface(d, cfg, surface, attrib, 0)
-            if (es == null || es == EGL14.EGL_NO_SURFACE) return null
-            eglCaptureSurface = es
+    private fun captureBitmapOnThread(): Bitmap? {
+        val surface = eglPbufferSurface ?: return null
+        if (lastFrameTimeMs == 0L || !renderLatestToSurface(surface, readback = true)) return null
+        val data = pixels ?: ByteBuffer.allocateDirect(width * height * 4).also { pixels = it }
+        data.clear()
+        GLES20.glReadPixels(0, 0, width, height, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, data)
+        val error = GLES20.glGetError()
+        if (error != GLES20.GL_NO_ERROR) {
+            Log.w("AriesVdGl", "glReadPixels failed: $error")
+            return null
         }
-
-        waitForFrame(timeoutMs)
-        val es = eglCaptureSurface ?: return null
-        renderLatestToSurface(es, width, height)
-
-        val img = runCatching { reader.acquireLatestImage() }.getOrNull() ?: return null
-        try {
-            return imageToBitmap(img)
-        } finally {
-            runCatching { img.close() }
+        data.rewind()
+        return Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).apply {
+            copyPixelsFromBuffer(data)
         }
     }
 
-    private fun waitForFrame(timeoutMs: Long) {
-        val deadline = SystemClock.uptimeMillis() + timeoutMs
-        synchronized(frameSync) {
-            while (!frameAvailable && SystemClock.uptimeMillis() < deadline) {
-                runCatching { frameSync.wait(16L) }
-            }
-            frameAvailable = false
-        }
-    }
-
-    private fun renderLatestToSurface(eglSurface: EGLSurface, outW: Int, outH: Int) {
-        synchronized(renderLock) {
-            renderLatestToSurfaceLocked(eglSurface, outW, outH)
-        }
-    }
-
-    private fun renderLatestToSurfaceLocked(eglSurface: EGLSurface, outW: Int, outH: Int) {
-        val d = eglDisplay ?: return
-        val ctx = eglContext ?: return
-
-        if (eglSurface == EGL14.EGL_NO_SURFACE) return
-        if (ctx == EGL14.EGL_NO_CONTEXT) return
-        if (!EGL14.eglMakeCurrent(d, eglSurface, eglSurface, ctx)) return
-
-        val st = inputSurfaceTexture ?: return
-        runCatching { st.updateTexImage() }
-        lastFrameTimeMs = SystemClock.uptimeMillis()
+    private fun renderLatestToSurface(eglSurface: EGLSurface, readback: Boolean): Boolean {
+        val d = eglDisplay ?: return false
+        val ctx = eglContext ?: return false
+        val st = inputSurfaceTexture ?: return false
+        if (eglSurface == EGL14.EGL_NO_SURFACE || ctx == EGL14.EGL_NO_CONTEXT) return false
+        if (!EGL14.eglMakeCurrent(d, eglSurface, eglSurface, ctx)) return false
 
         // 查询 EGL surface 的真实尺寸（TextureView 窗口 surface 未必与虚拟内容
         // 尺寸 1:1 对应）。
         // 始终全表面渲染（不加黑边）：由 UI 侧保证正确的宽高比。
-        val surfaceW = queryEglSurfaceInt(d, eglSurface, EGL14.EGL_WIDTH).takeIf { it > 0 } ?: outW
-        val surfaceH = queryEglSurfaceInt(d, eglSurface, EGL14.EGL_HEIGHT).takeIf { it > 0 } ?: outH
+        val surfaceW = queryEglSurfaceInt(d, eglSurface, EGL14.EGL_WIDTH).takeIf { it > 0 } ?: width
+        val surfaceH = queryEglSurfaceInt(d, eglSurface, EGL14.EGL_HEIGHT).takeIf { it > 0 } ?: height
 
         GLES20.glViewport(0, 0, surfaceW, surfaceH)
         GLES20.glClearColor(0f, 0f, 0f, 1f)
@@ -482,19 +414,13 @@ class VdGlFrameDispatcher {
                         1f,
                         1f,
                 )
-        // 基础纹理坐标使用正常朝向（非手动翻转）。
-        // SurfaceTexture's transform matrix will handle the actual sampling region + orientation.
-        val tex =
-                floatArrayOf(
-                        0f,
-                        0f,
-                        1f,
-                        0f,
-                        0f,
-                        1f,
-                        1f,
-                        1f,
-                )
+        // glReadPixels starts at the bottom left. Invert only readback, keeping the
+        // TextureView and Android Bitmap in the same top-left coordinate system.
+        val tex = if (readback) {
+            floatArrayOf(0f, 1f, 1f, 1f, 0f, 0f, 1f, 0f)
+        } else {
+            floatArrayOf(0f, 0f, 1f, 0f, 0f, 1f, 1f, 1f)
+        }
 
         val vb =
                 java.nio.ByteBuffer.allocateDirect(vertices.size * 4)
@@ -514,7 +440,7 @@ class VdGlFrameDispatcher {
 
         // 通过片元着色器应用 SurfaceTexture 变换矩阵（裁剪留边 / 朝向）。
         val m = FloatArray(16)
-        runCatching { st.getTransformMatrix(m) }
+        st.getTransformMatrix(m)
         GLES20.glUniformMatrix4fv(uSTMatrix, 1, false, m, 0)
 
         GLES20.glEnableVertexAttribArray(aPos)
@@ -527,9 +453,10 @@ class VdGlFrameDispatcher {
         GLES20.glDisableVertexAttribArray(aPos)
         GLES20.glDisableVertexAttribArray(aTex)
 
+        if (readback) return true
         // 多数驱动要求在交换缓冲前先设置呈现时间。
         EGLExt.eglPresentationTimeANDROID(d, eglSurface, System.nanoTime())
-        EGL14.eglSwapBuffers(d, eglSurface)
+        return EGL14.eglSwapBuffers(d, eglSurface)
     }
 
     private fun queryEglSurfaceInt(display: EGLDisplay, surface: EGLSurface, what: Int): Int {
@@ -570,20 +497,6 @@ class VdGlFrameDispatcher {
             throw IllegalStateException("compile failed ($kind): $log\n---source---\n$fixed")
         }
         return s
-    }
-
-    private fun imageToBitmap(image: Image): Bitmap {
-        val plane = image.planes.firstOrNull() ?: throw IllegalStateException("No planes")
-        val buffer = plane.buffer
-        val pixelStride = plane.pixelStride
-        val rowStride = plane.rowStride
-
-        // 严格按 rowStride 创建带填充的位图；不要假设按 width 计算字节偏移。
-        val paddedWidth = if (pixelStride > 0) rowStride / pixelStride else image.width
-        val bmp = Bitmap.createBitmap(paddedWidth, image.height, Bitmap.Config.ARGB_8888)
-        buffer.rewind()
-        bmp.copyPixelsFromBuffer(buffer)
-        return Bitmap.createBitmap(bmp, 0, 0, image.width, image.height)
     }
 
     companion object {

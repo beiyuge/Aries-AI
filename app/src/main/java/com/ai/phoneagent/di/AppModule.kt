@@ -33,6 +33,7 @@ import com.ai.phoneagent.input.InputHelper
 import com.ai.phoneagent.VirtualScreenPreviewOverlay
 import com.ai.phoneagent.AutomationLiveNotification
 import com.ai.phoneagent.AutomationOverlay
+import com.ai.phoneagent.preview.AutomationRuntime
 import com.ai.phoneagent.core.cache.ScreenshotOverlayGuard
 import com.ai.phoneagent.net.AriesOidcAuthManager
 import com.ai.phoneagent.net.LocalMnnInferenceEngine
@@ -99,6 +100,7 @@ val appModule = module {
     single { AutomationOverlay(get()) }
     single { UIAutomationProgressOverlay(androidContext()) }
     single { ScreenshotOverlayGuard(get(), get()) }
+    single { AutomationRuntime(androidContext(), get(), get(), get(), get(), get(), get(), get()) }
 
     single {
         ToolRegistration(

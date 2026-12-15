@@ -26,6 +26,21 @@ class VirtualDisplayConfigRepository(
         val useVirtualDisplay = booleanPreferencesKey("use_virtual_display")
         val useShizukuInteraction = booleanPreferencesKey("use_shizuku_interaction")
         val autoApproveAutomation = booleanPreferencesKey("auto_approve_automation")
+        val previewEnabled = booleanPreferencesKey("rust_preview_enabled")
+        val previewLevel = stringPreferencesKey("rust_preview_level")
+    }
+
+    data class PreviewSettings(val enabled: Boolean = false, val level: String = "BALANCED")
+
+    val previewSettings = context.virtualDisplayConfigDataStore.data.map {
+        PreviewSettings(it[Keys.previewEnabled] ?: false, it[Keys.previewLevel] ?: "BALANCED")
+    }
+
+    suspend fun savePreviewSettings(settings: PreviewSettings) {
+        context.virtualDisplayConfigDataStore.edit {
+            it[Keys.previewEnabled] = settings.enabled
+            it[Keys.previewLevel] = settings.level
+        }
     }
 
     val resolutionPresetFlow: Flow<String> =

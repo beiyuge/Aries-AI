@@ -82,7 +82,7 @@ Aries AI 将任务运行、画面采集和输入注入组织到虚拟屏执行�
 
 ### 用户安装
 
-**系统要求**：Android 11（API 30）及以上；当前构建仅打包 `arm64-v8a` native 库，需使用 ARM64 设备。
+**系统要求**为 Android 11（API 30）及以上，支持 `arm64-v8a` 与 `x86_64`。本地 MNN 推理仅支持 ARM64。
 
 1. **下载安装**
    - [Releases](https://github.com/ZG0704666/Aries-AI/releases) 下载最新 APK
@@ -106,24 +106,28 @@ Aries AI 将任务运行、画面采集和输入注入组织到虚拟屏执行�
 git clone https://github.com/ZG0704666/Aries-AI.git
 cd Aries-AI
 
-# 构建项目
-./gradlew assembleDebug
+# 原生版可独立构建
+bash gradlew -PariesPreview=false assembleDebug
 
-# 安装到已连接设备
-./gradlew installDebug
+# 实验版在此基础上加入 Flutter 与 Rust，首次使用需要安装下方工具链
+python3 scripts/build_preview.py --check
+bash gradlew -PariesPreview=true assembleDebug
 ```
 
 仓库无子模块。离线语音模型不入库（约 128MB）：按 `app/src/main/assets/sherpa-models/README.md` 放置 X-ASR 模型后再使用语音功能，或直接使用 CI 产出的 APK（构建时已自动下载模型）。Windows PowerShell 使用 `./gradlew.bat` 替代 `./gradlew`。
 
 | 项目 | 当前配置 |
 |------|----------|
-| JDK | CI 使用 JDK 17 |
+| JDK | Flutter 使用 JDK 17，Gradle 守护进程使用 JDK 25 |
 | Android SDK | compileSdk 37 / targetSdk 36，minSdk 30 |
 | Build Tools | CI 安装 37.0.0 |
 | Gradle / AGP | Wrapper 9.4.1 / AGP 9.2.1 |
-| Kotlin | 2.4.10；Java / Kotlin 字节码目标为 11 |
+| Kotlin | 2.4.10，应用模块 Java / Kotlin 字节码目标为 17 |
 | 语音库 | sherpa-onnx 预编译 `.so` 随 APK 打包，无 CMake/NDK |
-| ABI / 应用 ID | `arm64-v8a` / `com.ai.phoneagent` |
+| 实验版额外依赖 | Flutter 3.44.0、Rust 1.100.1、cargo-ndk 4.1.2、NDK 28.2.13676358、SDK 36 和 Python 3 |
+| ABI / 应用 ID | `arm64-v8a`、`x86_64` / `com.ai.phoneagent` |
+
+实验版保留原应用包名。安装后在「设置 → 自动化设置」开启「试用 Flutter 任务页与 Rust 引擎」，新任务才会使用实验路径。可以随时在任务结束后关闭。详细步骤见[构建脚本与工具链](./Aries-site/docs/开发规范与工具/构建脚本与工具链.md)。
 
 配置 Android SDK 路径后构建，Debug APK 输出为 `app/build/outputs/apk/debug/app-debug.apk`。上述版本来自 [应用构建配置](./app/build.gradle.kts)、[依赖版本目录](./gradle/libs.versions.toml) 和 [CI 工作流](./.github/workflows/ci.yml)。
 

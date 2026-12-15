@@ -36,6 +36,7 @@ fun AutomationScreen(
         viewModelStoreOwner = activityOwner ?: LocalViewModelStoreOwner.current!!,
     )
     val task by viewModel.taskSnapshot.collectAsState()
+    val options by viewModel.runtime.options.collectAsState()
     // 在启动参数可能触发新运行之前，先捕获既有运行。
     var lastObservedRunId by rememberSaveable { mutableStateOf(task?.runId) }
 
@@ -43,8 +44,18 @@ fun AutomationScreen(
     LaunchedEffect(Unit) {
         AutomationViewModel.pendingLaunchArgs?.let { args ->
             AutomationViewModel.pendingLaunchArgs = null
+            if (args.forceTopOnEntry && args.automationTask.isNullOrBlank()) {
+                val restored = viewModel.runtime.restoredTask()
+                if (restored?.preview == true && viewModel.runtime.options.value?.enabled == true) {
+                    navController.navigate("task/${restored.runId}") {
+                        popUpTo("automation") { inclusive = true }
+                        launchSingleTop = true
+                    }
+                    return@LaunchedEffect
+                }
+            }
             viewModel.consumeLaunchArgs(args)
-            if (args.popBackImmediately) {
+            if (args.popBackImmediately && viewModel.runtime.options.value?.enabled == false) {
                 navController.popBackStack()
             }
         }
@@ -69,7 +80,10 @@ fun AutomationScreen(
         val openDetails = com.ai.phoneagent.navigation.shouldOpenNewTask(lastObservedRunId, currentTask)
         lastObservedRunId = currentTask?.runId
         if (openDetails && currentTask != null && navController.currentDestination?.route == "automation") {
-            navController.navigate("task/${currentTask.runId}") { launchSingleTop = true }
+            navController.navigate("task/${currentTask.runId}") {
+                if (currentTask.preview) popUpTo("automation") { inclusive = true }
+                launchSingleTop = true
+            }
         }
     }
     AutomationControlScreen(
@@ -93,6 +107,9 @@ fun AutomationScreen(
         onExecutionModeChange = { viewModel.onExecutionModeChange(it) },
         onShizukuModeChange = { viewModel.onShizukuModeChange(it) },
         onCopyLog = { viewModel.copyLog() },
+        onOpenTask = task?.takeIf { it.preview && options?.enabled == true }?.let { frame ->
+            { navController.navigate("task/${frame.runId}") { launchSingleTop = true } }
+        },
     )
 }
 

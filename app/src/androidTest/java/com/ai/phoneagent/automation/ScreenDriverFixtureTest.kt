@@ -1,7 +1,6 @@
 package com.ai.phoneagent.automation
 
-import android.app.ActivityOptions
-import android.content.Intent
+import android.graphics.Rect
 import android.os.SystemClock
 import android.view.ViewGroup
 import android.widget.Button
@@ -210,45 +209,49 @@ class ScreenDriverFixtureTest {
             ScreenshotManager(config, ScreenshotOverlayGuard(overlay, UIAutomationProgressOverlay(context))),
             ActionExecutor(context, config, overlay, AppPackageManager(ExtendedAppMapping())),
             "virtual-fixture", SystemClock.elapsedRealtime(), { android.util.Log.i("AriesScreenFixture", it) })
-        assertTrue("Could not start virtual display", driver.prepare())
-        try {
-            val displayId = requireNotNull(VirtualDisplayController.getDisplayId())
-            val options = ActivityOptions.makeBasic().setLaunchDisplayId(displayId).toBundle()
-            val clicks = AtomicInteger()
-            val point = IntArray(2)
-            val intent = Intent(context, ComponentActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            ActivityScenario.launch<ComponentActivity>(intent, options).use { scenario ->
-                lateinit var button: Button
-                scenario.onActivity { activity ->
-                    button = Button(activity).apply {
-                        text = "Virtual fixture"
-                        setOnClickListener { clicks.incrementAndGet() }
-                    }
-                    activity.setContentView(button)
-                }
-                val observation = requireNotNull(withTimeoutOrNull(8_000) {
+        val fixture = InstrumentationRegistry.getInstrumentation().context.packageName
+        // Use a separate test application and the production Shizuku launch path.
+        // API 30 can reject a normal application's ActivityOptions on an untrusted display.
+        ActivityScenario.launch(ComponentActivity::class.java).use {
+            val mainWindow = requireNotNull(service.targetRoot(0)).windowId
+            try {
+                assertTrue("Could not start virtual display", driver.prepare())
+                val displayId = requireNotNull(VirtualDisplayController.getDisplayId())
+                assertTrue(displayId > 0)
+                val launch = ActionParser().parse("do(action=\"Launch\", package=\"$fixture\", desc=\"Fixture\")")
+                assertEquals(DispatchResult.DISPATCHED, driver.execute(launch, null) { true })
+                val observation = requireNotNull(withTimeoutOrNull(45_000) {
                     var observed = driver.observe()
-                    while (observed.target?.packageName != context.packageName || observed.image == null) {
-                        delay(100)
+                    while (observed.target?.packageName != fixture || observed.image == null ||
+                        service.targetRoot(displayId)?.findAccessibilityNodeInfosByText("Fixture button").isNullOrEmpty()
+                    ) {
+                        delay(200)
                         observed = driver.observe()
                     }
                     observed
-                }) { "The virtual display did not expose a scoped window and image" }
-                scenario.onActivity {
-                    button.getLocationOnScreen(point)
-                    point[0] += button.width / 2
-                    point[1] += button.height / 2
-                }
-                val x = (point[0] * 1000 / observation.width).coerceIn(0, 999)
-                val y = (point[1] * 1000 / observation.height).coerceIn(0, 999)
+                }) { "The virtual display did not expose the fixture window and image" }
+                val root = requireNotNull(service.targetRoot(displayId))
+                assertEquals(fixture, root.packageName.toString())
+                val button = root.findAccessibilityNodeInfosByText("Fixture button").single()
+                val bounds = Rect().also(button::getBoundsInScreen)
+                val x = (bounds.centerX() * 1000 / observation.width).coerceIn(0, 999)
+                val y = (bounds.centerY() * 1000 / observation.height).coerceIn(0, 999)
                 val action = ActionParser().parse("do(action=\"Tap\", element=[$x,$y], desc=\"Fixture\")")
-                val mainWindowBeforeInput = service.targetRoot(0)?.windowId
                 assertEquals(DispatchResult.DISPATCHED, driver.execute(action, observation) { true })
-                assertEquals(1, clicks.get())
-                assertEquals(mainWindowBeforeInput, service.targetRoot(0)?.windowId)
+                val result = withTimeoutOrNull(10_000) {
+                    var label: CharSequence? = null
+                    while (label == null) {
+                        delay(100)
+                        label = service.targetRoot(displayId)?.findAccessibilityNodeInfosByText("Received")?.singleOrNull()?.text
+                    }
+                    label.toString()
+                }
+                assertEquals("Received 1", result)
+                assertEquals(mainWindow, service.targetRoot(0)?.windowId)
+            } finally {
+                driver.close()
             }
-        } finally {
-            driver.close()
+            assertEquals(null, VirtualDisplayController.getDisplayId())
         }
     }
 

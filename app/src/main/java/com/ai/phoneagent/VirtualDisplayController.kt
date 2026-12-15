@@ -83,7 +83,7 @@ object VirtualDisplayController {
     }
 
     /** 检查虚拟屏是否已启动并可用 */
-    fun isVirtualDisplayStarted(): Boolean = activeDisplayId != null && activeDisplayId!! > 0
+    fun isVirtualDisplayStarted(): Boolean = (activeDisplayId ?: 0) > 0
 
     /** 获取当前活动的 displayId */
     fun getDisplayId(): Int? = activeDisplayId
@@ -117,7 +117,12 @@ object VirtualDisplayController {
      */
     @Synchronized
     fun prepareForTask(context: Context, adbExecPath: String): Int? {
-        // 标记应该使用虚拟屏
+        fun unavailable(): Int? {
+            if (activeDisplayId != null) engine().stop()
+            activeDisplayId = null
+            shouldUseVirtualDisplay = false
+            return null
+        }
         shouldUseVirtualDisplay = true
 
         Log.i(
@@ -128,13 +133,11 @@ object VirtualDisplayController {
         // 检查 Shizuku 权限
         if (!ShizukuBridge.pingBinder()) {
             Log.e(TAG, "Shizuku binder not ready - please start Shizuku app first")
-            activeDisplayId = null
-            return null
+            return unavailable()
         }
         if (!ShizukuBridge.hasPermission()) {
             Log.e(TAG, "Shizuku permission not granted - please grant permission in Shizuku app")
-            activeDisplayId = null
-            return null
+            return unavailable()
         }
 
         Log.i(TAG, "Shizuku permission OK, checking existing display...")
@@ -179,8 +182,7 @@ object VirtualDisplayController {
         }
 
         Log.w(TAG, "ShizukuVirtualDisplayEngine.ensureStarted failed", r.exceptionOrNull())
-        activeDisplayId = null
-        return null
+        return unavailable()
     }
 
     /** 为 Monitor 确保虚拟屏存在 */

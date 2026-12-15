@@ -45,6 +45,7 @@ val uiModule = module {
             application = get(),
             appPrefsRepository = get(),
             automationResultsRepository = get(),
+            runtime = get(),
             toolRegistration = get<ToolRegistration>(),
             liveNotification = get(),
             automationOverlay = get(),

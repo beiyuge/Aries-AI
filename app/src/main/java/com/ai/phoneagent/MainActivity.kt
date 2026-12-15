@@ -442,6 +442,7 @@ class MainActivity : AppCompatActivity() {
 
     private val appPrefsRepository by inject<AppPreferencesRepository>()
     private val automationInstructionGateway by inject<ActivityAutomationInstructionGateway>()
+    private val automationRuntime by inject<com.ai.phoneagent.preview.AutomationRuntime>()
     private val automationDispatchAuthenticator by inject<AutomationDispatchAuthenticator>()
     private val localMnnInferenceEngine by inject<LocalMnnInferenceEngine>()
     private val modelScopeModelDownloader by inject<ModelScopeModelDownloader>()
@@ -597,6 +598,7 @@ class MainActivity : AppCompatActivity() {
     private var ariesSelectedModel by mutableStateOf("")
     private val navControllerState = mutableStateOf<NavHostController?>(null)
     private val routeNavigationActionState = mutableStateOf<((String) -> Unit)?>(null)
+    private var pendingAutomationRoute: String? = null
     private val pendingQwenDownloadIds = linkedSetOf<Long>()
     private var qwenDownloadReceiverRegistered = false
 
@@ -795,6 +797,10 @@ class MainActivity : AppCompatActivity() {
                                 launchSingleTop = true
                             }
                         }
+                    }
+                    pendingAutomationRoute?.let { route ->
+                        pendingAutomationRoute = null
+                        navigateToRoute(route)
                     }
                     onDispose {
                         navController.removeOnDestinationChangedListener(destinationListener)
@@ -1786,6 +1792,13 @@ class MainActivity : AppCompatActivity() {
         val args = AutomationViewModel.extractLaunchArgsFromIntent(currentIntent) ?: return
         // 清除已消费的字段，避免重复处理
         stripAutomationControlExtras(currentIntent)
+        if (args.automationTask.isNullOrBlank() && args.forceTopOnEntry) {
+            val frame = automationRuntime.task.value
+            if (frame?.preview == true && automationRuntime.options.value?.enabled == true) {
+                navigateToRoute("task/${frame.runId}")
+                return
+            }
+        }
         // 暂存参数，供 AutomationScreen 组合时消费
         AutomationViewModel.pendingLaunchArgs = args
         navigateToRoute(Routes.Automation.route)
@@ -2083,9 +2096,11 @@ class MainActivity : AppCompatActivity() {
         )
     }
 
-    private fun isHomeAutomationAutoConfirmEnabled(): Boolean {
+    private fun isHomeAutomationAutoConfirmEnabled(instruction: String): Boolean {
         if (navControllerState.value?.currentDestination?.route != Routes.Home.route || selectedMainPage != 1) return false
-        return VirtualDisplayConfig.getAutoApproveAutomation(this)
+        if (!VirtualDisplayConfig.getAutoApproveAutomation(this)) return false
+        val options = automationRuntime.options.value ?: return false
+        return !options.enabled || com.ai.phoneagent.preview.canUseCountdown(instruction)
     }
 
     private fun syncAutomationAutoConfirmState(conversation: Conversation? = activeConversation) {
@@ -2103,7 +2118,7 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
-        if (!isHomeAutomationAutoConfirmEnabled()) {
+        if (!isHomeAutomationAutoConfirmEnabled(target.instruction)) {
             clearAutomationAutoConfirm()
             return
         }
@@ -2153,7 +2168,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun shouldContinueAutomationAutoConfirm(target: PendingAutomationConfirmTarget): Boolean {
-        if (!isHomeAutomationAutoConfirmEnabled()) return false
+        if (!isHomeAutomationAutoConfirmEnabled(target.instruction)) return false
         if (automationAutoConfirmRef != target.messageRef) return false
         if (!resolveAutomationReadyState().ready) return false
 
@@ -2266,6 +2281,14 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun resolveAutomationReadyState(): AutomationReadyState {
+        if (automationRuntime.options.value?.enabled == true) {
+            if ((VirtualDisplayConfig.getUseVirtualDisplay(this) || VirtualDisplayConfig.getUseShizukuInteraction(this)) &&
+                !ShizukuBridge.isShizukuAvailable()
+            ) return AutomationReadyState(false, getString(R.string.preview_shizuku_error))
+            if (PhoneAgentAccessibilityService.instance == null && !isAutomationAccessibilityEnabled()) {
+                return AutomationReadyState(false, getString(R.string.preview_service_error))
+            }
+        }
         val accessibilityConnected = PhoneAgentAccessibilityService.instance != null
         if (accessibilityConnected) {
             return AutomationReadyState(true, "")
@@ -2371,7 +2394,11 @@ class MainActivity : AppCompatActivity() {
             navControllerState.value?.popBackStack(Routes.Home.route, false)
             return
         }
-        val navigate = routeNavigationActionState.value ?: return
+        val navigate = routeNavigationActionState.value
+        if (navigate == null) {
+            if (route == Routes.Automation.route || route.startsWith("task/")) pendingAutomationRoute = route
+            return
+        }
         if (closeDrawerFirst) {
             navigateFromDrawer {
                 navigate(route)

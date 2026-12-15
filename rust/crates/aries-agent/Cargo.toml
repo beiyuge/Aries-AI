@@ -1,0 +1,12 @@
+[package]
+name = "aries-agent"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+aries-core.workspace = true
+aries-model.workspace = true
+aries-policy.workspace = true
+serde.workspace = true
+serde_json.workspace = true

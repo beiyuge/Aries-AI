@@ -1,0 +1,321 @@
+//! Pure, per-run policy. Never share approvals between runs or infer consent from model text.
+use aries_core::{Action, Level, Observation};
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Decision {
+    Allow,
+    Confirm(String),
+    Manual(&'static str),
+    Deny(&'static str),
+}
+
+const PRIVATE_PACKAGES: &[&str] = &[
+    "com.android.contacts",
+    "com.google.android.contacts",
+    "com.android.dialer",
+    "com.google.android.dialer",
+    "com.tencent.mm",
+    "com.tencent.mobileqq",
+    "com.android.mms",
+    "com.google.android.apps.messaging",
+    "com.android.phone",
+    "com.android.messaging",
+    "com.eg.android.AlipayGphone",
+    "com.google.android.apps.walletnfcrel",
+    "com.android.email",
+    "com.google.android.gm",
+];
+pub fn private_package(p: &str) -> bool {
+    PRIVATE_PACKAGES.contains(&p)
+}
+
+const PROTECTED_PACKAGES: &[&str] = &[
+    "com.android.systemui",
+    "com.android.permissioncontroller",
+    "com.google.android.permissioncontroller",
+    "com.android.packageinstaller",
+    "com.google.android.packageinstaller",
+    "com.android.providers.telephony",
+    "com.miui.securitycenter",
+    "com.netease.mail.security",
+];
+pub fn protected_package(p: &str) -> bool {
+    PROTECTED_PACKAGES.contains(&p)
+}
+
+fn sensitive(s: &str) -> bool {
+    let lower = s.to_ascii_lowercase();
+    [
+        "密码",
+        "验证码",
+        "安全码",
+        "银行卡",
+        "信用卡",
+        "确认支付",
+        "确认付款",
+        "支付密码",
+        "确认转账",
+        "password",
+        "security code",
+        "passcode",
+        "cvv",
+        "one-time code",
+        "confirm payment",
+    ]
+    .iter()
+    .any(|k| lower.contains(k))
+}
+
+/// The legacy preference can only opt ordinary, read-only goals into a home countdown.
+/// It never supplies the answer to an in-run prompt.
+pub fn can_use_countdown(goal: &str) -> bool {
+    let s = goal.trim().to_ascii_lowercase();
+    [
+        "打开", "查看", "浏览", "查找", "搜索", "查询", "看看", "open ", "view ", "search ",
+    ]
+    .iter()
+    .any(|v| s.starts_with(v))
+        && !sensitive(&s)
+        && !PRIVATE_PACKAGES
+            .iter()
+            .chain(PROTECTED_PACKAGES)
+            .any(|p| s.contains(&p.to_ascii_lowercase()))
+        && ![
+            "支付",
+            "付款",
+            "转账",
+            "发送",
+            "发给",
+            "转发",
+            "删除",
+            "下单",
+            "修改",
+            "设置为",
+            "下载",
+            "安装",
+            "购买",
+            "提交",
+            "发布",
+            "保存",
+            "授权",
+            "权限",
+            "登录",
+            "拨打",
+            "通讯录",
+            "短信",
+            "微信",
+            "邮箱",
+            "联系人",
+            "银行",
+            "payment",
+            "send",
+            "transfer",
+            "install",
+            "delete",
+            "login",
+            "submit",
+            "buy",
+            "grant",
+            "permission",
+            "password",
+            "account",
+            "bank",
+            "gmail",
+            "wechat",
+            "alipay",
+            "contacts",
+            "wallet",
+            "message",
+            "dialer",
+            "call_api",
+        ]
+        .iter()
+        .any(|k| s.contains(k))
+}
+
+pub fn read(obs: &Observation, level: Level, cloud: bool, consented: bool) -> Decision {
+    // Navigation labels such as “Passwords & accounts” on the settings index are not
+    // evidence of a secret input. Password widgets are checked across the whole tree.
+    let content = obs
+        .text
+        .to_ascii_lowercase()
+        .replace("passwords & accounts", "")
+        .replace("passwords and accounts", "")
+        .replace("密码和帐号", "")
+        .replace("密码和账号", "")
+        .replace("密码与账号", "")
+        .replace("密码与安全", "")
+        .replace("密码、通行密钥和账号", "");
+    if obs.protected
+        || protected_package(&obs.package)
+        || sensitive(&content)
+        || [
+            "允许访问此设备",
+            "授予此权限",
+            "无障碍权限",
+            "安装此应用",
+            "允许该应用",
+            "allow access to",
+        ]
+        .iter()
+        .any(|p| obs.text.to_ascii_lowercase().contains(p))
+    {
+        return Decision::Manual("受保护或包含私密内容的页面，请手动处理后继续");
+    }
+    if !consented
+        && ((cloud && private_package(&obs.package))
+            || (level == Level::Cautious
+                && (private_package(&obs.package) || obs.package == "com.android.settings")))
+    {
+        let purpose = if cloud {
+            "并将此应用的界面内容交给云端模型"
+        } else {
+            "供本地模型使用"
+        };
+        return Decision::Confirm(format!(
+            "允许本次任务读取 {} 的界面{purpose}？",
+            obs.package
+        ));
+    }
+    Decision::Allow
+}
+
+fn browsing_scroll(a: &Action) -> bool {
+    fn point(s: &str) -> Option<(f32, f32)> {
+        let (x, y) = s.split_once(',')?;
+        Some((x.trim().parse().ok()?, y.trim().parse().ok()?))
+    }
+    match (point(a.field("start")), point(a.field("end"))) {
+        (Some((sx, sy)), Some((ex, ey))) => {
+            (sy - ey).abs() >= 80. && (sx - ex).abs() < (sy - ey).abs() / 2.
+        }
+        _ => false,
+    }
+}
+
+// Labels and model-supplied text are untrusted. Keep them on one line, outside
+// the trusted question, and make truncation explicit.
+fn excerpt(text: &str, max: usize) -> String {
+    let mut chars = text.chars().map(|c| match c {
+        '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{2028}' | '\u{2029}' => ' ',
+        '「' | '」' => '"',
+        c if c.is_control() => ' ',
+        _ => c,
+    });
+    let mut result: String = chars.by_ref().take(max).collect();
+    if chars.next().is_some() {
+        result.push('…');
+    }
+    result
+}
+
+pub fn action(a: &Action, obs: &Observation, level: Level, visited: bool) -> Decision {
+    let pkg = if a.name == "launch" {
+        a.field("package")
+    } else {
+        &obs.package
+    };
+    if protected_package(pkg) {
+        return Decision::Deny("禁止自动操作受保护的系统界面");
+    }
+    if a.name == "launch" {
+        if level == Level::Cautious
+            && !visited
+            && (pkg == "com.android.settings" || private_package(pkg))
+        {
+            return Decision::Confirm(format!("允许本次任务进入 {pkg}？"));
+        }
+        return Decision::Allow;
+    }
+    if obs.protected {
+        return Decision::Manual("请在设备上手动处理敏感页面");
+    }
+    if matches!(a.name.as_str(), "back" | "home") || (a.name == "swipe" && browsing_scroll(a)) {
+        return Decision::Allow;
+    }
+    let target = obs
+        .targets
+        .get(a.field("id"))
+        .map(String::as_str)
+        .unwrap_or("");
+    let details = format!("{} {} {}", a.field("desc"), a.field("description"), target);
+    if sensitive(&details)
+        || sensitive(a.field("text"))
+        || [
+            "支付",
+            "付款",
+            "转账",
+            "授权",
+            "安装应用",
+            "payment",
+            "confirm transfer",
+        ]
+        .iter()
+        .any(|s| details.to_ascii_lowercase().contains(s))
+    {
+        return Decision::Manual("此操作涉及敏感信息或授权，请手动完成");
+    }
+    // A coordinate or an icon alone does not prove a button's effect. Never
+    // classify it as navigation merely because a model calls it 'view'.
+    let editing = a.name == "type";
+    let consequential = [
+        "发送", "提交", "删除", "清空", "发布", "下单", "购买", "拨号", "保存", "分享", "转发",
+        "移除", "同意", "send", "submit", "delete", "publish", "order", "save", "share", "call",
+    ]
+    .iter()
+    .any(|k| details.to_ascii_lowercase().contains(k));
+    let identified_nav = a.name == "tap"
+        && !target.is_empty()
+        && [
+            "返回",
+            "详情",
+            "搜索",
+            "查看更多",
+            "下一页",
+            "上一页",
+            "帮助",
+            "关于",
+            "back",
+            "search",
+            "details",
+        ]
+        .iter()
+        .any(|s| target.trim().eq_ignore_ascii_case(s));
+    if !consequential
+        && (identified_nav
+            || (editing
+                && level == Level::Convenient
+                && !private_package(pkg)
+                && pkg != "com.android.settings"
+                && obs.focused
+                && !a.field("text").contains(['\n', '\r'])))
+    {
+        return Decision::Allow;
+    }
+    let operation = match a.name.as_str() {
+        "type" => "输入文字",
+        "longpress" => "长按",
+        "doubletap" => "双击",
+        "tap" => "点击",
+        "swipe" => "滑动",
+        _ => "执行操作",
+    };
+    let label = excerpt(target, 40);
+    let hint = if !label.is_empty() {
+        format!("「{label}」")
+    } else if !a.field("element").is_empty() {
+        format!("位置 [{}]", a.field("element"))
+    } else {
+        String::new()
+    };
+    let detail = if editing {
+        format!("\n输入内容「{}」", excerpt(a.field("text"), 80))
+    } else if a.name == "swipe" {
+        format!("\n从 [{}] 滑到 [{}]", a.field("start"), a.field("end"))
+    } else {
+        String::new()
+    };
+    Decision::Confirm(format!(
+        "允许在 {pkg} 中{operation}{hint}？仅本次有效。{detail}"
+    ))
+}

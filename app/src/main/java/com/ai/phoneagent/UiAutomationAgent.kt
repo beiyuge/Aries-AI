@@ -394,6 +394,8 @@ internal class UiAutomationAgent(
                     onLog("[执行] ${latest.snapshot?.screenId.orEmpty()} 已重新观察，操作是否完成仍未确认")
                     return AgentResult(false, "无法确认动作是否完成，请检查当前界面", step)
                 }
+                DispatchResult.TARGET_NOT_FOUND, DispatchResult.INVALID_ARGUMENT,
+                DispatchResult.FOCUS_REQUIRED, DispatchResult.UNSUPPORTED,
                 DispatchResult.REFUSED -> return AgentResult(false, "动作未获许可或目标不可用，请检查当前界面", step)
             }
         }

@@ -63,6 +63,44 @@ class ScreenModelBuilderTest {
     }
 
     @Test
+    fun `确认绑定完整页面而非截断后的文本`() {
+        fun page(checked: Boolean, suffix: String = ""): ScreenSnapshot {
+            val toggle = node(bounds = Rect(0, 5, 10, 15), text = "提醒", clickable = true).apply {
+                isCheckable = true
+                @Suppress("DEPRECATION") // Test SDK 35 uses binary checkbox state.
+                isChecked = checked
+            }
+            val long = node(bounds = Rect(0, 16, 10, 25), text = "a".repeat(ScreenTextCaps.FULL_CAP) + suffix)
+            val root = tree(node(bounds = Rect(0, 0, 100, 100)), listOf(toggle, long))
+            return buildScreenSnapshot(root, "s1", null, null, 100, 100, null, null,
+                listOf("确认支付"), charBudget = 100, bindActions = true)
+        }
+        val before = page(false)
+        assertNotNull(before.treeIdentity)
+        assertEquals(before.treeIdentity, page(false).treeIdentity)
+        assertNotEquals(before.treeIdentity, page(true).treeIdentity)
+        val hidden = page(false, "确认支付")
+        assertEquals(before.text, hidden.text)
+        assertNotEquals(before.treeIdentity, hidden.treeIdentity)
+        assertTrue(!before.protectedContent)
+        assertTrue(hidden.protectedContent)
+    }
+
+    @Test
+    fun `根节点和输入提示也参与隐私检查`() {
+        for (root in listOf(
+            node("请输入验证码", null),
+            node(bounds = null).apply { hintText = "验证码" },
+            node(bounds = null).apply { stateDescription = "验证码已发送" },
+        )) {
+            val page = buildScreenSnapshot(root, "s1", null, null, 100, 100, null, null,
+                listOf("验证码"), bindActions = true)
+            assertTrue(page.protectedContent)
+            assertTrue(!page.text.contains("验证码"))
+        }
+    }
+
+    @Test
     fun `折叠布局节点保留交互与文本节点并编号`() {
         val root = tree(
             node(bounds = Rect(0, 0, 1080, 1920)),

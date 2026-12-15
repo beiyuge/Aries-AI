@@ -20,6 +20,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.ai.phoneagent.R
 import com.ai.phoneagent.core.designsystem.theme.AriesMaterialTheme
 import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Assert.assertEquals
@@ -32,13 +33,17 @@ import org.junit.runner.RunWith
 class InputBarVoiceTest {
     @get:Rule val compose = createComposeRule()
 
+    private val resources get() = InstrumentationRegistry.getInstrumentation().targetContext.resources
+
+    private fun height(id: Int) = (resources.getDimension(id) / resources.displayMetrics.density).dp
+
     @Test
-    fun recordingWaveformRendersInsideTheOriginalVoiceCapsule() {
+    fun recordingWaveformRendersInsideTheExpandedVoiceCapsule() {
         renderInputBar(state = InputState.VoiceRecording())
 
         val capsule = compose.onNodeWithTag("voice_input_capsule")
         val wave = compose.onNodeWithTag("voice_input_waveform")
-        capsule.assertHeightIsEqualTo(64.dp)
+        capsule.assertHeightIsEqualTo(height(R.dimen.m3t_voice_record_pill_height))
         wave.assertIsDisplayed()
         val capsuleBounds = capsule.fetchSemanticsNode().boundsInRoot
         val waveBounds = wave.fetchSemanticsNode().boundsInRoot
@@ -76,7 +81,7 @@ class InputBarVoiceTest {
 
         compose.onNodeWithContentDescription(voiceButtonLabel).performClick()
 
-        compose.onNodeWithTag("voice_input_capsule").assertHeightIsEqualTo(64.dp)
+        compose.onNodeWithTag("voice_input_capsule").assertHeightIsEqualTo(height(R.dimen.m3t_input_bar_voice_height))
     }
 
     @Test
@@ -132,7 +137,17 @@ class InputBarVoiceTest {
     }
 
     @Test
+    fun slidingBackInsideHysteresisBandStillCancels() {
+        // 80 dp back from the origin is still above the 57.6 dp exit threshold.
+        assertReleaseAfterSlidingBack(120f, expectedEnds = 0, expectedCancels = 1)
+    }
+
+    @Test
     fun slidingBackOutsideCancelThresholdRestoresRelease() {
+        assertReleaseAfterSlidingBack(170f, expectedEnds = 1, expectedCancels = 0)
+    }
+
+    private fun assertReleaseAfterSlidingBack(distance: Float, expectedEnds: Int, expectedCancels: Int) {
         val ends = AtomicInteger()
         val cancels = AtomicInteger()
         renderInputBar(
@@ -145,17 +160,19 @@ class InputBarVoiceTest {
             down(center)
             advanceEventTime(700)
             moveBy(Offset(0f, -200f * density))
-            moveBy(Offset(0f, 120f * density))
+            moveBy(Offset(0f, distance * density))
             up()
         }
 
-        assertEquals(1, ends.get())
-        assertEquals(0, cancels.get())
+        assertEquals(expectedEnds, ends.get())
+        assertEquals(expectedCancels, cancels.get())
     }
 
     @Test
     fun recognizingCancelStateShowsCancelHint() {
         renderInputBar(state = InputState.VoiceRecognizing(isCancelling = true))
+        compose.onNodeWithTag("voice_input_capsule")
+            .assertHeightIsEqualTo(height(R.dimen.m3t_voice_record_pill_height))
 
         val cancelHint = InstrumentationRegistry.getInstrumentation().targetContext
             .getString(com.ai.phoneagent.R.string.voice_release_to_cancel)
@@ -219,6 +236,8 @@ class InputBarVoiceTest {
                 )
             }
         }
-        compose.onNodeWithTag("voice_input_capsule").assertHeightIsEqualTo(64.dp)
+        if (state == InputState.VoiceIdle) {
+            compose.onNodeWithTag("voice_input_capsule").assertHeightIsEqualTo(height(R.dimen.m3t_input_bar_voice_height))
+        }
     }
 }

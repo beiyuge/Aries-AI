@@ -713,6 +713,17 @@ class PhoneAgentAccessibilityService : AccessibilityService() {
         return window?.root
     }
 
+    /** Bind a preview Type approval to one visible editor even if focus moves within this window. */
+    internal fun automationFocusKey(displayId: Int): String? {
+        val root = targetRoot(displayId) ?: return null
+        val node = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return null
+        if (node.isPassword || !node.isFocused || !node.isVisibleToUser ||
+            !isTextInputCapable(node) || !belongsToRootPackage(node, root)
+        ) return null
+        val bounds = Rect().also(node::getBoundsInScreen)
+        return listOf(node.windowId, node.viewIdResourceName, node.className, bounds).joinToString("|")
+    }
+
     internal fun hasAutomationInputFocus(displayId: Int): Boolean {
         val root = targetRoot(displayId) ?: return false
         val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return false
@@ -724,6 +735,57 @@ class PhoneAgentAccessibilityService : AccessibilityService() {
         val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return false
         return !focused.isPassword && isTextInputCapable(focused) && belongsToRootPackage(focused, root) &&
                 trySetTextOnNode(focused, text)
+    }
+
+    /** Null means nothing was sent. A false acknowledgement must never trigger a second write. */
+    internal fun setVerifiedAutomationText(
+        displayId: Int,
+        text: String,
+        fields: Map<String, String>,
+        width: Int,
+        height: Int,
+        packageName: String?,
+        guard: () -> Boolean,
+    ): Boolean? {
+        val root = targetRoot(displayId) ?: return null
+        val node = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return null
+        if (root.packageName?.toString() != packageName || !belongsToRootPackage(node, root) ||
+            node.isPassword || !isTextInputCapable(node) || !node.isFocused || !node.isVisibleToUser
+        ) return null
+        val bounds = Rect().also(node::getBoundsInScreen)
+        for ((selector, expected) in fields) {
+            val actual = when (selector) {
+                "resourceid", "resource_id" -> node.viewIdResourceName
+                "contentdesc", "content_desc" -> node.contentDescription?.toString()
+                "classname", "class_name" -> node.className?.toString()
+                "elementtext", "element_text", "targettext", "target_text" -> node.text?.toString()
+                "element", "point" -> {
+                    val point = com.ai.phoneagent.core.utils.ActionUtils.parsePoint(expected) ?: return null
+                    val (x, y) = com.ai.phoneagent.core.utils.ActionUtils.parsePointToScreen(point, width, height)
+                    if (!bounds.contains(x.toInt(), y.toInt())) return null
+                    continue
+                }
+                "id" -> {
+                    val id = expected.toIntOrNull() ?: return null
+                    val snapshot = com.ai.phoneagent.core.automation.buildScreenSnapshot(
+                        root, "focus", null, packageName, width, height, null, null, emptyList(),
+                    )
+                    val target = snapshot.element(id) ?: return null
+                    if (target.bounds != bounds || target.viewId != node.viewIdResourceName ||
+                        !target.editable || target.password
+                    ) return null
+                    continue
+                }
+                "text", "desc", "description" -> continue
+                else -> return null
+            }
+            if (actual != expected) return null
+        }
+        val value = resolveTextToApplyForSetAction(node, text)
+        if (!guard()) return null
+        return node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply {
+            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, value)
+        })
     }
 
     fun setTextOnFocused(text: String): Boolean {

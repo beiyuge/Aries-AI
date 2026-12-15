@@ -430,12 +430,12 @@ class AutomationOverlay(
         }
     }
 
-    fun complete(message: String, success: Boolean = true) {
-        liveNotification.complete(message, success)
+    fun complete(message: String, success: Boolean = true, title: String? = null) {
+        liveNotification.complete(message, success, title)
         runOnMain {
             val v = container ?: return@runOnMain
             v.setProgress(1f)
-            val status = v.context.getString(if (success) R.string.ui_v2_success else R.string.ui_v2_failed)
+            val status = title ?: v.context.getString(if (success) R.string.ui_v2_success else R.string.ui_v2_failed)
             v.setTexts(status, message.take(34), status)
             v.playCompleteEffect {
                 runOnMain {

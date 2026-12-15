@@ -60,6 +60,7 @@ fun TaskScreen(navController: NavHostController, runId: String, resultPage: Bool
         TaskStatus.MODEL_REPORTED_COMPLETE -> R.string.ui_v2_model_reported_completion
         TaskStatus.CANCELLED -> R.string.ui_v2_cancelled
         TaskStatus.STOP -> R.string.ui_v2_stopped
+        TaskStatus.INTERRUPTED -> R.string.preview_interrupted_title
         else -> R.string.ui_v2_failed
     })
     LaunchedEffect(runId, status, resultPage) {
@@ -78,7 +79,8 @@ fun TaskScreen(navController: NavHostController, runId: String, resultPage: Bool
     Scaffold(containerColor = Color.Transparent, topBar = {
         AriesPageTopBar(stringResource(if (resultPage) R.string.ui_v2_task_result else R.string.ui_v2_task_details), { navController.popBackStack() })
     }, bottomBar = {
-        if (!resultPage && status != null && !status.isTerminal) {
+        // A saved frame is read-only. Controls must never act on a newer, unrelated run.
+        if (!resultPage && task != null && !task.status.isTerminal && !task.preview) {
             FlowRow(Modifier.fillMaxWidth().navigationBarsPadding().padding(spacing), horizontalArrangement = Arrangement.spacedBy(gap, Alignment.CenterHorizontally), verticalArrangement = Arrangement.spacedBy(gap)) {
                 AriesGlassButton(onClick = vm::togglePause) {
                     Text(stringResource(if (status == TaskStatus.PAUSED || status == TaskStatus.PAUSE_REQUESTED) R.string.ui_v2_resume else R.string.ui_v2_pause))

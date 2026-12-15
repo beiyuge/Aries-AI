@@ -2,7 +2,11 @@ package com.ai.phoneagent.viewmodel
 
 import com.ai.phoneagent.core.automation.TaskSnapshot
 import com.ai.phoneagent.core.automation.TaskStatus
-import kotlinx.coroutines.flow.MutableStateFlow
+import com.ai.phoneagent.preview.AutomationRuntime
+import com.ai.phoneagent.preview.PreviewLevel
+import com.ai.phoneagent.preview.RunSpec
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import android.Manifest
@@ -60,6 +64,7 @@ import kotlin.coroutines.resume
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -70,6 +75,7 @@ class AutomationViewModel(
     application: Application,
     private val appPrefsRepository: AppPreferencesRepository,
     private val automationResultsRepository: AutomationResultsRepository,
+    val runtime: AutomationRuntime,
     private val toolRegistration: ToolRegistration,
     private val liveNotification: AutomationLiveNotification,
     private val automationOverlay: AutomationOverlay,
@@ -135,7 +141,7 @@ class AutomationViewModel(
     private val appContext: Context = application.applicationContext
     private var hostActivityRef: WeakReference<Activity>? = null
 
-    private val mutableTask = MutableStateFlow<TaskSnapshot?>(null)
+    private val mutableTask = runtime.mutableTask
     val taskSnapshot = mutableTask.asStateFlow()
     val latestResult = automationResultsRepository.resultFlow
     private var agentJob: Job? = null
@@ -214,7 +220,7 @@ class AutomationViewModel(
     private val stopFromOverlayReceiver =
         object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
-                if (intent?.action == VirtualScreenPreviewOverlay.ACTION_STOP_AUTOMATION) {
+                if (!runtime.previewRunning && intent?.action == VirtualScreenPreviewOverlay.ACTION_STOP_AUTOMATION) {
                     appendLog("[虚拟屏] 收到关闭请求，正在停止任务并清理虚拟屏…")
                     handleStopFromOverlay()
                 }
@@ -224,7 +230,7 @@ class AutomationViewModel(
     private val pauseToggleReceiver =
         object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
-                if (intent?.action == VirtualScreenPreviewOverlay.ACTION_PAUSE_TOGGLE) {
+                if (!runtime.previewRunning && intent?.action == VirtualScreenPreviewOverlay.ACTION_PAUSE_TOGGLE) {
                     togglePause()
                 }
             }
@@ -257,6 +263,20 @@ class AutomationViewModel(
         checkAccessibilityStatus()
         initSherpaModel()
         registerOverlayReceivers()
+        viewModelScope.launch {
+            runtime.options.filterNotNull().collect { checkAccessibilityStatus() }
+        }
+        viewModelScope.launch {
+            taskSnapshot.collect { frame ->
+                if (frame?.preview == true) {
+                    logText = frame.log
+                    paused = frame.status == TaskStatus.PAUSED
+                    if (!frame.status.isTerminal) taskText = frame.goal
+                    updateComposeControlState(canStart = composeCanStart)
+                    if (isBackgroundMode) updateVirtualDisplayStatus()
+                }
+            }
+        }
     }
 
     fun attachHostActivity(activity: Activity?) {
@@ -283,6 +303,7 @@ class AutomationViewModel(
     }
 
     fun onExecutionModeChange(backgroundMode: Boolean) {
+        if (runtime.previewRunning) return
         // 开关偏好切换不再被后台就绪检查阻断：点开即开、点关即关；
         // 运行时就绪校验留给真正启动执行时（startAgent/resolver）处理。
         setExecutionMode(backgroundMode)
@@ -290,6 +311,7 @@ class AutomationViewModel(
     }
 
     fun onShizukuModeChange(checked: Boolean) {
+        if (runtime.previewRunning) return
         setUseShizukuInteraction(checked)
     }
 
@@ -328,7 +350,7 @@ class AutomationViewModel(
     }
 
     fun onStartOrTerminateClick() {
-        if (agentJob != null) {
+        if (agentJob != null || runtime.previewRunning) {
             stopAgent()
         } else {
             startAgent()
@@ -358,6 +380,10 @@ class AutomationViewModel(
         val task = args.automationTask?.trim().orEmpty()
         if (task.isBlank()) return
 
+        if (agentJob != null || runtime.previewRunning) {
+            Toast.makeText(appContext, R.string.preview_busy, Toast.LENGTH_SHORT).show()
+            return
+        }
         val source = args.automationSource?.trim().orEmpty()
         val autoStart = args.automationAutoStart
         val keepMainOnTop = args.keepMainOnTop
@@ -371,18 +397,12 @@ class AutomationViewModel(
         requestedRunId = args.runId
         taskText = task
 
-        if (source.isNotBlank()) {
-            appendLog("接收任务来源：$source")
+        if (runtime.options.value?.enabled == false) {
+            if (source.isNotBlank()) appendLog("接收任务来源：$source")
+            appendLog("接收任务：$task")
         }
-        appendLog("接收任务：$task")
 
         if (!autoStart) return
-
-        if (agentJob != null) {
-            appendLog("当前自动化任务仍在执行，暂不自动启动新任务")
-            Toast.makeText(appContext, "当前有任务在执行，请先停止再重试", Toast.LENGTH_SHORT).show()
-            return
-        }
 
         if (keepMainOnTop) {
             bringMainActivityToFront()
@@ -398,7 +418,10 @@ class AutomationViewModel(
     fun checkAccessibilityStatus() {
         try {
             val state = collectRuntimeConnectionState()
-            val shouldShowShizuku = state.shizukuBinderConnected
+            val preview = runtime.options.value?.enabled == true
+            // A saved Shizuku choice must stay visible when the service disconnects.
+            // The preview cannot silently switch its execution mode to accessibility.
+            val shouldShowShizuku = state.shizukuBinderConnected || (preview && useShizukuInteraction)
             val effectiveUseShizuku = useShizukuInteraction && shouldShowShizuku
             val canStart = resolveRuntimeInteractionPreference(effectiveUseShizuku, state) != null
             composeCanStart = canStart
@@ -411,7 +434,7 @@ class AutomationViewModel(
                     "请先满足当前模式的连接条件后再开始"
                 }
             showShizukuControls = shouldShowShizuku
-            showShizukuAuthorize = shouldShowShizuku
+            showShizukuAuthorize = state.shizukuBinderConnected
             updateComposeControlState(canStart)
             updateComposeStatusSnapshot(effectiveUseShizuku, state, canStart)
         } catch (e: Exception) {
@@ -472,7 +495,7 @@ class AutomationViewModel(
     }
 
     private fun updateComposeControlState(canStart: Boolean) {
-        val running = agentJob != null
+        val running = agentJob != null || (runtime.previewRunning && mutableTask.value?.status?.isTerminal == false)
         startButtonText =
             if (running) {
                 appContext.getString(R.string.automation_terminate)
@@ -541,7 +564,7 @@ class AutomationViewModel(
                 Toast.makeText(appContext, "未检测到 Shizuku 授权，已发起授权请求，请先在弹窗中授予", Toast.LENGTH_SHORT).show()
             } else {
                 val latestState = collectRuntimeConnectionState()
-                if (!latestState.accessibilityEnabled && latestState.shizukuReady) {
+                if (runtime.options.value?.enabled == false && !latestState.accessibilityEnabled && latestState.shizukuReady) {
                     val granted = grantAccessibilityViaShizuku()
                     if (granted) {
                         Toast.makeText(appContext, "已通过 Shizuku 自动开启无障碍", Toast.LENGTH_SHORT).show()
@@ -621,7 +644,7 @@ class AutomationViewModel(
             }
     }
 
-    private fun saveRunResult(
+    private suspend fun saveRunResult(
         success: Boolean,
         message: String,
         steps: Int,
@@ -639,7 +662,9 @@ class AutomationViewModel(
         }
         mutableTask.update { it?.copy(status = status, message = message, steps = steps, log = logText) }
         val snapshot = mutableTask.value
-        viewModelScope.launch {
+        // Finish the terminal write before releasing the single-run owner. A slow
+        // legacy save must never replace a newer preview checkpoint after cancellation.
+        withContext(NonCancellable) {
             runCatching {
                 automationResultsRepository.saveResult(
                     success = success,
@@ -662,7 +687,7 @@ class AutomationViewModel(
         viewModelScope.launch(Dispatchers.IO) {
             runCatching {
                 val result = automationResultsRepository.getLastResultBlocking()
-                if (result.time <= 0 || System.currentTimeMillis() - result.time >= 24 * 60 * 60 * 1000) {
+                if (result.preview || result.time <= 0 || System.currentTimeMillis() - result.time >= 24 * 60 * 60 * 1000) {
                     return@runCatching
                 }
 
@@ -779,11 +804,21 @@ class AutomationViewModel(
     }
 
     fun startAgent() {
-        if (agentJob != null) return
+        if (agentJob != null || runtime.previewRunning) return
+        val options = runtime.options.value
+        if (options == null) {
+            val pending = taskText
+            viewModelScope.launch {
+                runtime.options.filterNotNull().first()
+                if (taskText == pending) startAgent()
+            }
+            return
+        }
+        val preview = options.enabled
         val automationStartedAt = android.os.SystemClock.elapsedRealtime()
 
         // 安全策略连接到用户开关（P2）：autoApprove 复用 VirtualDisplayConfig 中的开关。
-        SafetyPolicyStore.current = SafetyPolicies(autoApprove = autoApprove)
+        if (!preview) SafetyPolicyStore.current = SafetyPolicies(autoApprove = autoApprove)
 
         val task = taskText.trim()
         if (task.isBlank()) {
@@ -812,7 +847,17 @@ class AutomationViewModel(
         val useThirdPartyApi = appPrefsRepository.getApiUseThirdPartyBlocking()
 
         var allowAccessibilityPendingConnection = false
-        if (useShizukuInteraction) {
+        if (preview) {
+            val beforeState = collectRuntimeConnectionState()
+            if ((useShizukuInteraction || isBackgroundMode) && !beforeState.shizukuReady) {
+                Toast.makeText(appContext, R.string.preview_shizuku_error, Toast.LENGTH_SHORT).show()
+                return
+            }
+            if (!beforeState.accessibilityConnected && !beforeState.accessibilityEnabled) {
+                Toast.makeText(appContext, R.string.preview_service_error, Toast.LENGTH_SHORT).show()
+                return
+            }
+        } else if (useShizukuInteraction) {
             val beforeState = collectRuntimeConnectionState()
             if (beforeState.shizukuBinderConnected && beforeState.shizukuPermissionGranted && !beforeState.accessibilityEnabled) {
                 val granted = grantAccessibilityViaShizuku()
@@ -874,25 +919,39 @@ class AutomationViewModel(
             return
         }
 
+        if (preview && useShizukuInteraction && !effectiveUseShizuku) {
+            Toast.makeText(appContext, R.string.preview_shizuku_error, Toast.LENGTH_SHORT).show()
+            return
+        }
         if (preferShizukuInteraction && !effectiveUseShizuku) {
             appendLog("Shizuku 未就绪，已自动回退到无障碍执行")
         }
 
         val runId = requestedRunId ?: java.util.UUID.randomUUID().toString()
-        mutableTask.value = TaskSnapshot(runId, task, System.currentTimeMillis())
+        val spec = if (preview) RunSpec(
+            runId, task, AgentConfiguration(useBackgroundVirtualDisplay = isBackgroundMode, useShizukuInteraction = effectiveUseShizuku),
+            PreviewLevel.entries.firstOrNull { it.name == options.level } ?: PreviewLevel.BALANCED,
+            apiKey, baseUrl, model, localModelEnabled, useThirdPartyApi, mirrorLogsToMain,
+        ) else null
+        val initial = TaskSnapshot(runId, task, System.currentTimeMillis(), preview = preview,
+            mode = spec?.mode?.name.orEmpty(), level = spec?.level?.name.orEmpty())
+        if (!runtime.reserve(initial)) return
         requestedRunId = null
         logText = ""
-        val modeText = if (isBackgroundMode) "后台虚拟屏模式" else "前端执行模式"
-        appendLog("执行模式：$modeText")
-        appendLog("准备开始：baseUrl=$baseUrl, model=$model")
-        appendLog("任务：$task")
+        if (!preview) {
+            val modeText = if (isBackgroundMode) "后台虚拟屏模式" else "前端执行模式"
+            appendLog("执行模式：$modeText")
+            appendLog("准备开始：baseUrl=$baseUrl, model=$model")
+            appendLog("任务：$task")
+        }
 
         val liveNotificationStarted =
             liveNotification.show(
                 title = "分析中",
-                subtitle = task.take(20),
+                subtitle = if (preview) appContext.getString(R.string.ui_v2_running) else task.take(20),
                 maxSteps = 100,
-                navigateMainOnClick = fromHomeDispatch,
+                navigateMainOnClick = fromHomeDispatch && !preview,
+                allowStandard = preview && !automationOverlay.canDrawOverlays(appContext),
             )
 
         if (!liveNotificationStarted && automationOverlay.canDrawOverlays(appContext)) {
@@ -900,10 +959,10 @@ class AutomationViewModel(
                 automationOverlay.show(
                     context = appContext,
                     title = "分析中",
-                    subtitle = task.take(20),
+                    subtitle = if (preview) appContext.getString(R.string.ui_v2_running) else task.take(20),
                     maxSteps = 100,
                     activity = hostActivityRef?.get(),
-                    navigateMainOnClick = fromHomeDispatch,
+                    navigateMainOnClick = fromHomeDispatch && !preview,
                 )
             if (!ok) {
                 Toast.makeText(appContext, "悬浮窗显示失败，将保持前台显示日志", Toast.LENGTH_SHORT).show()
@@ -915,6 +974,11 @@ class AutomationViewModel(
         lastDispatchedTask = null
         paused = false
         updateComposeControlState(canStart = true)
+
+        if (spec != null) {
+            runtime.start(spec)
+            return
+        }
 
         agentJob =
             viewModelScope.launch(Dispatchers.Default) {
@@ -1062,7 +1126,7 @@ class AutomationViewModel(
                     }
                     checkAccessibilityStatus()
                 }
-            }
+            }.also { job -> job.invokeOnCompletion { runtime.release(runId) } }
 
         if (isBackgroundMode) {
             virtualDisplayStatusJob?.cancel()
@@ -1099,6 +1163,7 @@ class AutomationViewModel(
     }
 
     fun stopAgent() {
+        if (runtime.previewRunning) return runtime.control(cancel = true)
         val job = agentJob
         val hadRunning = job != null
         if (job != null) {
@@ -1129,6 +1194,7 @@ class AutomationViewModel(
     }
 
     fun togglePause() {
+        if (runtime.previewRunning) return runtime.control(cancel = false)
         if (agentJob == null) return
         paused = !paused
         mutableTask.update { it?.requestPause(paused) }
@@ -1332,7 +1398,7 @@ class AutomationViewModel(
         val originatingRunId = mutableTask.value?.runId
         viewModelScope.launch(Dispatchers.Main) {
             // 旧一轮运行排队的日志不得覆盖当前运行。
-            if (mutableTask.value?.runId != originatingRunId) return@launch
+            if (mutableTask.value?.runId != originatingRunId || mutableTask.value?.preview == true) return@launch
 
             logText =
                 buildString {
@@ -1432,6 +1498,6 @@ class AutomationViewModel(
             sherpaRegistryAcquired = false
         }
         sherpaSpeechRecognizer = null
-        stopAgent()
+        if (!runtime.previewRunning && mutableTask.value?.preview != true) stopAgent()
     }
 }

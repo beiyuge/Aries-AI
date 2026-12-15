@@ -158,6 +158,19 @@ class AppPackageManager(
             )
     }
 
+    /** Automation may launch only an exact, unambiguous label or an explicit app alias. */
+    internal fun resolveExactPackage(query: String): String? {
+        val key = query.trim().lowercase()
+        if (key.isBlank()) return null
+        val snapshot = snapshotRef.get()
+        val labels = snapshot.installedApps.filter { it.second.equals(key, ignoreCase = true) }
+        if (labels.size > 1) return null
+        // Prefer the configured mapping over an installed app with a misleading label.
+        return highPriorityKeywords.entries.firstOrNull { it.key.equals(key, ignoreCase = true) }?.value
+            ?: extendedAppMapping.getAllMappings().entries.firstOrNull { it.key.equals(key, ignoreCase = true) }?.value
+            ?: snapshot.nameToPackage[key]
+    }
+
     fun resolvePackageName(query: String?): String? {
         if (query.isNullOrBlank()) return null
 

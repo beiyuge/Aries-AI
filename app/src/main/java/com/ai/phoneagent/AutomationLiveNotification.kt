@@ -33,6 +33,7 @@ class AutomationLiveNotification(context: Context) {
     private var estimatedTotalSteps: Int = 0
     private var hasEstimatedSteps: Boolean = false
     private var navigateMainOnClick: Boolean = false
+    private var promoted = false
     private var lastNotifyElapsedMs: Long = 0L
     private var notifyScheduled = false
 
@@ -55,9 +56,11 @@ class AutomationLiveNotification(context: Context) {
         subtitle: String,
         maxSteps: Int,
         navigateMainOnClick: Boolean,
+        allowStandard: Boolean = false,
     ): Boolean {
         createChannel(appContext)
-        if (!isRegistered()) return false
+        promoted = isRegistered()
+        if (!promoted && (!allowStandard || !canPost(appContext))) return false
 
         this.title = title.ifBlank { "Aries AI" }
         this.subtitle = subtitle.ifBlank { "自动化执行中" }
@@ -118,9 +121,9 @@ class AutomationLiveNotification(context: Context) {
         notifyCurrent(completed = false)
     }
 
-    fun complete(message: String, success: Boolean = true) {
+    fun complete(message: String, success: Boolean = true, status: String? = null) {
         if (!active) return
-        title = appContext.getString(if (success) R.string.ui_v2_success else R.string.ui_v2_failed)
+        title = status ?: appContext.getString(if (success) R.string.ui_v2_success else R.string.ui_v2_failed)
         subtitle = message.ifBlank { "任务完成" }.take(64)
         detail = title
         progress = MAX_PROGRESS
@@ -133,15 +136,19 @@ class AutomationLiveNotification(context: Context) {
         NotificationManagerCompat.from(appContext).cancel(NOTIFICATION_ID)
     }
 
-    private fun canUseLiveUpdate(context: Context): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.BAKLAVA) return false
+    private fun canPost(context: Context): Boolean {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
             return false
         }
         if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return false
+        val channel = context.getSystemService(NotificationManager::class.java)?.getNotificationChannel(CHANNEL_ID)
+        return channel?.importance != NotificationManager.IMPORTANCE_NONE
+    }
 
+    private fun canUseLiveUpdate(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.BAKLAVA || !canPost(context)) return false
         val manager = context.getSystemService(NotificationManager::class.java) ?: return false
         return runCatching { manager.canPostPromotedNotifications() }
             .getOrElse {
@@ -175,7 +182,7 @@ class AutomationLiveNotification(context: Context) {
             return false
         }
         val notification = buildNotification(appContext, completed)
-        if (!completed &&
+        if (!completed && promoted &&
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA &&
             !notification.hasPromotableCharacteristics()
         ) {
@@ -250,7 +257,7 @@ class AutomationLiveNotification(context: Context) {
             .setDefaults(0)
             .setVibrate(LongArray(0))
             .setProgress(MAX_PROGRESS, if (completed) MAX_PROGRESS else 0, !completed)
-            .setRequestPromotedOngoing(!completed)
+            .setRequestPromotedOngoing(promoted && !completed)
             .setAutoCancel(completed)
             .setTimeoutAfter(if (completed) 3_000L else 0L)
             .build()

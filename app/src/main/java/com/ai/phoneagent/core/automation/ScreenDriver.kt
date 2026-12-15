@@ -13,7 +13,9 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 
 internal enum class ScreenMode { ACCESSIBILITY, SHIZUKU, VIRTUAL }
-internal enum class DispatchResult { DISPATCHED, STALE, UNKNOWN, REFUSED }
+internal enum class DispatchResult {
+    DISPATCHED, STALE, UNKNOWN, REFUSED, TARGET_NOT_FOUND, INVALID_ARGUMENT, FOCUS_REQUIRED, UNSUPPORTED,
+}
 
 internal data class ScreenObservation(
     val revision: Long,
@@ -24,7 +26,13 @@ internal data class ScreenObservation(
     val target: ScreenTarget?,
 )
 
-internal data class ScreenTarget(val window: Int, val packageName: String, val inputFocused: Boolean, val taskId: Int? = null)
+internal data class ScreenTarget(
+    val window: Int,
+    val packageName: String,
+    val inputFocused: Boolean,
+    val taskId: Int? = null,
+    val focusKey: String? = null,
+)
 
 internal interface ScreenDriver {
     fun prepare(): Boolean
@@ -44,6 +52,7 @@ internal class AndroidScreenDriver(
     private val runId: String,
     private val startedAt: Long,
     private val log: (String) -> Unit,
+    private val preview: Boolean = false,
 ) : ScreenDriver {
     private var displayId = 0
     private var generation = 0L
@@ -73,31 +82,47 @@ internal class AndroidScreenDriver(
     private fun target(): ScreenTarget? {
         val root = service?.targetRoot(displayId)
         val rootPackage = root?.packageName?.toString()?.takeIf(String::isNotBlank)
+        val editor = if (preview) service?.automationFocusKey(displayId) else null
+        val focused = if (preview) editor != null else service?.hasAutomationInputFocus(displayId) == true
         if (mode == ScreenMode.VIRTUAL) {
             val task = ShizukuServiceHub.foregroundTaskOnDisplay(displayId) ?: return null
             if (rootPackage != null && rootPackage != task.packageName) return null
             return ScreenTarget(root?.windowId ?: -1, task.packageName,
-                service?.hasAutomationInputFocus(displayId) == true, task.taskId)
+                focused, task.taskId, editor)
         }
         return ScreenTarget(root?.windowId ?: return null, rootPackage ?: return null,
-            service.hasAutomationInputFocus(displayId))
+            focused, focusKey = editor)
     }
 
-    override suspend fun observe(forceImage: Boolean): ScreenObservation {
+    override suspend fun observe(forceImage: Boolean): ScreenObservation = observeTarget(forceImage, null)
+
+    internal suspend fun observeTarget(forceImage: Boolean, expected: ScreenTarget?): ScreenObservation {
+        if (preview) cached = null // A preview observation is a single-use dispatch capability.
         val startedAt = SystemClock.elapsedRealtime()
         val (width, height) = size()
         val revision = revision()
         if (!current()) return ScreenObservation(revision, null, null, width, height, null)
         val target = target()
+        if (expected != null && target != expected) {
+            return ScreenObservation(revision, null, null, width, height, null)
+        }
         cached?.let {
             if (!forceImage && it.revision == revision && it.target == target && it.width == width &&
                     it.height == height && it.snapshot != null) return it
         }
         val keys = cached?.snapshot?.keys
-        val snapshot = if (mode == ScreenMode.VIRTUAL) null else service?.getScreenSnapshot(
-            width, height, null, keys, index = ++sequence,
-        )
-        val screenshot = if (target != null && (forceImage || mode == ScreenMode.VIRTUAL || snapshot?.poorTree != false)) {
+        val snapshot = when {
+            preview && target != null -> service?.targetRoot(displayId)?.let { root ->
+                if (root.packageName?.toString() != target.packageName) return@let null
+                buildScreenSnapshot(root, screenId(mode == ScreenMode.VIRTUAL, ++sequence), null, target.packageName,
+                    width, height, null, null, config.sensitiveKeywords, bindActions = true)
+            }
+            mode == ScreenMode.VIRTUAL -> null
+            else -> service?.getScreenSnapshot(width, height, null, keys, index = ++sequence)
+        }
+        // The reducer first checks the target and text, then requests an image separately.
+        val needImage = forceImage || (!preview && (mode == ScreenMode.VIRTUAL || snapshot?.poorTree != false))
+        val screenshot = if (target != null && needImage && (!preview || (target.packageName != context.packageName && snapshot?.protectedContent != true))) {
             screenshots.getOptimizedScreenshot(service)
         } else null
         val consistent = current() && target == target() && (mode == ScreenMode.VIRTUAL || revision == revision())
@@ -136,12 +161,16 @@ internal class AndroidScreenDriver(
         }
         if (!current() || !allowed()) return DispatchResult.REFUSED
         if (requiresTarget && expected == null) return DispatchResult.REFUSED
+        if (preview && mode == ScreenMode.VIRTUAL && requiresTarget && observation?.image == null) {
+            return DispatchResult.STALE
+        }
         if (!canDispatch()) return DispatchResult.STALE
         val startedAt = SystemClock.elapsedRealtime()
         val result = executor.executeSession(
             action, service, observation?.snapshot, observation?.width ?: 0, observation?.height ?: 0,
-            displayId, expected?.packageName, ::canDispatch, log,
+            displayId, expected?.packageName, ::canDispatch, log, policyChecked = preview,
         )
+        if (preview) cached = null
         if (result != DispatchResult.DISPATCHED) return result
         if (name !in setOf("wait", "sleep", "clipboard", "notify")) {
             if (firstDispatch) {
@@ -152,7 +181,7 @@ internal class AndroidScreenDriver(
                 if (mode == ScreenMode.VIRTUAL) 0 else 90, ::revision, { current() && allowed() })
             log("[耗时] 动作与稳定等待 ${SystemClock.elapsedRealtime() - startedAt}ms，界面变化=$settled")
             // Prime the next decision after the driver has settled. Only reuse an observation while its revision is current.
-            observe()
+            if (!preview) observe()
         }
         return result
     }
