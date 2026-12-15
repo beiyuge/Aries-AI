@@ -23,7 +23,6 @@ import com.ai.phoneagent.viewmodel.AutomationViewModel
 import com.ai.phoneagent.viewmodel.ChatViewModel
 import com.ai.phoneagent.viewmodel.SettingsViewModel
 import com.ai.phoneagent.viewmodel.UpdateHistoryViewModel
-import com.ai.phoneagent.core.tools.ToolRegistration
 import org.koin.androidx.viewmodel.dsl.viewModel
 import org.koin.dsl.module
 
@@ -44,17 +43,8 @@ val uiModule = module {
         AutomationViewModel(
             application = get(),
             appPrefsRepository = get(),
-            automationResultsRepository = get(),
             runtime = get(),
-            toolRegistration = get<ToolRegistration>(),
-            liveNotification = get(),
-            automationOverlay = get(),
-            appPackageManager = get(),
-            screenshotOverlayGuard = get(),
-            promptTemplates = get(),
-            localMnnInferenceEngine = get(),
             modelScopeModelDownloader = get(),
-            virtualScreenPreviewOverlay = get(),
         )
     }
     viewModel { SettingsViewModel(get(), get(), get(), get(), get()) }

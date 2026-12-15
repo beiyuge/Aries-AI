@@ -1,4 +1,4 @@
-//! The preview has its own read-only allowlist. Android's global tool registry
+//! The agent has its own read-only allowlist. Android's global tool registry
 //! can read other displays, access files and issue network requests, so it must
 //! never receive arbitrary model calls from this reducer.
 use aries_core::{Action, Observation};

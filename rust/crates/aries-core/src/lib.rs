@@ -10,15 +10,8 @@ pub enum Level {
     #[default]
     Balanced,
     Convenient,
-}
-
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
-pub enum Mode {
-    #[default]
-    Accessibility,
-    Shizuku,
-    Virtual,
+    /// Explicit user opt-in for unattended operations during this run.
+    Full,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -28,7 +21,9 @@ pub struct Config {
     pub goal: String,
     pub launch: String,
     pub level: Level,
-    pub mode: Mode,
+    /// Isolated surfaces may start empty and require their own image before
+    /// acting. Android alone selects and owns the input transport.
+    pub isolated: bool,
     pub cloud: bool,
     pub require_description: bool,
     pub max_steps: u32,
@@ -46,7 +41,7 @@ impl Default for Config {
             goal: String::new(),
             launch: String::new(),
             level: Level::Balanced,
-            mode: Mode::Accessibility,
+            isolated: false,
             cloud: true,
             require_description: false,
             max_steps: 100,

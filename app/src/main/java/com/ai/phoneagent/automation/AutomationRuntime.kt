@@ -1,0 +1,288 @@
+package com.ai.phoneagent.automation
+
+import android.content.Context
+import android.os.SystemClock
+import com.ai.phoneagent.AutomationOverlay
+import com.ai.phoneagent.PhoneAgentAccessibilityService
+import com.ai.phoneagent.R
+import com.ai.phoneagent.core.automation.AutomationLogBridge
+import com.ai.phoneagent.core.automation.AutomationModel
+import com.ai.phoneagent.core.automation.ScreenMode
+import com.ai.phoneagent.core.automation.TaskSnapshot
+import com.ai.phoneagent.core.automation.TaskStatus
+import com.ai.phoneagent.core.automation.alarm.AlarmPrompt
+import com.ai.phoneagent.core.cache.ScreenshotOverlayGuard
+import com.ai.phoneagent.core.tools.AppPackageManager
+import com.ai.phoneagent.data.preferences.AutomationResultsRepository
+import com.ai.phoneagent.data.preferences.VirtualDisplayConfigRepository
+import com.ai.phoneagent.data.preferences.VirtualDisplayConfigRepository.AutomationSettings
+import com.ai.phoneagent.net.AutoGlmClient
+import com.ai.phoneagent.net.LocalMnnInferenceEngine
+import java.io.IOException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+
+/**
+ * One device owner per application. Neither a Flutter engine nor an
+ * Activity owns the job. Only a terminal snapshot survives a process restart.
+ */
+class AutomationRuntime(
+    private val context: Context,
+    private val results: AutomationResultsRepository,
+    private val settings: VirtualDisplayConfigRepository,
+    private val apps: AppPackageManager,
+    private val overlay: AutomationOverlay,
+    private val guard: ScreenshotOverlayGuard,
+    private val local: LocalMnnInferenceEngine,
+) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    internal val mutableTask = MutableStateFlow<TaskSnapshot?>(null)
+    val task = mutableTask.asStateFlow()
+    private val preferences = MutableStateFlow<AutomationSettings?>(null)
+    val options = preferences.asStateFlow()
+    private val changes = Channel<AutomationSettings>(Channel.CONFLATED)
+    private val recovery = scope.async {
+        preferences.value = try {
+            val saved = settings.automationSettings.first()
+            if (AutomationLevel.entries.any { it.name == saved.level }) saved else saved.copy(level = AutomationLevel.BALANCED.name)
+        } catch (_: IOException) {
+            AutomationSettings()
+        }
+        val saved = try {
+            results.recoverInterrupted()
+        } catch (_: IOException) {
+            return@async
+        }
+        if (saved.runId.isNotBlank()) {
+            mutableTask.compareAndSet(null, TaskSnapshot(
+                saved.runId, saved.goal, saved.startedAt,
+                TaskStatus.entries.firstOrNull { it.name == saved.status && it.isTerminal } ?: TaskStatus.INTERRUPTED,
+                saved.steps, saved.log, saved.message, level = saved.level,
+            ))
+        }
+    }
+
+    private var owner: String? = null
+    private var commands: Channel<ControlEvent>? = null
+    private var lastCommand = -1L
+    private var stopping = false
+    init {
+        scope.launch {
+            var persisted = options.first { it != null } ?: return@launch
+            for (next in changes) {
+                try {
+                    settings.saveAutomationSettings(next)
+                    persisted = next
+                } catch (_: IOException) {
+                    preferences.compareAndSet(next, persisted)
+                }
+            }
+        }
+    }
+
+    internal suspend fun restoredTask(): TaskSnapshot? {
+        recovery.await()
+        return task.value
+    }
+
+    val busy: Boolean @Synchronized get() = owner != null
+
+    @Synchronized
+    fun changeOptions(options: AutomationSettings) {
+        if (owner != null || preferences.value == null) return
+        if (AutomationLevel.entries.none { it.name == options.level }) return
+        preferences.value = options
+        changes.trySend(options)
+    }
+
+    @Synchronized
+    internal fun reserve(initial: TaskSnapshot, controls: Channel<ControlEvent>? = Channel(4)): Boolean {
+        if (owner != null || initial.runId.isBlank()) return false
+        owner = initial.runId
+        lastCommand = -1L
+        stopping = false
+        commands = controls
+        mutableTask.value = initial
+        return true
+    }
+
+    @Synchronized
+    internal fun release(id: String) {
+        if (owner != id) return
+        commands?.close()
+        commands = null
+        owner = null
+    }
+
+    @Synchronized
+    internal fun submit(id: String, sequence: Long, event: ControlEvent): Boolean {
+        val queue = commands ?: return false
+        val frame = task.value ?: return false
+        if (owner != id || frame.runId != id || frame.status.isTerminal || stopping) return false
+        // Cancel is safe even if the screen has advanced since the button was rendered.
+        if (event.type != "cancel" && (frame.sequence != sequence || lastCommand == sequence)) return false
+        when (event.type) {
+            "cancel" -> Unit
+            "pause" -> if (frame.status != TaskStatus.RUNNING) return false
+            "resume" -> if (frame.status != TaskStatus.PAUSED) return false
+            "accept", "reject" -> {
+                if (frame.status != TaskStatus.WAITING_CONFIRM && frame.status != TaskStatus.WAITING_INPUT &&
+                    frame.status != TaskStatus.TAKE_OVER && frame.status != TaskStatus.VERIFY) return false
+                if (frame.promptId == 0L || frame.promptId != event.token) return false
+                if (event.type == "accept" && frame.status == TaskStatus.WAITING_INPUT && event.text.isBlank()) return false
+                if (event.text.length > 1024 || (event.text.isNotEmpty() && frame.status != TaskStatus.WAITING_INPUT)) return false
+            }
+            else -> return false
+        }
+        if (!queue.trySend(event).isSuccess) return false
+        stopping = event.type == "cancel"
+        lastCommand = sequence
+        return true
+    }
+
+    internal suspend fun awaitAlarm(frame: TaskSnapshot, prompt: AlarmPrompt, fallback: () -> Unit) =
+        withContext(Dispatchers.Main.immediate) {
+            check(task.value?.runId == frame.runId)
+            try {
+                overlay.showAlarm(context, frame, prompt, fallback)
+                prompt.await()
+            } finally {
+                overlay.finish(frame.runId, "")
+            }
+        }
+
+    internal suspend fun finishSystemAction(frame: TaskSnapshot) = withContext(NonCancellable) {
+        require(frame.status.isTerminal)
+        if (task.value?.runId != frame.runId) return@withContext
+        recovery.await()
+        mutableTask.value = saveTerminal(frame)
+    }
+
+    private suspend fun saveTerminal(frame: TaskSnapshot): TaskSnapshot = try {
+        persist(frame)
+        frame
+    } catch (_: IOException) {
+        frame.copy(message = frame.message + context.getString(R.string.automation_engine_store_error))
+    }
+
+    internal fun start(spec: RunSpec) {
+        val initial = checkNotNull(task.value)
+        check(initial.runId == spec.runId)
+        val queue = checkNotNull(commands)
+        scope.launch {
+            var title = context.getString(R.string.ui_v2_failed)
+            try {
+                val terminal = try {
+                    recovery.await()
+                    // Write before the first side effect. Never store a pending action or approval.
+                    persist(initial)
+                    execute(spec, initial, queue)
+                } catch (_: TaskDeviceUnavailable) {
+                    failure(initial, when (spec.mode) {
+                        ScreenMode.VIRTUAL -> R.string.automation_engine_virtual_error
+                        ScreenMode.SHIZUKU -> R.string.automation_engine_shizuku_error
+                        ScreenMode.ACCESSIBILITY -> R.string.automation_engine_service_error
+                    })
+                } catch (_: LinkageError) {
+                    failure(initial, R.string.automation_engine_library_error)
+                } catch (_: Exception) {
+                    failure(initial, R.string.automation_engine_task_error)
+                }
+                val final = saveTerminal(terminal)
+                title = context.getString(when (final.status) {
+                    TaskStatus.MODEL_REPORTED_COMPLETE -> R.string.ui_v2_model_reported_completion
+                    TaskStatus.SUCCEEDED -> R.string.ui_v2_success
+                    TaskStatus.CANCELLED -> R.string.ui_v2_cancelled
+                    TaskStatus.STOP -> R.string.ui_v2_stopped
+                    else -> R.string.ui_v2_failed
+                })
+                mutableTask.value = final
+                if (spec.mirrorToChat) {
+                    val line = when (final.status) {
+                        TaskStatus.CANCELLED -> context.getString(R.string.automation_engine_log_cancel)
+                        TaskStatus.FAILED, TaskStatus.STOP -> context.getString(R.string.automation_engine_log_error, title)
+                        else -> context.getString(R.string.automation_engine_log_finish, title)
+                    }
+                    AutomationLogBridge.publish(context, line)
+                }
+            } finally {
+                try {
+                    withContext(NonCancellable + Dispatchers.Main.immediate) {
+                        overlay.finish(spec.runId, title)
+                    }
+                } finally {
+                    release(spec.runId)
+                }
+            }
+        }
+    }
+
+    private suspend fun execute(spec: RunSpec, initial: TaskSnapshot, queue: Channel<ControlEvent>): TaskSnapshot {
+        val service = withTimeoutOrNull(6500L) {
+            while (PhoneAgentAccessibilityService.instance == null && !isStopping()) delay(100)
+            PhoneAgentAccessibilityService.instance
+        }
+        if (isStopping()) return initial.copy(status = TaskStatus.CANCELLED, message = context.getString(R.string.ui_v2_cancelled))
+        if (service == null) return failure(initial, R.string.automation_engine_service_error)
+        withContext(Dispatchers.Main.immediate) {
+            overlay.attach(service, initial, spec.config.maxSteps, ::submit)
+        }
+        val model = AutomationModel { messages ->
+            if (spec.local) {
+                val coroutine = currentCoroutineContext()
+                local.sendChatResult(context, messages) { !coroutine.isActive }.getOrThrow()
+            } else {
+                AutoGlmClient.requestAutomationAction(spec.apiKey, spec.baseUrl, spec.model, messages, spec.config)
+            }
+        }
+        var savedStep = 0
+        AndroidTaskDevice(context, service, spec, apps, overlay, guard, SystemClock.elapsedRealtime(), ::isStopping).use { device ->
+            return TaskRunner(context.resources, spec, device, model, queue).run(initial) { frame ->
+                mutableTask.value = frame
+                if (frame.steps != savedStep) {
+                    // A checkpoint contains progress, never a replayable prompt or the user's response.
+                    try {
+                        persist(frame.copy(status = TaskStatus.RUNNING, message = "", promptId = 0))
+                        savedStep = frame.steps
+                    } catch (_: IOException) {
+                        // The initial checkpoint already prevents replay. Retry on the next frame.
+                    }
+                }
+                val progress = frame.log.substringAfterLast('\n')
+                val hint = if (frame.promptId != 0L) context.getString(R.string.automation_engine_action_needed) else progress
+                withContext(Dispatchers.Main.immediate) { overlay.render(frame, hint) }
+                if (spec.mirrorToChat) AutomationLogBridge.publish(context, progress)
+            }
+        }
+    }
+
+    @Synchronized private fun isStopping(): Boolean = stopping
+
+    private fun failure(initial: TaskSnapshot, message: Int): TaskSnapshot {
+        val last = task.value ?: initial
+        return last.copy(status = TaskStatus.FAILED, message = context.getString(message),
+            sequence = last.sequence + 1, promptId = 0)
+    }
+
+    private suspend fun persist(frame: TaskSnapshot) {
+        results.saveResult(
+            success = frame.status == TaskStatus.SUCCEEDED || frame.status == TaskStatus.SUBMITTED,
+            message = frame.message, steps = frame.steps, time = System.currentTimeMillis(),
+            log = frame.log, runId = frame.runId, goal = frame.goal,
+            startedAt = frame.startedAt, status = frame.status.name, level = frame.level,
+        )
+    }
+}

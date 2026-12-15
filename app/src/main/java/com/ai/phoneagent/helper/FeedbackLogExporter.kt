@@ -6,7 +6,8 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Process
 import androidx.core.content.FileProvider
-import com.ai.phoneagent.VirtualDisplayConfig
+import com.ai.phoneagent.data.preferences.VirtualDisplayConfigRepository
+import kotlinx.coroutines.flow.first
 import com.ai.phoneagent.data.preferences.AutomationResultsRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -80,7 +81,7 @@ object FeedbackLogExporter {
         context.startActivity(chooser)
     }
 
-    private fun buildMetadata(
+    private suspend fun buildMetadata(
         context: Context,
         lastResult: AutomationResultsRepository.LastResult,
     ): String {
@@ -107,9 +108,7 @@ object FeedbackLogExporter {
             appendLine("app_version=${packageInfo.versionName.orEmpty()}")
             appendLine("device=${Build.MANUFACTURER} ${Build.MODEL}")
             appendLine("android=${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})")
-            appendLine("background_execution=${VirtualDisplayConfig.getUseVirtualDisplay(context)}")
-            appendLine("shizuku_interaction=${VirtualDisplayConfig.getUseShizukuInteraction(context)}")
-            appendLine("auto_approve=${VirtualDisplayConfig.getAutoApproveAutomation(context)}")
+            appendLine("auto_approve=${VirtualDisplayConfigRepository(context).automationSettings.first().countdown}")
             appendLine("last_result_time=$lastRunTime")
             appendLine("redaction=email,phone,token,api_key,cookie,authorization,password")
         }

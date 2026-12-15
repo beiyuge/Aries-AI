@@ -1,9 +1,11 @@
 //! A deterministic, run-scoped state machine. The host performs one effect at a time.
 //! No Android objects, threads, file handles or image buffers enter the reducer.
+mod recovery;
 mod tools;
-use aries_core::{Action, Config, Dispatch, Effect, Event, Mode, Observation, Prompt, Terminal};
+use aries_core::{Action, Config, Dispatch, Effect, Event, Level, Observation, Prompt, Terminal};
 use aries_model::{History, parse, valid_point, wait_ms};
 use aries_policy::Decision;
+use recovery::Recovery;
 use std::collections::HashSet;
 use tools::Query;
 
@@ -13,13 +15,57 @@ enum Operation {
     Query(Query),
 }
 
+impl Operation {
+    /// The host binds the signature to the window, its semantic content and
+    /// (where required) the visual evidence. Never authorize from progress_key.
+    fn still_applies(&self, before: &Observation, now: &Observation) -> bool {
+        if now.key.is_empty()
+            || now.key != before.key
+            || now.host
+            || now.package.is_empty()
+            || now.package != before.package
+            || now.has_image != before.has_image
+            || (now.width, now.height) != (before.width, before.height)
+        {
+            return false;
+        }
+        match self {
+            Self::Device(a) => {
+                validate(a, now).is_ok()
+                    && before.targets.get(a.field("id")) == now.targets.get(a.field("id"))
+            }
+            Self::Query(_) => true,
+        }
+    }
+}
+
 #[derive(Clone)]
 enum Pending {
     Read(String),
-    Approve(Operation, String),
+    Approve(Operation),
     Input,
     TakeOver,
     Verify,
+}
+
+enum Capture {
+    Ready,
+    Requested(String),
+    Unavailable,
+    Reminded,
+}
+
+/// Only an input that may actually have reached Android replaces this guard.
+/// Failed preflight checks and transient observations leave it intact.
+struct DeviceInput {
+    action: Action,
+    outcome: Outcome,
+}
+
+enum Outcome {
+    AwaitingObservation { before: String },
+    Unknown,
+    BlockReplay,
 }
 
 pub struct Agent {
@@ -34,19 +80,17 @@ pub struct Agent {
     // parsed model turn has consumed it. It is never part of a host checkpoint.
     pending_input: Option<String>,
     pending: Option<Pending>,
-    approved: Option<(Operation, String)>,
+    approved: Option<Operation>,
     consent: HashSet<String>,
     visited: HashSet<String>,
-    last_action: Option<Action>,
-    uncertain: bool,
-    verify_after_dispatch: Option<String>,
-    stale: u32,
+    last_input: Option<DeviceInput>,
+    had_target: bool,
+    recovery: Recovery,
     repairs: u32,
     parse_repairs: u32,
     requests: u32,
     retries: u32,
-    image_attempts: u32,
-    image_reminder: bool,
+    capture: Capture,
     no_progress: u32,
 }
 
@@ -75,16 +119,14 @@ impl Agent {
             approved: None,
             consent: HashSet::new(),
             visited: HashSet::new(),
-            last_action: None,
-            uncertain: false,
-            verify_after_dispatch: None,
-            stale: 0,
+            last_input: None,
+            had_target: false,
+            recovery: Recovery::default(),
             repairs: 0,
             parse_repairs: 0,
             requests: 0,
             retries: 0,
-            image_attempts: 0,
-            image_reminder: false,
+            capture: Capture::Ready,
             no_progress: 0,
         }
     }
@@ -114,11 +156,7 @@ impl Agent {
                 match self.suspended.take() {
                     Some(ask @ Effect::Ask { .. }) => ask,
                     Some(Effect::Dispatch { action, .. }) => {
-                        self.last_action = Some(action);
-                        self.uncertain = true;
-                        self.no_progress += 1;
-                        self.steps += 1;
-                        self.observe(false)
+                        self.executed(action, Dispatch::OutcomeUnknown)
                     }
                     _ => {
                         self.feedback = "已恢复，请根据最新界面重新决策".into();
@@ -172,20 +210,18 @@ impl Agent {
                 action.fields.insert("package".into(), package);
                 self.authorize(action)
             }
-            Event::Executed { result } if matches!(self.last, Some(Effect::Dispatch { .. })) => {
-                if matches!(result, Dispatch::Dispatched | Dispatch::OutcomeUnknown)
-                    && let Some(Effect::Dispatch { action, .. }) = &self.last
-                {
-                    // Failed preflight checks must not erase the previous actual input.
-                    self.last_action = Some(action.clone());
-                }
-                self.executed(result)
+            Event::Executed { result } => {
+                let Some(Effect::Dispatch { action, .. }) = self.last.take() else {
+                    return failed("没有等待结果的操作，已停止");
+                };
+                self.executed(action, result)
             }
             Event::Answer { accepted, text } if matches!(self.last, Some(Effect::Ask { .. })) => {
                 self.answer(accepted, &text)
             }
             Event::Wake if matches!(self.last, Some(Effect::Wait { .. })) => {
-                self.feedback = "等待结束，检查页面是否已就绪".into();
+                // All timed recovery paths re-enter through the text/policy
+                // pass, never by replaying a dispatch or skipping a read gate.
                 self.observe(false)
             }
             _ => failed("任务事件顺序不正确，已停止"),
@@ -194,6 +230,10 @@ impl Agent {
 
     fn observe(&self, image: bool) -> Effect {
         Effect::Observe { image }
+    }
+    fn capture(&mut self) -> Effect {
+        self.capture = Capture::Requested(self.observation.package.clone());
+        self.observe(true)
     }
     fn ask(&mut self, p: Pending, kind: Prompt, msg: impl Into<String>) -> Effect {
         self.pending = Some(p);
@@ -206,43 +246,28 @@ impl Agent {
         self.ask(Pending::TakeOver, Prompt::TakeOver, msg)
     }
     fn observed(&mut self, obs: Observation) -> Effect {
-        // Every explicit re-observation is a fresh decision. The initial text-only
-        // pass is not a failed screenshot (notably after a virtual input prompt).
         let requested_image = matches!(self.last, Some(Effect::Observe { image: true }));
-        if !requested_image {
-            self.image_attempts = 0;
-            self.image_reminder = false;
-        }
-        self.observation = obs;
+        let previous = std::mem::replace(&mut self.observation, obs);
         let o = &self.observation;
-        if self.uncertain {
-            self.uncertain = false;
+        if let Some(input) = &mut self.last_input
+            && matches!(input.outcome, Outcome::Unknown)
+        {
+            input.outcome = Outcome::BlockReplay;
             return self.ask(
                 Pending::Verify,
                 Prompt::Verify,
                 "上次操作可能已执行。请先在目标设备核实结果，确认后继续观察，原动作不会自动重试。",
             );
         }
-        if o.key.is_empty() || (o.package.is_empty() && self.config.mode != Mode::Virtual) {
-            self.approved = None;
-            return self.stale("采集时界面发生变化");
-        }
-        if let Some((a, key)) = self.approved.take() {
-            if o.key != key
-                || o.host
-                || !matches!(
-                    aries_policy::read(
-                        o,
-                        self.config.level,
-                        self.config.cloud,
-                        self.consent.contains(&o.package)
-                    ),
-                    Decision::Allow
-                )
+        // A one-shot approval cannot be carried across an unavailable
+        // frame, a screen change, a protected page or a new private app.
+        if let Some(operation) = self.approved.take() {
+            if !operation.still_applies(&previous, o)
+                || !matches!(self.read_policy(), Decision::Allow)
             {
                 return self.stale("确认后目标已变，原授权失效");
             }
-            return match a {
+            return match operation {
                 Operation::Device(action) => self.dispatch(action),
                 Operation::Query(query) => {
                     self.feedback = query.result(o);
@@ -250,28 +275,27 @@ impl Agent {
                 }
             };
         }
-        if let Some(before) = self.verify_after_dispatch.take()
-            && let Some(a) = &self.last_action
+        if let Some(input) = &self.last_input
+            && matches!(input.outcome, Outcome::AwaitingObservation { .. })
+            && input.action.name == "launch"
+            && o.package != input.action.field("package")
         {
-            if a.name == "launch" && o.package != a.field("package") {
-                return self.manual("未能确认已进入指定应用，请手动打开目标应用后继续");
-            }
-            if before == o.progress_key() && a.name != "launch" {
-                self.feedback = "已发出操作，画面未变化。请核实效果，禁止直接重复提交".into();
-                self.no_progress += 1;
-                if self.no_progress >= 3 {
-                    return self.manual("连续操作未观察到进展，请手动检查页面");
-                }
-            } else {
-                self.no_progress = 0;
-            }
+            // Never send the launcher or an unrelated foreground app to the model.
+            return self.retry_frame("未能确认已进入指定应用，请手动打开目标应用后继续");
         }
-        match aries_policy::read(
-            o,
-            self.config.level,
-            self.config.cloud,
-            self.consent.contains(&o.package),
-        ) {
+        if o.key.is_empty() || (o.package.is_empty() && !self.config.isolated) {
+            return self.retry_frame("暂时无法读取目标窗口，请确认目标应用已打开并可见");
+        }
+        // An isolated display can start or end up empty. Give a disappearing
+        // app time to return before planning from an explicitly empty display.
+        if o.package.is_empty()
+            && self.had_target
+            && let Some(millis) = self.recovery.frame_delay()
+        {
+            return Effect::Wait { millis };
+        }
+        self.had_target = !o.package.is_empty();
+        match self.read_policy() {
             Decision::Deny(m) => return failed(m),
             Decision::Manual(m) => return self.manual(m),
             Decision::Confirm(m) => {
@@ -280,32 +304,71 @@ impl Agent {
             Decision::Allow => {}
         }
         if o.host {
+            self.capture = Capture::Ready;
             self.feedback =
                 "当前是任务控制页，不可操作。请直接 Launch 目标应用，或请用户切换页面".into();
-            return self.request(0);
+            return self.plan_from_frame();
         }
-        self.visited.insert(o.package.clone());
-        if (o.poor_tree || self.config.mode == Mode::Virtual)
+        if !o.package.is_empty() {
+            self.visited.insert(o.package.clone());
+        }
+        // An interrupted image request is resumed only after a fresh read
+        // check for that same application.
+        let retry_capture = matches!(&self.capture, Capture::Requested(pkg) if pkg == &o.package);
+        if (o.poor_tree || self.config.isolated || retry_capture)
             && !o.has_image
             && !o.package.is_empty()
             && !requested_image
         {
-            self.image_attempts += 1;
-            return self.observe(true);
+            return self.capture();
         }
         if requested_image && !o.has_image {
-            self.feedback = "截图不可用，请使用界面文字定位，不要再次请求同一截图".into();
-            if self.config.mode == Mode::Virtual || o.text.trim().is_empty() {
-                return self.manual("没有可用画面，请检查目标屏幕后继续");
+            if self.config.isolated || o.text.trim().is_empty() {
+                return self.retry_frame("无法获取目标画面，请检查目标应用是否可见并允许截图");
             }
+            self.capture = Capture::Unavailable;
+            self.feedback = "截图不可用，请使用界面文字定位，不要再次请求同一截图".into();
+        } else {
+            self.capture = Capture::Ready;
         }
         if o.package.is_empty() {
-            self.feedback = "虚拟屏尚无目标，先使用 Launch 启动所需应用".into();
+            self.feedback = "尚无目标，先使用 Launch 启动所需应用".into();
+        }
+        self.plan_from_frame()
+    }
+
+    fn plan_from_frame(&mut self) -> Effect {
+        // Only a usable observation can settle a sent input. In particular,
+        // hold a launch target through consent prompts and image preflights.
+        if let Some(input) = &mut self.last_input
+            && let Outcome::AwaitingObservation { before } = &input.outcome
+        {
+            if input.action.name != "launch" && before == self.observation.progress_key() {
+                input.outcome = Outcome::BlockReplay;
+                self.feedback = "已发出操作，画面未变化。请核实效果，禁止直接重复提交".into();
+                self.no_progress += 1;
+                if self.no_progress >= 3 {
+                    return self.manual("连续操作未观察到进展，请手动检查页面");
+                }
+            } else {
+                self.last_input = None;
+                self.no_progress = 0;
+            }
         }
         self.request(0)
     }
 
+    fn read_policy(&self) -> Decision {
+        aries_policy::read(
+            &self.observation,
+            self.config.level,
+            self.config.cloud,
+            self.consent.contains(&self.observation.package),
+        )
+    }
+
     fn request(&mut self, delay_ms: u64) -> Effect {
+        self.recovery.frame_ready();
         let c = &self.config;
         if self.requests >= c.max_steps.saturating_mul(5).saturating_add(4) {
             return failed("达到模型调用上限");
@@ -358,15 +421,14 @@ impl Agent {
                 if self.observation.host || self.observation.package.is_empty() {
                     return self.repair("当前没有可截图的目标，请先打开目标应用");
                 }
-                if self.observation.has_image && !self.image_reminder {
-                    self.image_reminder = true;
+                if self.observation.has_image && !matches!(self.capture, Capture::Reminded) {
+                    self.capture = Capture::Reminded;
                     self.feedback = "已经提供当前画面，请使用该图片做出下一步决策".into();
                     return self.request(0);
                 }
-                if self.image_attempts == 0 && !self.observation.has_image {
-                    self.image_attempts += 1;
+                if matches!(self.capture, Capture::Ready) && !self.observation.has_image {
                     self.feedback = "请求补充当前截图".into();
-                    return self.observe(true);
+                    return self.capture();
                 }
                 return self.manual("模型重复请求同一张截图，请检查画面后继续");
             }
@@ -404,6 +466,7 @@ impl Agent {
                     return failed("达到最大步数限制");
                 }
                 self.steps += 1;
+                self.feedback = "等待结束，检查页面是否已就绪".into();
                 return Effect::Wait {
                     millis: millis.min(86_400_000),
                 };
@@ -434,8 +497,12 @@ impl Agent {
                 if o.package.is_empty() || o.host || o.protected {
                     return self.repair("没有可供工具查询的目标页面");
                 }
+                if self.config.level == Level::Full {
+                    self.approved = Some(Operation::Query(query));
+                    return self.observe(self.observation.has_image);
+                }
                 return self.ask(
-                    Pending::Approve(Operation::Query(query), o.key.clone()),
+                    Pending::Approve(Operation::Query(query)),
                     Prompt::Confirm,
                     query.confirmation(&o.package),
                 );
@@ -448,37 +515,24 @@ impl Agent {
         if let Err(reason) = validate(&a, &self.observation) {
             return self.repair(reason);
         }
-        if self.no_progress > 0
-            && self
-                .last_action
-                .as_ref()
-                .is_some_and(|last| same_input(last, &a))
-        {
-            return self.manual("检测到相同操作，无法核实上次结果，请检查后继续");
-        }
         self.authorize(a)
     }
 
     fn authorize(&mut self, a: Action) -> Effect {
-        if self.no_progress > 0
-            && a.name == "launch"
-            && self
-                .last_action
-                .as_ref()
-                .is_some_and(|last| same_input(last, &a))
+        if let Some(input) = &self.last_input
+            && matches!(input.outcome, Outcome::BlockReplay)
+            && same_input(&input.action, &a)
         {
-            return self.manual("未能确认上次启动的结果，请手动进入目标应用");
+            return self.manual("检测到相同操作，无法核实上次结果，请检查后继续");
         }
         let visited = self.visited.contains(a.field("package"));
         match aries_policy::action(&a, &self.observation, self.config.level, visited) {
             Decision::Allow => self.dispatch(a),
             Decision::Manual(m) => self.manual(m),
             Decision::Deny(m) => failed(m),
-            Decision::Confirm(m) => self.ask(
-                Pending::Approve(Operation::Device(a), self.observation.key.clone()),
-                Prompt::Confirm,
-                m,
-            ),
+            Decision::Confirm(m) => {
+                self.ask(Pending::Approve(Operation::Device(a)), Prompt::Confirm, m)
+            }
         }
     }
 
@@ -491,13 +545,19 @@ impl Agent {
             key: self.observation.key.clone(),
         }
     }
-    fn stale(&mut self, msg: &str) -> Effect {
-        self.stale += 1;
-        if self.stale > 2 {
-            return self.manual("界面持续变化，请等待页面稳定后继续");
+    fn retry_frame(&mut self, exhausted: &str) -> Effect {
+        match self.recovery.frame_delay() {
+            Some(millis) => Effect::Wait { millis },
+            None => self.manual(exhausted),
         }
+    }
+    fn stale(&mut self, msg: &str) -> Effect {
         self.feedback = msg.into();
-        self.observe(false)
+        match self.recovery.target_delay() {
+            Some(0) => self.observe(false),
+            Some(millis) => Effect::Wait { millis },
+            None => self.manual("多次重新定位后操作目标仍已改变，未执行该操作。请检查页面后继续"),
+        }
     }
     fn repair(&mut self, msg: &str) -> Effect {
         if self.repairs >= self.config.max_action_repairs {
@@ -508,7 +568,7 @@ impl Agent {
         self.observe(false)
     }
 
-    fn executed(&mut self, r: Dispatch) -> Effect {
+    fn executed(&mut self, action: Action, r: Dispatch) -> Effect {
         match r {
             Dispatch::Stale => self.stale("目标已过期，请根据最新画面重新定位"),
             Dispatch::TargetNotFound => self.repair("目标不存在或已变化"),
@@ -518,17 +578,24 @@ impl Agent {
             Dispatch::Denied => failed("权限或策略拒绝了操作"),
             Dispatch::OutcomeUnknown => {
                 self.steps += 1;
-                self.uncertain = true;
+                self.last_input = Some(DeviceInput {
+                    action,
+                    outcome: Outcome::Unknown,
+                });
                 self.no_progress += 1;
                 self.observe(false)
             }
             Dispatch::Dispatched => {
                 self.steps += 1;
                 self.repairs = 0;
-                self.stale = 0;
-                self.image_attempts = 0;
-                self.image_reminder = false;
-                self.verify_after_dispatch = Some(self.observation.progress_key().to_owned());
+                self.recovery = Recovery::default();
+                self.capture = Capture::Ready;
+                self.last_input = Some(DeviceInput {
+                    action,
+                    outcome: Outcome::AwaitingObservation {
+                        before: self.observation.progress_key().to_owned(),
+                    },
+                });
                 self.feedback = "操作已派发，请用新界面验证结果".into();
                 self.observe(false)
             }
@@ -543,7 +610,7 @@ impl Agent {
                 self.consent.insert(pkg);
                 self.feedback = "已获得本次任务的页面读取授权".into()
             }
-            Some(Pending::Approve(operation, key)) => {
+            Some(Pending::Approve(operation)) => {
                 if let Operation::Device(a) = &operation
                     && a.name == "launch"
                 {
@@ -554,7 +621,7 @@ impl Agent {
                     self.visited.insert(a.field("package").to_string());
                     return self.dispatch(a.clone());
                 }
-                self.approved = Some((operation, key));
+                self.approved = Some(operation);
                 return self.observe(self.observation.has_image);
             }
             Some(Pending::Input) => {
@@ -567,12 +634,8 @@ impl Agent {
             Some(Pending::TakeOver) => {
                 self.feedback = "用户已接管并恢复，请检查目前进度".into();
                 self.repairs = 0;
-                self.stale = 0;
-                self.image_attempts = 0;
-                self.image_reminder = false;
-                if self.no_progress == 0 {
-                    self.last_action = None;
-                }
+                self.recovery = Recovery::default();
+                self.capture = Capture::Ready;
             }
             Some(Pending::Verify) => {
                 self.feedback = "用户已核查上一步，请根据当前状态继续，不能重放相同操作".into()

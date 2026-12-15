@@ -2,6 +2,43 @@ use aries_core::{Action, Level, Observation};
 use aries_policy::{Decision, action, can_use_countdown, read};
 
 #[test]
+fn only_known_clock_tabs_are_read_only_navigation() {
+    let mut tap = Action::new("tap");
+    tap.fields.insert("id".into(), "7".into());
+    let mut obs = Observation {
+        package: "com.android.deskclock".into(),
+        ..Observation::default()
+    };
+    for label in ["闹钟", "Alarms", "时钟", "Timer", "秒表"] {
+        obs.targets.insert("7".into(), label.into());
+        assert_eq!(action(&tap, &obs, Level::Balanced, true), Decision::Allow);
+        assert!(matches!(
+            action(&tap, &obs, Level::Cautious, true),
+            Decision::Confirm(_)
+        ));
+    }
+    for label in ["创建闹钟", "7:00", "开启闹钟", "删除", "保存", ""] {
+        obs.targets.insert("7".into(), label.into());
+        assert!(matches!(
+            action(&tap, &obs, Level::Convenient, true),
+            Decision::Confirm(_)
+        ));
+    }
+    obs.targets.insert("7".into(), "闹钟".into());
+    tap.fields.insert("desc".into(), "开启闹钟".into());
+    assert!(matches!(
+        action(&tap, &obs, Level::Balanced, true),
+        Decision::Confirm(_)
+    ));
+    tap.fields.remove("desc");
+    obs.package = "other.app".into();
+    assert!(matches!(
+        action(&tap, &obs, Level::Balanced, true),
+        Decision::Confirm(_)
+    ));
+}
+
+#[test]
 fn private_and_protected_app_names_are_not_countdown_goals() {
     for goal in [
         "打开 com.google.android.gm",
@@ -66,5 +103,42 @@ fn confirmation_explains_the_edit_without_rendering_untrusted_lines_or_bidi_over
     assert!(matches!(
         action(&edit, &obs, Level::Convenient, false),
         Decision::Manual(_)
+    ));
+}
+
+#[test]
+fn full_keeps_credential_and_system_boundaries_without_blocking_ordinary_transactions() {
+    let mut obs = Observation {
+        package: "com.example.wallet".into(),
+        text: "银行卡列表 · 确认付款".into(),
+        targets: [("7".into(), "确认付款".into())].into(),
+        ..Observation::default()
+    };
+    let mut tap = Action::new("tap");
+    tap.fields.insert("id".into(), "7".into());
+    assert_eq!(read(&obs, Level::Full, true, false), Decision::Allow);
+    assert_eq!(action(&tap, &obs, Level::Full, false), Decision::Allow);
+    for level in [Level::Cautious, Level::Balanced, Level::Convenient] {
+        assert!(matches!(
+            read(&obs, level, true, false),
+            Decision::Manual(_)
+        ));
+    }
+    for secret in ["密码", "验证码", "CVV", "卡号", "security code", "动态口令"] {
+        obs.text = format!("确认付款 · {secret}");
+        assert!(matches!(
+            read(&obs, Level::Full, true, true),
+            Decision::Manual(_)
+        ));
+    }
+    obs.text = "允许".into();
+    obs.package = "com.android.permissioncontroller".into();
+    assert!(matches!(
+        read(&obs, Level::Full, false, true),
+        Decision::Manual(_)
+    ));
+    assert!(matches!(
+        action(&tap, &obs, Level::Full, true),
+        Decision::Deny(_)
     ));
 }

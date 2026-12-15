@@ -128,7 +128,6 @@ class TaskFrame {
     required this.log,
     required this.startedAt,
     required this.promptId,
-    required this.mode,
     required this.level,
   });
 
@@ -150,8 +149,6 @@ class TaskFrame {
 
   int promptId;
 
-  String mode;
-
   String level;
 
   List<Object?> _toList() {
@@ -165,7 +162,6 @@ class TaskFrame {
       log,
       startedAt,
       promptId,
-      mode,
       level,
     ];
   }
@@ -185,8 +181,7 @@ class TaskFrame {
       log: result[6]! as String,
       startedAt: result[7]! as int,
       promptId: result[8]! as int,
-      mode: result[9]! as String,
-      level: result[10]! as String,
+      level: result[9]! as String,
     );
   }
 
@@ -199,7 +194,7 @@ class TaskFrame {
     if (identical(this, other)) {
       return true;
     }
-    return _deepEquals(runId, other.runId) && _deepEquals(sequence, other.sequence) && _deepEquals(goal, other.goal) && _deepEquals(status, other.status) && _deepEquals(message, other.message) && _deepEquals(steps, other.steps) && _deepEquals(log, other.log) && _deepEquals(startedAt, other.startedAt) && _deepEquals(promptId, other.promptId) && _deepEquals(mode, other.mode) && _deepEquals(level, other.level);
+    return _deepEquals(runId, other.runId) && _deepEquals(sequence, other.sequence) && _deepEquals(goal, other.goal) && _deepEquals(status, other.status) && _deepEquals(message, other.message) && _deepEquals(steps, other.steps) && _deepEquals(log, other.log) && _deepEquals(startedAt, other.startedAt) && _deepEquals(promptId, other.promptId) && _deepEquals(level, other.level);
   }
 
   @override

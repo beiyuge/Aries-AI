@@ -1,4 +1,6 @@
 [versions]
+flutterModule = "1.0"
+fragmentCompose = "1.8.9"
 agp = "9.2.1"
 kotlin = "2.4.10"
 coreKtx = "1.17.0"
@@ -40,6 +42,9 @@ robolectric = "4.16.1"
 backdrop = "2.0.1"
 
 [libraries]
+aries-flutter-debug = { module = "com.ai.aries.aries_ui:flutter_debug", version.ref = "flutterModule" }
+aries-flutter-release = { module = "com.ai.aries.aries_ui:flutter_release", version.ref = "flutterModule" }
+androidx-fragment-compose = { module = "androidx.fragment:fragment-compose", version.ref = "fragmentCompose" }
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 androidx-junit = { group = "androidx.test.ext", name = "junit", version.ref = "junitVersion" }

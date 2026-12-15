@@ -37,7 +37,7 @@ flowchart TD
     subgraph Consumers["消费者层"]
         direction LR
         VM["ViewModels<br/>AppearanceViewModel<br/>SettingsViewModel<br/>AboutViewModel<br/>AutomationViewModel"]
-        Activity["Activities/Services<br/>MainActivity<br/>FloatingChatService<br/>MainOnboardingOverlay<br/>UiAutomationAgent"]
+        Activity["Activities/Services<br/>MainActivity<br/>MainOnboardingOverlay<br/>AutomationRuntime"]
     end
 
     subgraph Repository["仓储层 (Data Layer)"]
@@ -68,7 +68,7 @@ flowchart TD
     DataModule -.->|提供实例| Repository
 ```
 
-> **架构说明**：三个仓储各自管理独立的 DataStore 文件，互不干扰。ViewModels 通过 Koin 注入获得 `AppPreferencesRepository` 实例，以响应式 Flow 驱动 UI 状态更新；Activities 和 Services 则可能混合使用协程挂起方法和阻塞方法。`MainOnboardingOverlay` 和 `UiAutomationAgent` 等组件通过构造函数直接接收 `AppPreferencesRepository` 实例，而非通过 DI 容器，体现了灵活性。
+应用、界面和自动化偏好使用独立的 DataStore 文件。`AutomationRuntime` 在初始化时异步读取确认方式和首页倒计时设置，Compose 通过 `StateFlow` 订阅变化。
 
 ### 偏好值流向
 
@@ -175,7 +175,7 @@ fun getApiKeyBlocking(): String = runBlocking { getApiKey() }
 fun setApiKeyBlocking(value: String) = runBlocking { setApiKey(value) }
 ```
 
-> **设计意图**：这种双重 API 设计是为了兼容项目中不同调用场景。例如，`UiAutomationAgent` 在非协程上下文中需要使用 `getApiUseLocalModelBlocking()` 来检查是否启用本地模型，而 `AppearanceViewModel` 则在 `viewModelScope` 中直接调用 `setThemeMode()` 挂起方法。
+新代码优先使用挂起函数与 Flow。需要从阻塞式接口迁移时，先将读取移出主线程，再让界面订阅状态。
 
 #### 1.3 批量写入 API
 
@@ -469,22 +469,13 @@ val dataModule = module {
 // MainActivity.kt
 private val appPrefsRepository by inject<AppPreferencesRepository>()
 private val floatingChatPrefs by inject<FloatingChatPreferencesRepository>()
-
-// FloatingChatService.kt
-private val appPrefsRepository by inject<AppPreferencesRepository>()
-private val floatingChatPrefs by inject<FloatingChatPreferencesRepository>()
 ```
 
-部分场景也直接通过构造函数实例化：
+### 自动化偏好
 
-```kotlin
-// UiAutomationAgent.kt
-private val appPreferencesRepository by lazy {
-    AppPreferencesRepository(appContext.applicationContext)
-}
-```
+`VirtualDisplayConfigRepository` 沿用 `virtual_display_config` 文件。`automationSettings` 提供确认档位和首页的普通任务倒计时。运行中的任务固定使用启动时的档位，用户切换设置不改写旧的输入通道偏好。
 
----
+`display()` 在创建隔离屏之前一次读出分辨率与 DPI。预览渲染只读当前会话的尺寸，不在拖动、点击或收到新帧时访问磁盘。旧版是否启用虚拟屏和是否优先使用 Shizuku 的值保留在文件中，新引擎忽略这两个字段。
 
 ## 使用示例
 
@@ -793,7 +784,7 @@ FloatingChatService.cacheMessagesForNextStart(context, messages)
 - [SettingsViewModel.kt](https://github.com/ZG0704666/Aries-AI/blob/main/app/src/main/java/com/ai/phoneagent/viewmodel/SettingsViewModel.kt) — 通用设置 ViewModel
 - `FloatingChatService`（历史实现，当前源码已移除） — 悬浮窗聊天服务
 - [MainActivity.kt](https://github.com/ZG0704666/Aries-AI/blob/main/app/src/main/java/com/ai/phoneagent/MainActivity.kt) — 主 Activity
-- [UiAutomationAgent.kt](https://github.com/ZG0704666/Aries-AI/blob/main/app/src/main/java/com/ai/phoneagent/UiAutomationAgent.kt) — UI 自动化代理
+- [自动化任务状态与配置](../自动化引擎/Agent%20数据模型与状态.md)
 
 ### 官方文档
 

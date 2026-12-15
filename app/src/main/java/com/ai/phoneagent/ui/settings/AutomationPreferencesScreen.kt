@@ -5,11 +5,9 @@ import android.app.Activity
 import android.content.ContextWrapper
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.semantics.Role
-import com.ai.phoneagent.BuildConfig
-import com.ai.phoneagent.preview.PreviewLevel
+import com.ai.phoneagent.automation.AutomationLevel
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -22,11 +20,9 @@ import androidx.lifecycle.ViewModelStoreOwner
 import com.ai.phoneagent.R
 import com.ai.phoneagent.viewmodel.AutomationViewModel
 import com.ai.phoneagent.core.designsystem.theme.AriesSettingsSwitchItem
-import com.composables.icons.lucide.ArrowLeft
-import com.composables.icons.lucide.Lucide
 import org.koin.androidx.compose.koinViewModel
 
-/** 自动化偏好设置页：展示任务状态、执行模式与自动确认开关。 */
+/** 自动化偏好设置页：展示自动执行规则、权限状态与确认选项。 */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AutomationPreferencesScreen(onBack: () -> Unit, onOpenControl: () -> Unit) {
@@ -43,57 +39,91 @@ fun AutomationPreferencesScreen(onBack: () -> Unit, onOpenControl: () -> Unit) {
     // 无任务或任务已结束时才允许修改配置
     val editable = task == null || task?.status?.isTerminal == true
     val spacing = dimensionResource(com.ai.phoneagent.core.designsystem.R.dimen.aries_page_padding)
+    var warnFull by remember { mutableStateOf(false) }
+    if (warnFull && editable) {
+        AlertDialog(
+            onDismissRequest = { warnFull = false },
+            title = { Text(stringResource(R.string.automation_full_warning_title)) },
+            text = { Text(stringResource(R.string.automation_full_warning_body)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    warnFull = false
+                    options?.let { vm.runtime.changeOptions(it.copy(level = AutomationLevel.FULL.name)) }
+                }) { Text(stringResource(R.string.automation_full_enable)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { warnFull = false }) { Text(stringResource(android.R.string.cancel)) }
+            },
+        )
+    }
+    LaunchedEffect(editable) { if (!editable) warnFull = false }
     LaunchedEffect(Unit) { vm.onRefreshStatus() }
     Scaffold(containerColor = Color.Transparent, topBar = {
         AriesPageTopBar(stringResource(R.string.settings_entry_automation_title), onBack)
     }) { padding ->
         LazyColumn(Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(spacing), verticalArrangement = Arrangement.spacedBy(spacing)) {
-            item { Text(vm.statusSummary, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-            item { AriesSettingsSwitchItem(headlineText = stringResource(R.string.ui_v2_background_execution), checked = vm.isBackgroundMode, enabled = editable, onCheckedChange = vm::onExecutionModeChange) }
-            item { AriesSettingsSwitchItem(headlineText = stringResource(R.string.ui_v2_shizuku_execution), checked = vm.useShizukuInteraction, enabled = editable, onCheckedChange = vm::onShizukuModeChange) }
-            val config = options
-            if (BuildConfig.ARIES_PREVIEW && config != null) {
-                item {
-                    AriesSettingsSwitchItem(
-                        headlineText = stringResource(R.string.preview_enabled),
-                        checked = config.enabled, enabled = editable,
-                        onCheckedChange = { vm.runtime.changeOptions(config.copy(enabled = it)) },
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(spacing / 2)) {
+                    Text(stringResource(R.string.automation_automatic_title), style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        stringResource(R.string.automation_automatic_note),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    Text(stringResource(R.string.preview_explanation), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(vm.statusSummary, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                if (config.enabled) {
-                    item {
-                        Column(Modifier.selectableGroup()) {
-                            Text(stringResource(R.string.preview_risk_level), style = MaterialTheme.typography.titleMedium)
-                            PreviewLevel.entries.forEach { level ->
-                                val (name, note) = when (level) {
-                                    PreviewLevel.CAUTIOUS -> R.string.preview_level_cautious to R.string.preview_level_cautious_note
-                                    PreviewLevel.BALANCED -> R.string.preview_level_balanced to R.string.preview_level_balanced_note
-                                    PreviewLevel.CONVENIENT -> R.string.preview_level_convenient to R.string.preview_level_convenient_note
-                                }
-                                val selected = config.level == level.name
-                                Row(
-                                    Modifier.fillMaxWidth().selectable(
-                                        selected = selected, enabled = editable, role = Role.RadioButton,
-                                        onClick = { vm.runtime.changeOptions(config.copy(level = level.name)) },
-                                    ).padding(vertical = spacing / 2),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(spacing),
-                                ) {
-                                    RadioButton(selected, onClick = null, enabled = editable)
-                                    Column {
-                                        Text(stringResource(name), style = MaterialTheme.typography.bodyLarge)
-                                        Text(stringResource(note), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    }
-                                }
-                            }
+            }
+            val config = options
+            if (config != null) {
+                item {
+                    Text(stringResource(R.string.automation_engine_risk_level), style = MaterialTheme.typography.titleMedium)
+                }
+                items(AutomationLevel.entries.size, key = { AutomationLevel.entries[it].name }) { index ->
+                    val level = AutomationLevel.entries[index]
+                    val (name, note) = when (level) {
+                        AutomationLevel.CAUTIOUS -> R.string.automation_engine_level_cautious to R.string.automation_engine_level_cautious_note
+                        AutomationLevel.BALANCED -> R.string.automation_engine_level_balanced to R.string.automation_engine_level_balanced_note
+                        AutomationLevel.CONVENIENT -> R.string.automation_engine_level_convenient to R.string.automation_engine_level_convenient_note
+                        AutomationLevel.FULL -> R.string.automation_level_full to R.string.automation_level_full_note
+                    }
+                    val selected = config.level == level.name
+                    Row(
+                        Modifier.fillMaxWidth().selectable(
+                            selected = selected, enabled = editable, role = Role.RadioButton,
+                            onClick = {
+                                if (level == AutomationLevel.FULL && !selected) warnFull = true
+                                else vm.runtime.changeOptions(config.copy(level = level.name))
+                            },
+                        ),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(spacing),
+                    ) {
+                        RadioButton(selected, onClick = null, enabled = editable)
+                        Column {
+                            Text(stringResource(name), style = MaterialTheme.typography.bodyLarge)
+                            Text(stringResource(note), style = MaterialTheme.typography.bodySmall,
+                                color = if (level == AutomationLevel.FULL) MaterialTheme.colorScheme.error
+                                    else MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 }
             }
-            item { AriesSettingsSwitchItem(headlineText = stringResource(R.string.ui_v2_auto_confirmation), checked = vm.autoApprove, enabled = editable, onCheckedChange = vm::onAutoApproveChange) }
-            item { Text(stringResource(if (config?.enabled == true) R.string.preview_auto_confirm_note else R.string.ui_v2_auto_confirm_note), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-            item { Button(onClick = onOpenControl, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.automation_console_overview_title)) } }
+            item {
+                AriesSettingsSwitchItem(
+                    headlineText = stringResource(R.string.ui_v2_auto_confirmation),
+                    supportingText = stringResource(R.string.ui_v2_auto_confirm_note),
+                    checked = config?.countdown == true,
+                    enabled = editable && config != null,
+                    onCheckedChange = { checked ->
+                        config?.let { vm.runtime.changeOptions(it.copy(countdown = checked)) }
+                    },
+                )
+            }
+            item {
+                Button(onClick = onOpenControl, modifier = Modifier.fillMaxWidth()) {
+                    Text(stringResource(R.string.automation_console_overview_title))
+                }
+            }
         }
     }
 }

@@ -1,0 +1,163 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content"
+    android:background="@drawable/automation_panel_background"
+    android:elevation="@dimen/m3t_spacing_sm"
+    android:filterTouchesWhenObscured="true"
+    android:importantForAutofill="noExcludeDescendants"
+    android:orientation="vertical"
+    android:saveEnabled="false">
+
+    <LinearLayout
+        android:id="@+id/automation_panel_header"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:minHeight="@dimen/m3t_compact_button_height"
+        android:paddingStart="@dimen/m3t_spacing_lg"
+        android:paddingEnd="@dimen/m3t_spacing_sm"
+        android:clickable="true"
+        android:focusable="true"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <TextView
+            android:id="@+id/automation_panel_title"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:textAppearance="@style/TextAppearance.M3t.Body.Medium"
+            android:textColor="@color/m3t_on_surface"
+            android:textStyle="bold" />
+
+        <Space
+            android:layout_width="0dp"
+            android:layout_height="@dimen/m3t_size_zero"
+            android:layout_weight="1" />
+
+        <TextView
+            android:id="@+id/automation_panel_status"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="@dimen/m3t_spacing_md"
+            android:gravity="end"
+            android:textAppearance="@style/TextAppearance.M3t.Body.Small"
+            android:textColor="@color/m3t_on_surface_variant" />
+
+        <ImageView
+            android:id="@+id/automation_panel_chevron"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:contentDescription="@null"
+            android:src="@drawable/ic_arrow_right" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/automation_panel_body"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:paddingHorizontal="@dimen/m3t_spacing_md"
+        android:paddingBottom="@dimen/m3t_spacing_sm"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:id="@+id/automation_isolated_panel"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="@dimen/m3t_spacing_sm"
+            android:gravity="center_horizontal"
+            android:orientation="vertical"
+            android:visibility="gone">
+
+            <TextureView
+                android:id="@+id/automation_isolated_screen"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:contentDescription="@string/automation_isolated_screen"
+                android:filterTouchesWhenObscured="true" />
+
+            <LinearLayout
+                android:id="@+id/automation_isolated_controls"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal">
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/automation_isolated_back"
+                    style="@style/Widget.M3t.Button.Text"
+                    android:layout_width="@dimen/m3t_size_zero"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="@string/automation_isolated_back"
+                    android:textColor="@color/m3t_on_surface" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/automation_isolated_home"
+                    style="@style/Widget.M3t.Button.Text"
+                    android:layout_width="@dimen/m3t_size_zero"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="@string/automation_isolated_home"
+                    android:textColor="@color/m3t_on_surface" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/automation_panel_message"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginHorizontal="@dimen/m3t_spacing_xs"
+            android:layout_marginBottom="@dimen/m3t_spacing_sm"
+            android:maxHeight="@dimen/m3t_automation_panel_message_height"
+            android:scrollbars="vertical"
+            android:scrollHorizontally="false"
+            android:textAppearance="@style/TextAppearance.M3t.Body.Medium"
+            android:textColor="@color/m3t_on_surface" />
+
+        <EditText
+            android:id="@+id/automation_panel_answer"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:minHeight="@dimen/m3t_compact_button_height"
+            android:layout_marginBottom="@dimen/m3t_spacing_sm"
+            android:hint="@string/automation_reply_hint"
+            android:imeOptions="flagNoPersonalizedLearning|flagNoExtractUi"
+            android:inputType="textMultiLine|textNoSuggestions"
+            android:maxLength="1024"
+            android:maxLines="3"
+            android:saveEnabled="false"
+            android:textAppearance="@style/TextAppearance.M3t.Body.Medium"
+            android:textColor="@color/m3t_on_surface"
+            android:textColorHint="@color/m3t_on_surface_variant"
+            android:visibility="gone" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/automation_panel_negative"
+                style="@style/Widget.M3t.Button.Tonal.Compact"
+                android:layout_width="@dimen/m3t_size_zero"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:filterTouchesWhenObscured="true"
+                android:paddingHorizontal="@dimen/m3t_spacing_xs"
+                android:textAppearance="@style/TextAppearance.M3t.Body.Medium"
+                android:textColor="@color/m3t_on_surface" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/automation_panel_positive"
+                style="@style/Widget.M3t.Button.Filled"
+                android:layout_width="@dimen/m3t_size_zero"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="@dimen/m3t_spacing_sm"
+                android:layout_weight="1"
+                android:filterTouchesWhenObscured="true"
+                android:minHeight="@dimen/m3t_compact_button_height"
+                android:paddingHorizontal="@dimen/m3t_spacing_xs" />
+        </LinearLayout>
+    </LinearLayout>
+</LinearLayout>

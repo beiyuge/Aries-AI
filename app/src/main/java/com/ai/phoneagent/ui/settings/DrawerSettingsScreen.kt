@@ -134,7 +134,6 @@ fun DrawerSettingsScreen(
     accountName: String = "",
     onOpenAccount: () -> Unit = onOpenModelApi,
     modelSummary: String = "",
-    executionSummary: String = "",
     confirmationSummary: String = "",
     accessibilitySummary: String = "",
     onOpenControl: () -> Unit = onOpenAutomation,
@@ -191,15 +190,24 @@ fun DrawerSettingsScreen(
                 Column(Modifier.padding(inner)) {
                     Text(stringResource(R.string.ui_v2_quick_settings), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
                     Text(stringResource(R.string.ui_v2_quick_settings_hint), style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
-                    val rows = listOf(
-                        Triple(stringResource(R.string.automation_execution_mode_label), executionSummary, Lucide.Smartphone),
-                        Triple(stringResource(R.string.ui_v2_auto_confirmation), confirmationSummary, Lucide.ShieldCheck),
-                        Triple(stringResource(R.string.automation_status_accessibility_short_label), accessibilitySummary, Lucide.Accessibility),
+                    SettingsGlassRow(
+                        stringResource(R.string.settings_entry_automation_title),
+                        stringResource(R.string.settings_entry_automation_subtitle),
+                        Lucide.Smartphone,
+                        Modifier.clickable(onClick = onOpenAutomation).padding(vertical = gap),
                     )
-                    rows.forEachIndexed { index, row ->
-                        SettingsGlassRow(row.first, row.second, row.third,
-                            Modifier.clickable(onClick = if (index == 2) onOpenPermissions else onOpenAutomation).padding(vertical = gap))
-                    }
+                    SettingsGlassRow(
+                        stringResource(R.string.ui_v2_auto_confirmation),
+                        confirmationSummary,
+                        Lucide.ShieldCheck,
+                        Modifier.clickable(onClick = onOpenAutomation).padding(vertical = gap),
+                    )
+                    SettingsGlassRow(
+                        stringResource(R.string.automation_status_accessibility_short_label),
+                        accessibilitySummary,
+                        Lucide.Accessibility,
+                        Modifier.clickable(onClick = onOpenPermissions).padding(vertical = gap),
+                    )
                     AriesLiquidButton(
                         onClick = onOpenControl,
                         modifier = Modifier.fillMaxWidth(),

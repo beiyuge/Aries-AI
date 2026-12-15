@@ -107,7 +107,6 @@ import android.os.Build
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
-import android.provider.Settings
 import android.net.Uri
 import android.content.Intent
 import android.app.Dialog
@@ -203,6 +202,11 @@ import androidx.navigation.NavController
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.rememberNavController
 import org.koin.android.ext.android.inject
+import org.koin.androidx.viewmodel.ext.android.viewModel
+import com.ai.phoneagent.core.automation.DeviceCapabilities
+import com.ai.phoneagent.core.automation.ExecutionPlan
+import com.ai.phoneagent.core.automation.alarm.AlarmRequest
+import com.ai.phoneagent.ui.automation.AutomationDialogs
 
 class MainActivity : AppCompatActivity() {
 
@@ -441,8 +445,9 @@ class MainActivity : AppCompatActivity() {
     private val showHistoryDialogState = mutableStateOf(false)
 
     private val appPrefsRepository by inject<AppPreferencesRepository>()
+    private val automationVm: AutomationViewModel by viewModel()
     private val automationInstructionGateway by inject<ActivityAutomationInstructionGateway>()
-    private val automationRuntime by inject<com.ai.phoneagent.preview.AutomationRuntime>()
+    private val automationRuntime by inject<com.ai.phoneagent.automation.AutomationRuntime>()
     private val automationDispatchAuthenticator by inject<AutomationDispatchAuthenticator>()
     private val localMnnInferenceEngine by inject<LocalMnnInferenceEngine>()
     private val modelScopeModelDownloader by inject<ModelScopeModelDownloader>()
@@ -703,7 +708,6 @@ class MainActivity : AppCompatActivity() {
         )
 
         setContent {
-            val automationVm: AutomationViewModel = org.koin.androidx.compose.koinViewModel(viewModelStoreOwner = this@MainActivity)
             DisposableEffect(automationVm) {
                 automationVm.attachHostActivity(this@MainActivity)
                 onDispose { automationVm.attachHostActivity(null) }
@@ -777,6 +781,7 @@ class MainActivity : AppCompatActivity() {
                 fontScale = fontScale,
                 fontFamily = resolvedFontFamily,
             ) {
+                AutomationDialogs(automationVm.prompt)
                 // 项0：全局禁用 overscroll stretch 回弹（HIG 风格滚动，不做 Android stretch 形变）。
                 CompositionLocalProvider(LocalOverscrollFactory provides null) {
                 val navController = rememberNavController()
@@ -1409,7 +1414,7 @@ class MainActivity : AppCompatActivity() {
         val isTerminatePending = isAutomationTerminatePending(messageRef)
         val readyStateForPendingCommand =
             if (!hasConfirm && !hasConfirmed && !hasRejected && !hasTerminalLog && logs.isEmpty()) {
-                resolveAutomationReadyState()
+                resolveAutomationReadyState(command)
             } else {
                 null
             }
@@ -1476,11 +1481,9 @@ class MainActivity : AppCompatActivity() {
             }
             else -> {
                 // 系统未就绪：显示"去开启"按钮引导用户开启权限
-                val readyState = readyStateForPendingCommand ?: resolveAutomationReadyState()
+                val readyState = readyStateForPendingCommand ?: resolveAutomationReadyState(command)
                 if (!readyState.ready) {
-                    val shizukuConnected = ShizukuBridge.pingBinder()
-                    val shizukuGranted = if (shizukuConnected) ShizukuBridge.hasPermission() else false
-                    val btnLabel = if (shizukuConnected && shizukuGranted) {
+                    val btnLabel = if (DeviceCapabilities.read(this).shizukuReady) {
                         getString(R.string.automation_setup_enable_accessibility)
                     } else {
                         getString(R.string.automation_setup_go_enable)
@@ -1549,37 +1552,9 @@ class MainActivity : AppCompatActivity() {
 
         // 处理"去开启"/"一键开启无障碍"按钮（系统未就绪时）
         if (automation.openSetupAction) {
-            val shizukuConnected = ShizukuBridge.pingBinder()
-            val shizukuGranted = if (shizukuConnected) ShizukuBridge.hasPermission() else false
-            if (shizukuConnected && shizukuGranted) {
-                lifecycleScope.launch(Dispatchers.IO) {
-                    runCatching {
-                        val serviceId = "$packageName/${PhoneAgentAccessibilityService::class.java.name}"
-                        // 读-改-写：保留用户已开启的其他无障碍服务，仅追加本应用服务（去重）。
-                        val existing =
-                            ShizukuBridge.execResultArgs(
-                                listOf("settings", "get", "secure", "enabled_accessibility_services"),
-                            ).stdoutText().trim()
-                        val merged =
-                            if (existing.isBlank()) {
-                                serviceId
-                            } else {
-                                val alreadyEnabled =
-                                    existing.split(':').any { it.equals(serviceId, ignoreCase = true) }
-                                if (alreadyEnabled) existing else "$existing:$serviceId"
-                            }
-                        ShizukuBridge.execResultArgs(
-                            listOf("settings", "put", "secure", "enabled_accessibility_services", merged),
-                        )
-                        ShizukuBridge.execResultArgs(
-                            listOf("settings", "put", "secure", "accessibility_enabled", "1"),
-                        )
-                    }
-                    withContext(Dispatchers.Main) {
-                        Toast.makeText(this@MainActivity, getString(R.string.automation_setup_accessibility_enabled), Toast.LENGTH_SHORT).show()
-                        refreshAutomationCardsForCurrentConversation()
-                    }
-                }
+            if (automation.secondaryActionLabel == getString(R.string.automation_setup_enable_accessibility)) {
+                automationVm.authorizeShizukuAndAccessibility(R.string.automation_enable_via_shizuku)
+                refreshAutomationCardsForCurrentConversation()
             } else {
                 navigateToRoute(Routes.Automation.route)
             }
@@ -1594,7 +1569,7 @@ class MainActivity : AppCompatActivity() {
 
         // 重试操作：重新执行上一次的自动化命令
         if (automation.retryInstruction != null) {
-            val readyState = resolveAutomationReadyState()
+            val readyState = resolveAutomationReadyState(automation.retryInstruction)
             if (!readyState.ready) {
                 Toast.makeText(
                     this,
@@ -1605,19 +1580,20 @@ class MainActivity : AppCompatActivity() {
             }
             val runId = java.util.UUID.randomUUID().toString()
             resetAutomationPanelForRetry(item, automation.retryInstruction, runId)
-            AutomationViewModel.pendingLaunchArgs = AutomationViewModel.LaunchArgs(
+            openAutomation(AutomationViewModel.LaunchArgs(
                 runId = runId,
                 automationTask = automation.retryInstruction,
                 automationSource = AutomationInstructionRequest.Source.ADVANCED_AI.wireValue,
                 automationAutoStart = true,
-                keepMainOnTop = true,
-                popBackImmediately = true,
-            )
-            navigateToRoute(Routes.Automation.route)
+
+            ))
             return
         }
 
-        requestAutomationStopFromHome()
+        val frame = automationRuntime.task.value ?: return
+        if (item.runId != frame.runId) return
+        if (!automationRuntime.submit(frame.runId, frame.sequence, com.ai.phoneagent.automation.ControlEvent("cancel"))) return
+        Toast.makeText(this, R.string.automation_terminate_requested, Toast.LENGTH_SHORT).show()
         markAutomationTerminatePending(messageRef)
         syncTranscriptForAutomationMessage(messageRef)
     }
@@ -1794,14 +1770,25 @@ class MainActivity : AppCompatActivity() {
         stripAutomationControlExtras(currentIntent)
         if (args.automationTask.isNullOrBlank() && args.forceTopOnEntry) {
             val frame = automationRuntime.task.value
-            if (frame?.preview == true && automationRuntime.options.value?.enabled == true) {
+            if (frame != null) {
                 navigateToRoute("task/${frame.runId}")
                 return
             }
         }
-        // 暂存参数，供 AutomationScreen 组合时消费
-        AutomationViewModel.pendingLaunchArgs = args
-        navigateToRoute(Routes.Automation.route)
+        openAutomation(args)
+    }
+
+    private fun openAutomation(args: AutomationViewModel.LaunchArgs) {
+        // Local actions stay on the current page and never open the screen-control UI.
+        if (args.automationAutoStart && AlarmRequest.parse(args.automationTask.orEmpty()) != null) {
+            automationVm.consumeLaunchArgs(args)
+            return
+        }
+        if (automationVm.enqueueLaunch(args)) {
+            navigateToRoute(Routes.Automation.route)
+        } else {
+            Toast.makeText(this, R.string.automation_engine_busy, Toast.LENGTH_SHORT).show()
+        }
     }
 
     private fun stripAutomationControlExtras(target: Intent) {
@@ -2098,9 +2085,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun isHomeAutomationAutoConfirmEnabled(instruction: String): Boolean {
         if (navControllerState.value?.currentDestination?.route != Routes.Home.route || selectedMainPage != 1) return false
-        if (!VirtualDisplayConfig.getAutoApproveAutomation(this)) return false
-        val options = automationRuntime.options.value ?: return false
-        return !options.enabled || com.ai.phoneagent.preview.canUseCountdown(instruction)
+        if (AlarmRequest.parse(instruction) != null || automationRuntime.options.value?.countdown != true) return false
+        return com.ai.phoneagent.automation.canUseCountdown(instruction)
     }
 
     private fun syncAutomationAutoConfirmState(conversation: Conversation? = activeConversation) {
@@ -2123,7 +2109,7 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
-        if (!resolveAutomationReadyState().ready) {
+        if (!resolveAutomationReadyState(target.instruction).ready) {
             clearAutomationAutoConfirm()
             return
         }
@@ -2170,7 +2156,7 @@ class MainActivity : AppCompatActivity() {
     private fun shouldContinueAutomationAutoConfirm(target: PendingAutomationConfirmTarget): Boolean {
         if (!isHomeAutomationAutoConfirmEnabled(target.instruction)) return false
         if (automationAutoConfirmRef != target.messageRef) return false
-        if (!resolveAutomationReadyState().ready) return false
+        if (!resolveAutomationReadyState(target.instruction).ready) return false
 
         val conversation = conversations.firstOrNull { it.id == target.messageRef.conversationId } ?: return false
         if (conversation.id != activeConversation?.id) return false
@@ -2249,28 +2235,6 @@ class MainActivity : AppCompatActivity() {
             val reason: String,
     )
 
-    private fun isAutomationAccessibilityEnabled(): Boolean {
-        return runCatching {
-            val accessibilityEnabled =
-                Settings.Secure.getInt(
-                    contentResolver,
-                    Settings.Secure.ACCESSIBILITY_ENABLED,
-                    0
-                ) == 1
-            if (!accessibilityEnabled) return@runCatching false
-
-            val enabledServices =
-                Settings.Secure.getString(
-                    contentResolver,
-                    Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
-                ).orEmpty()
-            if (enabledServices.isBlank()) return@runCatching false
-
-            val serviceId = "$packageName/${PhoneAgentAccessibilityService::class.java.name}"
-            enabledServices.split(':').any { it.equals(serviceId, ignoreCase = true) }
-        }.getOrDefault(false)
-    }
-
     private fun resolveAutomationNotReadyToast(reason: String): String {
         val firstLine = reason.lineSequence().firstOrNull { it.isNotBlank() }?.trim().orEmpty()
         return if (firstLine.isNotBlank()) {
@@ -2280,40 +2244,12 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun resolveAutomationReadyState(): AutomationReadyState {
-        if (automationRuntime.options.value?.enabled == true) {
-            if ((VirtualDisplayConfig.getUseVirtualDisplay(this) || VirtualDisplayConfig.getUseShizukuInteraction(this)) &&
-                !ShizukuBridge.isShizukuAvailable()
-            ) return AutomationReadyState(false, getString(R.string.preview_shizuku_error))
-            if (PhoneAgentAccessibilityService.instance == null && !isAutomationAccessibilityEnabled()) {
-                return AutomationReadyState(false, getString(R.string.preview_service_error))
-            }
-        }
-        val accessibilityConnected = PhoneAgentAccessibilityService.instance != null
-        if (accessibilityConnected) {
-            return AutomationReadyState(true, "")
+    private fun resolveAutomationReadyState(instruction: String): AutomationReadyState =
+        when (val plan = ExecutionPlan.resolve(instruction) { DeviceCapabilities.read(this) }) {
+            is ExecutionPlan.Unavailable -> AutomationReadyState(false, getString(plan.reason))
+            else -> AutomationReadyState(true, "")
         }
 
-        val accessibilityEnabled = isAutomationAccessibilityEnabled()
-        if (accessibilityEnabled) {
-            return AutomationReadyState(true, "")
-        }
-
-        val shizukuConnected = ShizukuBridge.pingBinder()
-        val shizukuGranted = if (shizukuConnected) ShizukuBridge.hasPermission() else false
-        if (shizukuConnected && shizukuGranted) {
-            return AutomationReadyState(true, "")
-        }
-
-        val reason =
-                when {
-                    !shizukuConnected -> "⚠️ 无障碍权限未开启\n\n自动化功能需要无障碍权限才能执行。\n请前往「自动化」页面开启无障碍权限，或启动 Shizuku 服务。"
-                    !shizukuGranted -> "⚠️ 无障碍权限未开启\n\n自动化功能需要无障碍权限才能执行。\n请前往「自动化」页面开启无障碍权限，或授权 Shizuku。"
-                    else -> "⚠️ 自动化通道不可用\n\n请前往「自动化」页面检查权限配置。"
-                }
-        return AutomationReadyState(false, reason)
-    }
-    
     override fun onRequestPermissionsResult(
             requestCode: Int,
             permissions: Array<out String>,
@@ -2916,30 +2852,7 @@ class MainActivity : AppCompatActivity() {
                 val t = inputTextState.value.trim()
                 if (t.isNotBlank() || chatViewModel.attachments.value.isNotEmpty()) {
                     hideKeyboard()
-                    if (agentModeEnabled) {
-                        val dispatchResult =
-                            automationInstructionGateway.dispatchManual(
-                                context = this@MainActivity,
-                                instruction = t,
-                            )
-                        if (dispatchResult.success) {
-                            inputTextState.value = ""
-                            chatViewModel.clearAttachments()
-                            Toast.makeText(
-                                this@MainActivity,
-                                "Agent 模式已激活，任务已转交自动化",
-                                Toast.LENGTH_SHORT,
-                            ).show()
-                        } else {
-                            Toast.makeText(
-                                this@MainActivity,
-                                dispatchResult.message,
-                                Toast.LENGTH_SHORT,
-                            ).show()
-                        }
-                    } else {
-                        sendMessage(t)
-                    }
+                    submitHomeInput(t)
                 } else {
                     Toast.makeText(this@MainActivity, "请输入内容或添加附件", Toast.LENGTH_SHORT).show()
                 }
@@ -3124,8 +3037,34 @@ class MainActivity : AppCompatActivity() {
         return AutomationMessageParser.stripAutomationMarker(rawText)
     }
 
-    private fun sendMessage(content: Any, resendUser: Boolean = true, retryMode: Boolean = false) {
+    /** Only a fresh send can start a local action. Retrying a chat response must not create another alarm. */
+    private fun submitHomeInput(text: String) {
+        val localAlarm = chatViewModel.attachments.value.isEmpty() && AlarmRequest.parse(text) != null
+        if (!localAlarm && !agentModeEnabledState.value) {
+            sendMessage(text)
+            return
+        }
+        if (automationRuntime.busy) {
+            Toast.makeText(this, R.string.automation_engine_busy, Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (localAlarm) {
+            inputTextState.value = ""
+            automationVm.consumeLaunchArgs(AutomationViewModel.LaunchArgs(
+                automationTask = text,
+                automationAutoStart = true,
+            ))
+            return
+        }
+        val result = automationInstructionGateway.dispatchManual(this, text)
+        if (result.success) {
+            inputTextState.value = ""
+            chatViewModel.clearAttachments()
+        }
+        Toast.makeText(this, result.message, Toast.LENGTH_SHORT).show()
+    }
 
+    private fun sendMessage(content: Any, resendUser: Boolean = true, retryMode: Boolean = false) {
         if (isRequestInFlight) {
             Toast.makeText(this, "正在生成回复，请稍后…", Toast.LENGTH_SHORT).show()
             return
@@ -3499,7 +3438,7 @@ class MainActivity : AppCompatActivity() {
                 persistConversations()
 
                 if (!automationInstruction.isNullOrBlank()) {
-                    val readyState = resolveAutomationReadyState()
+                    val readyState = resolveAutomationReadyState(automationInstruction)
                     
                     // 如果权限未就绪，显示 Toast 提示
                     if (!readyState.ready) {
@@ -3574,7 +3513,7 @@ class MainActivity : AppCompatActivity() {
         instruction: String,
         messageRef: AutomationMessageRef,
     ) {
-        val readyState = resolveAutomationReadyState()
+        val readyState = resolveAutomationReadyState(instruction)
         if (!readyState.ready) {
             Toast.makeText(
                 this,
@@ -3592,15 +3531,13 @@ class MainActivity : AppCompatActivity() {
         }
         dropAutomationAutoConfirmState(syncUi = false)
         markAutomationCommandConfirmed(instruction, messageRef)
-        AutomationViewModel.pendingLaunchArgs = AutomationViewModel.LaunchArgs(
+        openAutomation(AutomationViewModel.LaunchArgs(
             runId = runId,
             automationTask = instruction,
             automationSource = AutomationInstructionRequest.Source.ADVANCED_AI.wireValue,
             automationAutoStart = true,
-            keepMainOnTop = true,
-            popBackImmediately = true,
-        )
-        navigateToRoute(Routes.Automation.route)
+
+        ))
     }
 
     private fun clearAutomationAutoConfirm(messageRef: AutomationMessageRef? = null) {
@@ -3623,16 +3560,7 @@ class MainActivity : AppCompatActivity() {
         return previousRef
     }
 
-    private fun requestAutomationStopFromHome() {
-        runCatching {
-            sendBroadcast(
-                Intent(VirtualScreenPreviewOverlay.ACTION_STOP_AUTOMATION).apply {
-                    setPackage(packageName)
-                }
-            )
-        }
-        Toast.makeText(this, getString(R.string.automation_terminate_requested), Toast.LENGTH_SHORT).show()
-    }
+
 
     private fun markAutomationCommandConfirmed(instruction: String, messageRef: AutomationMessageRef?) {
         val targetConversation =
@@ -3915,7 +3843,7 @@ class MainActivity : AppCompatActivity() {
         // X-ASR punct 引擎（sherpa-onnx-x-asr-*-punct，2026-06-05）的 final 文本自带标点，
         // 会在此处直接命中短路、不再发起 LLM 标点请求；本短路继续作为兜底保留。
         val hasPunctuation = Regex("[，。！？；：,.!?;:]").containsMatchIn(raw)
-        if (hasPunctuation || raw.length < 10) {
+        if (hasPunctuation || raw.length < 10 || AlarmRequest.parse(raw) != null) {
             onDone(text)
             return
         }
@@ -4100,7 +4028,7 @@ class MainActivity : AppCompatActivity() {
                                 return@applyAutoPunctuationIfNeeded
                             }
                             hideKeyboard()
-                            sendMessage(toSend)
+                            submitHomeInput(toSend)
                         }
                     }
                 }

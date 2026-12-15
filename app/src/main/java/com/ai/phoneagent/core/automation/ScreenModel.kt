@@ -46,6 +46,8 @@ data class ScreenElement(
     val scrollable: Boolean,
     val viewId: String?,
     val sensitiveWord: String?,
+    /** A visible, enabled control can bind an action independently of unrelated pixels. */
+    val actionAnchor: Boolean = false,
 )
 
 /** 一次结构化屏幕读取：紧凑文本（直接给模型）+ 可操作的元素列表。 */
@@ -62,6 +64,8 @@ data class ScreenSnapshot(
     val protectedContent: Boolean = elements.any { it.password },
     /** Host-only identity of the unclipped tree. Never sent as text or stored as task history. */
     val treeIdentity: String? = null,
+    /** Includes every control, state and text except ticks of passive clock labels. */
+    val actionIdentity: String? = treeIdentity,
 ) {
     fun element(id: Int): ScreenElement? =
             elements.getOrNull(id - 1)?.takeIf { it.id == id } ?: elements.firstOrNull { it.id == id }
@@ -95,15 +99,41 @@ fun buildScreenSnapshot(
     walker.collect(root)
     val items = walker.items.sortedWith(compareBy({ it.bounds?.top ?: 0 }, { it.bounds?.left ?: 0 }, { -(it.bounds?.height() ?: 0) }))
     val protected = walker.protectedContent
-    val identity = walker.treeIdentity()
+    val (identity, actions) = walker.identities()
     if (items.isEmpty()) {
-        return ScreenSnapshot(screenId, appLabel, "(没有可读的元素)", emptyList(), emptySet(), poorTree = true, hidden = 0, protectedContent = protected, treeIdentity = identity)
+        return ScreenSnapshot(screenId, appLabel, "(没有可读的元素)", emptyList(), emptySet(), poorTree = true,
+            hidden = 0, protectedContent = protected, treeIdentity = identity, actionIdentity = actions)
     }
     val keys = items.mapTo(mutableSetOf()) { it.observationKey() }
     val all = items.mapIndexed { i, item -> item.toElement(i + 1, previousKeys) }
     val (text, hidden, visible) = render(all, appLabel, packageName ?: "", screenWidth, screenHeight, keyboardShown, charBudget)
     val poorTree = items.size <= 4 || items.any { it.password }
-    return ScreenSnapshot(screenId, appLabel, text, visible, keys, poorTree, hidden, protectedContent = protected, treeIdentity = identity)
+    return ScreenSnapshot(screenId, appLabel, text, visible, keys, poorTree, hidden,
+        protectedContent = protected, treeIdentity = identity, actionIdentity = actions)
+}
+
+private val clockWithSeconds = Regex("""(?:[01]?\d|2[0-3])[:：][0-5]\d[:：][0-5]\d""")
+private val clockDisplay = Regex(
+    """(?:(?:上午|下午|凌晨|早上|中午|晚上)\s*)?(?:[01]?\d|2[0-3])[:：][0-5]\d(?:[:：][0-5]\d)?(?:\s*[AP]M)?""",
+    RegexOption.IGNORE_CASE,
+)
+private val elapsedClock = Regex("""(?:\d+:)?[0-5]?\d:[0-5]\d""")
+
+private fun AccessibilityNodeInfo.interactive() =
+    isClickable || isLongClickable || isEditable || isCheckable || isSelected || isFocused || isPassword
+
+// A selected alarm time, a time in a clickable row and arbitrary changing text stay significant.
+private fun AccessibilityNodeInfo.passiveClock(insideControl: Boolean): Boolean {
+    if (insideControl || isFocusable || isScrollable || childCount != 0) return false
+    val format = when (className?.toString()) {
+        "android.widget.TextClock" -> clockDisplay
+        "android.widget.Chronometer" -> elapsedClock
+        "android.widget.TextView", "android.view.View" -> clockWithSeconds
+        else -> return false
+    }
+    val label = text?.toString()?.trim().orEmpty()
+    val description = contentDescription?.toString()?.trim().orEmpty()
+    return format.matches(label) && (description.isEmpty() || description == label)
 }
 
 /** 走一遍无障碍树，折叠布局节点，保留文本/交互节点。 */
@@ -111,20 +141,31 @@ private class TreeWalker(sensitiveWords: List<String>, bindActions: Boolean) {
     val items = mutableListOf<Item>()
     private val sensitive = sensitiveWords.filter(String::isNotBlank)
     private val digest = if (bindActions) MessageDigest.getInstance("SHA-256") else null
+    private val clockValues = mutableListOf<String>()
     var protectedContent = false
         private set
 
     fun collect(root: AccessibilityNodeInfo?) {
         if (root == null) return
-        inspect(root, Rect().also(root::getBoundsInScreen), nodeText(root))
-        walk(root, depth = 0)
+        val interactive = root.interactive()
+        inspect(root, Rect().also(root::getBoundsInScreen), nodeText(root), interactive)
+        walk(root, depth = 0, insideControl = interactive)
     }
 
-    fun treeIdentity(): String? = digest?.let { Base64.getEncoder().encodeToString(it.digest()) }
+    fun identities(): Pair<String?, String?> {
+        val hash = digest ?: return null to null
+        val actions = hash.digest()
+        val stable = Base64.getEncoder().encodeToString(actions)
+        if (clockValues.isEmpty()) return stable to stable
+        // Bind the exact clock values separately without hashing the whole tree twice.
+        hash.update(actions)
+        for (value in clockValues) hash.update("${value.length}:$value".toByteArray())
+        return Base64.getEncoder().encodeToString(hash.digest()) to stable
+    }
 
     // Inspect before clipping, sorting, or dropping nodes from the model's text budget.
     // State changes on a switch need to invalidate a pending approval even if its label is stable.
-    private fun inspect(node: AccessibilityNodeInfo, bounds: Rect, text: String) {
+    private fun inspect(node: AccessibilityNodeInfo, bounds: Rect, text: String, insideControl: Boolean) {
         val state = node.stateDescription?.toString().orEmpty()
         val hint = node.hintText?.toString().orEmpty()
         if (node.isPassword || (!protectedContent && sensitive.any { word ->
@@ -149,21 +190,29 @@ private class TreeWalker(sensitiveWords: List<String>, bindActions: Boolean) {
             hash.update(if (flag) 1.toByte() else 0.toByte())
         }
         if (!node.isPassword) {
-            add(node.text?.toString().orEmpty())
-            add(node.contentDescription?.toString().orEmpty())
+            val clock = node.passiveClock(insideControl)
+            hash.update(if (clock) 1.toByte() else 0.toByte())
+            if (clock) {
+                clockValues += node.text.toString()
+                clockValues += node.contentDescription?.toString().orEmpty()
+            } else {
+                add(node.text?.toString().orEmpty())
+                add(node.contentDescription?.toString().orEmpty())
+            }
             add(state)
             add(hint)
         }
     }
 
-    private fun walk(node: AccessibilityNodeInfo, depth: Int) {
+    private fun walk(node: AccessibilityNodeInfo, depth: Int, insideControl: Boolean) {
         if (depth > 24) return
         for (i in 0 until node.childCount) {
             val child = node.getChild(i) ?: continue
             val bounds = Rect()
             child.getBoundsInScreen(bounds)
             val text = nodeText(child)
-            inspect(child, bounds, text)
+            val interactive = insideControl || child.interactive()
+            inspect(child, bounds, text, interactive)
             if (child.isPassword || child.isClickable || child.isFocusable || child.isEditable || child.isLongClickable || text.isNotBlank()) {
                 items += Item(
                     bounds = bounds,
@@ -177,9 +226,11 @@ private class TreeWalker(sensitiveWords: List<String>, bindActions: Boolean) {
                     checkable = child.isCheckable,
                     scrollable = child.isScrollable,
                     viewId = child.viewIdResourceName,
+                    actionAnchor = child.isEnabled && child.isVisibleToUser && !child.isPassword &&
+                        !bounds.isEmpty && (child.isClickable || child.isLongClickable || child.isCheckable || child.isEditable),
                 )
             }
-            walk(child, depth + 1)
+            walk(child, depth + 1, interactive)
         }
     }
 
@@ -214,6 +265,7 @@ private class Item(
     val checkable: Boolean,
     val scrollable: Boolean,
     val viewId: String?,
+    val actionAnchor: Boolean,
 ) {
     fun observationKey(): String = buildString {
         append("w|")
@@ -245,6 +297,7 @@ private class Item(
             scrollable = scrollable,
             viewId = viewId,
             sensitiveWord = null,
+            actionAnchor = actionAnchor,
         )
     }
 }

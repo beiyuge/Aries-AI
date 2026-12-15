@@ -6,50 +6,25 @@
  */
 package com.ai.phoneagent
 
-import android.content.Context
+import com.ai.phoneagent.data.preferences.VirtualDisplayConfigRepository.Display
 import android.graphics.Bitmap
 import android.os.SystemClock
 import android.util.Base64
 import android.util.Log
 import android.view.KeyEvent
+import android.view.Surface
 import com.ai.phoneagent.input.VirtualAsyncInputInjector
-import com.ai.phoneagent.vdiso.ImeFocusDeadlockController
 import com.ai.phoneagent.vdiso.ShizukuVirtualDisplayEngine
 import java.io.ByteArrayOutputStream
-import kotlin.concurrent.thread
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
 
-/**
- * 虚拟屏/虚拟隔离模式的 Kotlin 侧门面（Facade）。
- *
- * **用途**
- * - 根据配置决定是否启用"虚拟隔离模式"。
- * - 在虚拟隔离模式下：
- * - 通过 [ShizukuVirtualDisplayEngine] 创建/复用 VirtualDisplay，并维护当前 `displayId`。
- * - 提供"截图/输入注入/聚焦显示"等能力给上层（Kotlin UI 与 Python 侧设备抽象）。
- * - 在主屏模式下：
- * - 确保虚拟屏被停止并清理状态。
- *
- * **典型用法**
- * - 任务开始前（例如 `BackgroundAutomationManager` 执行任务前）：
- * - `val did = VirtualDisplayController.prepareForTask(context, adbExecPath)`
- * - Python 侧截图：
- * - `VirtualDisplayController.screenshotPngBase64NonBlack()`（由 Chaquopy 反射调用/静态调用）
- * - 注入点击：
- * - `VirtualDisplayController.injectTapBestEffort(displayId, x, y)`
- *
- * **使用注意事项**
- * - 依赖 Shizuku：若 binder 不可用或权限未授予，本控制器会返回 `null` 并报错。
- * - 所有对外能力均尽量采用 best-effort：失败返回空字符串/直接 return，避免影响主流程。
- */
+/** One isolated display per run. Never redirect input to the default display. */
 object VirtualDisplayController {
 
     private const val TAG = "AriesVirtualDisplay"
 
     @Volatile private var displayGeneration = 0L
     @Volatile private var activeDisplayId: Int? = null
+    @Volatile private var requested = Display()
     @Volatile private var virtualDisplayEngine: ShizukuVirtualDisplayEngine? = null
 
     @Synchronized
@@ -66,22 +41,6 @@ object VirtualDisplayController {
             "VirtualDisplayController must be initialized after Koin startup"
         }
 
-    // IME 焦点死锁防护控制器
-    private val imeScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private var imeFocusController: ImeFocusDeadlockController? = null
-
-    private fun stopFocusEnforcement() = Unit
-
-    /** 标记当前是否应该使用虚拟屏模式 在 prepareForTask 被调用时设置，也可以通过 setShouldUseVirtualDisplay 外部设置 */
-    @Volatile
-    var shouldUseVirtualDisplay: Boolean = false
-        private set
-
-    /** 外部设置是否应该使用虚拟屏模式 */
-    fun setShouldUseVirtualDisplay(value: Boolean) {
-        shouldUseVirtualDisplay = value
-    }
-
     /** 检查虚拟屏是否已启动并可用 */
     fun isVirtualDisplayStarted(): Boolean = (activeDisplayId ?: 0) > 0
 
@@ -93,37 +52,37 @@ object VirtualDisplayController {
     internal fun latestFrameTime(): Long = engine().getLatestFrameTimeMs()
 
     @Synchronized
-    internal fun cleanupSession(context: Context, displayId: Int, generation: Long) {
-        if (activeDisplayId == displayId && displayGeneration == generation) cleanup(context)
+    internal fun bindPreview(displayId: Int, generation: Long, surface: Surface?): Boolean {
+        if (activeDisplayId != displayId || displayGeneration != generation) return false
+        return if (surface == null) engine().restoreOutputSurfaceToImageReader().isSuccess
+        else engine().setOutputSurface(surface).isSuccess
     }
 
-    /** 获取虚拟屏内容尺寸（用于坐标换算/预览比例） 优先使用 GL dispatcher 的最新 content size；若不可用则回退到 VirtualDisplayConfig。 */
-    fun getContentSizeBestEffort(context: Context? = null): Pair<Int, Int> {
+    @Synchronized
+    internal fun cleanupSession(displayId: Int, generation: Long) {
+        if (activeDisplayId != displayId || displayGeneration != generation) return
+        activeDisplayId = null
+        runCatching { engine().stop() }
+        restoreFocusToDefaultDisplayNow()
+    }
+
+    /** The GL frame dimensions can arrive asynchronously. Never block the panel on storage. */
+    fun getContentSizeBestEffort(): Pair<Int, Int> {
         val latest = runCatching { engine().getLatestContentSize() }.getOrNull()
         val lw = latest?.first ?: 0
         val lh = latest?.second ?: 0
         if (lw > 0 && lh > 0) return lw to lh
 
-        val ctx = context ?: return 1088 to 1920 // 默认 1080P 对齐值
-        return VirtualDisplayConfig.getSize(ctx)
+        return requested.let { it.width to it.height }
     }
 
-    /**
-     * 准备虚拟屏以执行任务。
-     *
-     * @param context 上下文
-     * @param adbExecPath ADB执行路径（保留参数）
-     * @return displayId 或 null
-     */
     @Synchronized
-    fun prepareForTask(context: Context, adbExecPath: String): Int? {
+    internal fun prepareForTask(display: Display): Int? {
         fun unavailable(): Int? {
             if (activeDisplayId != null) engine().stop()
             activeDisplayId = null
-            shouldUseVirtualDisplay = false
             return null
         }
-        shouldUseVirtualDisplay = true
 
         Log.i(
                 TAG,
@@ -148,10 +107,7 @@ object VirtualDisplayController {
             return existing
         }
 
-        // 从 VirtualDisplayConfig 统一获取分辨率/DPI（已 16 像素对齐）
-        val (vdW, vdH) = VirtualDisplayConfig.getSize(context)
-        val vdDpi = VirtualDisplayConfig.getDpi(context)
-
+        val (vdW, vdH, vdDpi) = display
         // 使用 Shizuku VirtualDisplay 引擎创建虚拟屏
         Log.i(TAG, "Creating VirtualDisplay: size=${vdW}x${vdH}, dpi=$vdDpi")
         val r =
@@ -168,54 +124,17 @@ object VirtualDisplayController {
                 )
 
         if (r.isSuccess) {
-            val did = r.getOrNull()
+            val did = r.getOrNull()?.takeIf { it > 0 } ?: return unavailable()
             Log.i(TAG, "VirtualDisplay created successfully: displayId=$did")
             displayGeneration++
+            requested = display
             activeDisplayId = did
-
-            // 完全隔离模式：不启动 IME 强制锁焦（会持续把焦点抢回虚拟屏）
-            if (did != null && did > 0) {
-                stopImeFocusController()
-            }
 
             return did
         }
 
         Log.w(TAG, "ShizukuVirtualDisplayEngine.ensureStarted failed", r.exceptionOrNull())
         return unavailable()
-    }
-
-    /** 为 Monitor 确保虚拟屏存在 */
-    @Synchronized
-    fun ensureVirtualDisplayForMonitor(context: Context): Int? {
-        return prepareForTask(context, "")
-    }
-
-    /** 启动 Monitor */
-    @Synchronized
-    fun startMonitor(context: Context): Boolean {
-        return ensureVirtualDisplayForMonitor(context) != null
-    }
-
-    /** 截图并返回 Base64 PNG 字符串 */
-    @JvmStatic
-    fun screenshotPngBase64(): String {
-        val did = activeDisplayId ?: return ""
-        if (!engine().isStarted()) return ""
-
-        // 严格隔离模式：截图不抢焦点，避免主屏物理按键被路由到虚拟屏
-
-        val bmp = engine().captureLatestBitmap().getOrNull() ?: return ""
-        return try {
-            val baos = ByteArrayOutputStream()
-            bmp.compress(Bitmap.CompressFormat.PNG, 100, baos)
-            val bytes = baos.toByteArray()
-            if (bytes.isEmpty()) "" else Base64.encodeToString(bytes, Base64.NO_WRAP)
-        } catch (_: Exception) {
-            ""
-        } finally {
-            runCatching { bmp.recycle() }
-        }
     }
 
     /** 截图并返回非黑帧的 Base64 PNG 字符串 */
@@ -256,17 +175,6 @@ object VirtualDisplayController {
         }
         runCatching { lastBmp?.recycle() }
         return ""
-    }
-
-    /**
-     * 焦点管理 — 完全隔离模式下此方法为 NO-OP。
-     *
-     * 焦点始终驻留在主屏（display 0），虚拟屏操作通过 displayId 定向注入。 不再切换系统焦点到虚拟屏，避免用户的物理按键/手势返回影响虚拟屏。
-     */
-    @JvmStatic
-    fun ensureFocusedDisplayBestEffort(): Boolean {
-        // 完全隔离：永远不切焦点到虚拟屏。所有 VD 操作通过 displayId 定向注入。
-        return true
     }
 
     /** 立即恢复焦点到主屏（display 0）。 用于 Activity 启动后、任务结束、虚拟屏清理等场景。 */
@@ -423,103 +331,6 @@ object VirtualDisplayController {
             )
             true
         }.getOrDefault(false)
-    }
-
-    /** 注入 粘贴 (Ctrl+V) 事件（best-effort） 用于虚拟屏上的文本输入：先设置剪贴板，再模拟 Ctrl+V 粘贴 */
-    @JvmStatic
-    fun injectPasteBestEffort(displayId: Int) {
-        if (displayId <= 0) return
-        if (!ShizukuBridge.pingBinder() || !ShizukuBridge.hasPermission()) return
-        runCatching {
-            asyncInputInjector.injectKeyEventAsync(
-                    displayId,
-                    279,
-                    KeyEvent.ACTION_DOWN
-            )
-            asyncInputInjector.injectKeyEventAsync(
-                    displayId,
-                    279,
-                    KeyEvent.ACTION_UP
-            )
-            asyncInputInjector.injectKeyComboAsync(
-                    displayId,
-                    KeyEvent.KEYCODE_V,
-                    KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_LEFT_ON
-            )
-        }
-    }
-
-    /** 硬重置虚拟屏 */
-    @Synchronized
-    fun hardResetOverlay(context: Context) {
-        stopFocusEnforcement()
-        try {
-            engine().stop()
-        } catch (_: Exception) {}
-        runCatching { engine().restoreFocusToDefaultDisplay() }
-
-        activeDisplayId = null
-    }
-
-    /** 仅清理 Overlay */
-    @Synchronized
-    fun cleanupOverlayOnly(context: Context) {
-        stopFocusEnforcement()
-        try {
-            engine().stop()
-        } catch (_: Exception) {}
-        runCatching { engine().restoreFocusToDefaultDisplay() }
-
-        activeDisplayId = null
-    }
-
-    /** 异步清理 */
-    fun cleanupAsync(context: Context) {
-        thread(start = true, name = "VirtualDisplayCleanup") { cleanup(context) }
-    }
-
-    /** 清理虚拟屏，并立即恢复焦点到主屏。 */
-    @Synchronized
-    fun cleanup(context: Context) {
-        stopFocusEnforcement()
-        stopImeFocusController()
-        try {
-            engine().stop()
-        } catch (_: Exception) {}
-        runCatching { engine().restoreFocusToDefaultDisplay() }
-
-        activeDisplayId = null
-        shouldUseVirtualDisplay = false
-    }
-
-    // ─── 私有方法 ───
-
-    /** 启动 IME 焦点死锁防护控制器 */
-    private fun startImeFocusController() {
-        if (imeFocusController != null) return
-        val ctrl = ImeFocusDeadlockController(imeScope)
-        ctrl.callback =
-                object : ImeFocusDeadlockController.Callback {
-                    override fun onLockStateChanged(
-                            locked: Boolean,
-                            displayId: Int,
-                            detail: String
-                    ) {
-                        Log.i(
-                                TAG,
-                                "IME focus lock: locked=$locked displayId=$displayId detail=${detail.take(120)}"
-                        )
-                    }
-                }
-        ctrl.start()
-        imeFocusController = ctrl
-        Log.i(TAG, "IME focus deadlock controller started")
-    }
-
-    /** 停止 IME 焦点死锁防护控制器 */
-    private fun stopImeFocusController() {
-        imeFocusController?.stop()
-        imeFocusController = null
     }
 
     private fun isLikelyBlackBitmap(bmp: Bitmap): Boolean {

@@ -654,7 +654,7 @@ class PhoneAgentAccessibilityService : AccessibilityService() {
      * 结构化屏幕快照 — 模型对元素的寻址输入（元素 ID + fingerprint）。
      *
      * 虚拟屏模式：虚拟屏树不可用时返回退化快照（screenId 为虚拟屏，正文为空），
-     * 模型以虚拟屏兜底的可视方式继续（由 [UiAutomationAgent] 决定）。
+     * 模型以虚拟屏兜底的可视方式继续（由 Rust 引擎 决定）。
      */
     fun getScreenSnapshot(
         screenW: Int,
@@ -685,7 +685,7 @@ class PhoneAgentAccessibilityService : AccessibilityService() {
     }
 
     /** 解析应用显示名；失败返回 null。 */
-    private fun resolveAppLabel(packageName: String): String? = runCatching {
+    internal fun resolveAppLabel(packageName: String): String? = runCatching {
         packageManager.getApplicationLabel(packageManager.getApplicationInfo(packageName, 0)).toString()
     }.getOrNull()
 
@@ -713,11 +713,10 @@ class PhoneAgentAccessibilityService : AccessibilityService() {
         return window?.root
     }
 
-    /** Bind a preview Type approval to one visible editor even if focus moves within this window. */
-    internal fun automationFocusKey(displayId: Int): String? {
-        val root = targetRoot(displayId) ?: return null
+    /** Bind Type to the same window root used to read the rest of the observation. */
+    internal fun automationFocusKey(root: AccessibilityNodeInfo): String? {
         val node = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return null
-        if (node.isPassword || !node.isFocused || !node.isVisibleToUser ||
+        if (node.windowId != root.windowId || node.isPassword || !node.isFocused || !node.isVisibleToUser ||
             !isTextInputCapable(node) || !belongsToRootPackage(node, root)
         ) return null
         val bounds = Rect().also(node::getBoundsInScreen)
@@ -760,9 +759,8 @@ class PhoneAgentAccessibilityService : AccessibilityService() {
                 "classname", "class_name" -> node.className?.toString()
                 "elementtext", "element_text", "targettext", "target_text" -> node.text?.toString()
                 "element", "point" -> {
-                    val point = com.ai.phoneagent.core.utils.ActionUtils.parsePoint(expected) ?: return null
-                    val (x, y) = com.ai.phoneagent.core.utils.ActionUtils.parsePointToScreen(point, width, height)
-                    if (!bounds.contains(x.toInt(), y.toInt())) return null
+                    val point = com.ai.phoneagent.core.automation.ScreenPoint.parse(expected, width, height) ?: return null
+                    if (!bounds.contains(point.px, point.py)) return null
                     continue
                 }
                 "id" -> {

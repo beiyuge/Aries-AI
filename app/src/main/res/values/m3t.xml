@@ -400,4 +400,6 @@
     <style name="Widget.Aries.Button.Text" parent="Widget.M3t.Button.Text" />
     <style name="Widget.Aries.TextInput" parent="Widget.M3t.TextInput" />
 
+    <dimen name="m3t_automation_panel_width">328dp</dimen>
+    <dimen name="m3t_automation_panel_message_height">144dp</dimen>
 </resources>

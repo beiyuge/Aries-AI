@@ -1,6 +1,6 @@
 # ARIES AI — AGENT NOTES
 
-Android 11+ AI UI-automation app: Kotlin + Compose, one application module (`:app`) plus `:core:*` and `:feature:*` libraries. The repo also contains an Astro/VitePress site and a Cloudflare telemetry worker.
+Android 11+ AI UI-automation app: Kotlin + Compose, a Flutter task UI, a Rust execution engine, one application module (`:app`) plus `:core:*` and `:feature:*` libraries. The repo also contains an Astro/VitePress site and a Cloudflare telemetry worker.
 
 ## SOURCE OF TRUTH
 - Trust `app/build.gradle.kts`, `gradle/libs.versions.toml`, `settings.gradle.kts`, and `.github/workflows/ci.yml` over README/docs prose.
@@ -10,27 +10,28 @@ Android 11+ AI UI-automation app: Kotlin + Compose, one application module (`:ap
 ## LAYOUT
 | Path | What lives there |
 |---|---|
-| `app/` | The only `com.android.application` module (`com.ai.phoneagent`). Key entrypoints/classes: `AriesAgentApp` (starts Koin), `MainActivity` (launcher), `PhoneAgentAccessibilityService`, `VirtualDisplayController`, `UiAutomationAgent`. |
-| `app/.../core/` | App-side agent loop, action parser/executor, tools, screenshot cache, security guards. Not the root `core/` modules. |
-| `app/.../vdiso/` | Shizuku virtual display: `ShizukuVirtualDisplayEngine`, `VdGlFrameDispatcher`, `ImeFocusDeadlockController`. |
+| `app/` | The only `com.android.application` module (`com.ai.phoneagent`). Key entrypoints/classes: `AriesAgentApp` (starts Koin), `MainActivity` (launcher), `PhoneAgentAccessibilityService`, `VirtualDisplayController`, `automation/AutomationRuntime`. |
+| `app/.../core/` | Android screen drivers, device actions, tools, screenshots and alarm handoff. Not the root `core/` modules. |
+| `app/.../vdiso/` | Shizuku virtual display: `ShizukuVirtualDisplayEngine`, `VdGlFrameDispatcher`. Root-level `AutomationOverlay` hosts `VirtualScreenPanel` and the task controls. |
 | `app/.../data/`, `di/`, `net/`, `ui/`, `speech/` | Room/DataStore, Koin modules, API/SSE, Compose screens, sherpa-onnx. |
 | `core/common`, `core/designsystem`, `core/prompt`, `core/shizuku` | JSON/version utils; M3 theme + `m3t_*` tokens; prompt repository; Shizuku bridge. |
 | `feature/settings`, `feature/updates` | Settings UI; GitHub release/update checks. |
 | `rust/` | Portable task reducer, protocol, safety policy and Android JNI bridge. |
-| `flutter_module/` | Flutter add-to-app task and result pages. Regenerate both Pigeon outputs with `scripts/build_preview.py`. |
+| `flutter_module/` | Flutter add-to-app task and result pages. Regenerate both Pigeon outputs with `scripts/build_android.py`. |
 | `Aries-site/` | Astro site + VitePress docs; the only documentation tree. |
 | `telemetry-worker/` | Cloudflare Worker + D1; independent npm project. |
 
 ## COMMANDS
-From the repo root (Windows PowerShell):
+From the repo root (Windows PowerShell), generate the Flutter AARs and Rust libraries before Gradle:
 ```powershell
+python scripts/build_android.py --check
 .\gradlew.bat assembleDebug          # APK: app/build/outputs/apk/debug/app-debug.apk
 .\gradlew.bat testDebugUnitTest      # JVM/Robolectric unit tests
 .\gradlew.bat :app:testDebugUnitTest --tests "com.ai.phoneagent.core.CoreModuleTest"
 .\gradlew.bat lintDebug              # CI gate
 .\gradlew.bat installDebug           # requires a running emulator
 ```
-- POSIX shells can use `bash gradlew`. For a Kotlin-only build pass `-PariesPreview=false`. For a hybrid build use `python3 scripts/build_preview.py --check` first and pass `-PariesPreview=true`. The in-app switch defaults to off.
+- POSIX shells can use `bash gradlew`. Run `python3 scripts/build_android.py --check` first and whenever Rust, Dart or Pigeon changes. All builds use the Rust engine and Flutter task UI.
 - CI uses JDK 17 and 25, SDK platforms `platforms;android-37.0` and `platforms;android-36`, build-tools `37.0.0`, Flutter 3.44.0, the pinned Rust toolchain and cargo-ndk 4.1.2.
 - Docs mention `jacocoTestReport`; no Jacoco plugin is configured. There is also no ktlint/detekt/spotless plugin — only Android Lint.
 - `connectedAndroidTest` requires an emulator; see the emulator section.
@@ -39,7 +40,7 @@ From the repo root (Windows PowerShell):
 - Every Android module has `lint-baseline.xml` and `warningsAsErrors=true` (root `build.gradle.kts`). New warnings fail `lintDebug`; don't regenerate a baseline just to silence a new warning.
 - No `.gitmodules`, CMake/`externalNativeBuild` or `app/src/main/cpp`. Rust uses NDK `28.2.13676358` to cross-compile both Android ABIs. Prebuilt speech libs live in `app/src/main/jniLibs/{arm64-v8a,x86_64}/`; MNN libs are arm64-only (next bullet). `app/.cxx/` is stale and unused.
 - `libMNN.so` / `libmnnllmapp.so` exist only for `arm64-v8a`; don't expect local MNN inference on an x86_64 emulator.
-- Check both host builds with `assembleDebug`, `testDebugUnitTest` and `lintDebug`. CI also assembles the preview test APK and unsigned release, checks the generated bridge, speech libraries and 16 KiB alignment of the Flutter and Rust payloads.
+- Check the Android host with `assembleDebug`, `testDebugUnitTest` and `lintDebug`. CI also assembles the instrumentation test APK and unsigned release, checks the generated bridge, speech libraries and 16 KiB alignment of the Flutter and Rust payloads.
 - The X-ASR model is gitignored under `app/src/main/assets/sherpa-models/` (the repo keeps only its README). Without it the app builds but offline speech is unavailable; CI downloads it.
 - `local.properties` needs `sdk.dir`; `github.token` is optional and only feeds debug `BuildConfig` for GitHub update checks. Never commit it.
 - `gradle.properties` sets `android.overridePathCheck=true` because local paths may contain non-ASCII characters; don't remove it.

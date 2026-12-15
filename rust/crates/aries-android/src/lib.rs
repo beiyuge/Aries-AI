@@ -65,7 +65,7 @@ fn close(handle: i64) {
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_ai_phoneagent_preview_NativeAgent_canUseCountdown(
+pub extern "system" fn Java_com_ai_phoneagent_automation_NativeAgent_canUseCountdown(
     mut env: JNIEnv,
     _object: JObject,
     instruction: JString,
@@ -80,7 +80,7 @@ pub extern "system" fn Java_com_ai_phoneagent_preview_NativeAgent_canUseCountdow
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_ai_phoneagent_preview_NativeAgent_open(
+pub extern "system" fn Java_com_ai_phoneagent_automation_NativeAgent_open(
     mut env: JNIEnv,
     _object: JObject,
     json: JString,
@@ -95,7 +95,7 @@ pub extern "system" fn Java_com_ai_phoneagent_preview_NativeAgent_open(
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_ai_phoneagent_preview_NativeAgent_step(
+pub extern "system" fn Java_com_ai_phoneagent_automation_NativeAgent_step(
     mut env: JNIEnv,
     _object: JObject,
     handle: jlong,
@@ -112,7 +112,7 @@ pub extern "system" fn Java_com_ai_phoneagent_preview_NativeAgent_step(
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_ai_phoneagent_preview_NativeAgent_close(
+pub extern "system" fn Java_com_ai_phoneagent_automation_NativeAgent_close(
     _env: JNIEnv,
     _object: JObject,
     handle: jlong,
@@ -123,6 +123,29 @@ pub extern "system" fn Java_com_ai_phoneagent_preview_NativeAgent_close(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn host_only_describes_isolation_not_an_input_driver() {
+        for isolated in [true, false] {
+            let h = open(&format!(
+                r#"{{"runId":"surface","goal":"demo","isolated":{isolated}}}"#
+            ))
+            .unwrap();
+            step(
+                h,
+                r#"{"runId":"surface","sequence":1,"event":{"type":"start"}}"#,
+            )
+            .unwrap();
+            let output = step(h, r#"{"runId":"surface","sequence":2,"event":{"type":"observed","observation":{"key":"A","package":"app","text":"ready"}}}"#).unwrap();
+            let result: serde_json::Value = serde_json::from_str(&output).unwrap();
+            assert_eq!(
+                result["effect"]["type"],
+                if isolated { "observe" } else { "request" }
+            );
+            assert_eq!(result["effect"]["image"], isolated);
+            close(h);
+        }
+    }
+
     #[test]
     fn guard_against_replay_and_misrouted_input() {
         let h = open(r#"{"runId":"run-a","goal":"demo"}"#).unwrap();

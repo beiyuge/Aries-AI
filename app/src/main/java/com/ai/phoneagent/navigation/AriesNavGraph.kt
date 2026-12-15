@@ -58,10 +58,10 @@ fun AriesNavGraph(
         composable(Routes.Settings.route) { SettingsRoute(navController = navController) }
         composable(Routes.About.route) { AboutRoute(navController = navController) }
         composable("task/{runId}", arguments = listOf(navArgument("runId") { type = NavType.StringType })) { entry ->
-            com.ai.phoneagent.preview.TaskDestination(navController, entry.arguments?.getString("runId").orEmpty(), onStartNextTask = onStartNextTask)
+            com.ai.phoneagent.automation.TaskDestination(navController, entry.arguments?.getString("runId").orEmpty(), onStartNextTask = onStartNextTask)
         }
         composable("task/{runId}/result", arguments = listOf(navArgument("runId") { type = NavType.StringType })) { entry ->
-            com.ai.phoneagent.preview.TaskDestination(navController, entry.arguments?.getString("runId").orEmpty(), true, onStartNextTask)
+            com.ai.phoneagent.automation.TaskDestination(navController, entry.arguments?.getString("runId").orEmpty(), true, onStartNextTask)
         }
         composable(Routes.Automation.route) { AutomationScreen(navController = navController) }
         composable(Routes.UpdateHistory.route) { UpdateHistoryScreen(navController = navController) }

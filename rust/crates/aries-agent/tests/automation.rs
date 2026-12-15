@@ -1,6 +1,9 @@
-//! Behavioral regressions for the two entry paths and three Android drivers. No phone or network required.
+//! Behavioral regressions for the shared engine on foreground and isolated surfaces. No phone or network required.
 use aries_agent::Agent;
-use aries_core::{Config, Dispatch, Effect, Event, Level, Mode, Observation, Prompt, Terminal};
+use aries_core::{Config, Dispatch, Effect, Event, Level, Observation, Prompt, Terminal};
+
+#[path = "automation/recovery.rs"]
+mod recovery;
 
 fn config() -> Config {
     Config {
@@ -76,6 +79,23 @@ fn prompt(e: Effect, p: Prompt) -> String {
 }
 fn reobserve(e: Effect) {
     assert_eq!(e, Effect::Observe { image: false })
+}
+const FRAME_DELAYS: [u64; 6] = [100, 200, 300, 500, 800, 1000];
+fn frame_retry(a: &mut Agent, o: Observation, millis: u64) {
+    let steps = a.steps;
+    assert_eq!(a.advance(observed(o)), Effect::Wait { millis });
+    reobserve(a.advance(Event::Wake));
+    assert_eq!(a.steps, steps);
+}
+fn exhaust_required_images(a: &mut Agent, o: Observation) {
+    for delay in FRAME_DELAYS {
+        frame_retry(a, o.clone(), delay);
+        assert_eq!(
+            a.advance(observed(o.clone())),
+            Effect::Observe { image: true }
+        );
+    }
+    prompt(a.advance(observed(o)), Prompt::TakeOver);
 }
 fn dispatched(e: Effect, name: &str) {
     let Effect::Dispatch { action, .. } = e else {
@@ -190,8 +210,8 @@ fn stale_target_can_be_replanned() {
 fn consecutive_unstable_frames_offer_takeover() {
     let mut a = Agent::new(config());
     reobserve(a.advance(Event::Start));
-    for _ in 0..2 {
-        reobserve(a.advance(observed(Observation::default())))
+    for delay in FRAME_DELAYS {
+        frame_retry(&mut a, Observation::default(), delay);
     }
     prompt(
         a.advance(observed(Observation::default())),
@@ -204,7 +224,7 @@ fn consecutive_unstable_frames_offer_takeover() {
 fn single_window_change_never_spends_a_step() {
     let mut a = Agent::new(config());
     reobserve(a.advance(Event::Start));
-    reobserve(a.advance(observed(Observation::default())));
+    frame_retry(&mut a, Observation::default(), 100);
     messages(a.advance(observed(screen("stable"))), false);
     assert_eq!(a.steps, 0);
 }
@@ -226,7 +246,7 @@ fn text_only_followup_is_not_evidence_that_an_image_based_action_worked() {
     let mut a = requested(config(), before);
     dispatched(a.advance(reply(TAP)), "tap");
     reobserve(a.advance(executed(Dispatch::Dispatched)));
-    reobserve(a.advance(observed(Observation::default())));
+    frame_retry(&mut a, Observation::default(), 100);
     assert!(messages(a.advance(observed(screen("A"))), false).contains("未变化"));
     prompt(a.advance(reply(TAP)), Prompt::TakeOver);
 }
@@ -282,9 +302,12 @@ fn image_substep_works_on_last_action_step() {
     terminal(a.advance(reply(FINISH)), Terminal::ModelReportedComplete);
 }
 #[test]
-fn already_attached_image_is_reused_across_modes_and_aliases() {
-    for mode in [Mode::Accessibility, Mode::Shizuku, Mode::Virtual] {
-        let mut a = Agent::new(Config { mode, ..config() });
+fn already_attached_image_is_reused_across_surfaces_and_aliases() {
+    for isolated in [false, true] {
+        let mut a = Agent::new(Config {
+            isolated,
+            ..config()
+        });
         reobserve(a.advance(Event::Start));
         let mut o = screen("poor");
         o.poor_tree = true;
@@ -325,12 +348,12 @@ fn unreadable_screen_never_guesses_coordinates() {
     let mut o = screen("A");
     o.text.clear();
     o.poor_tree = true;
-    prompt(a.advance(observed(o)), Prompt::TakeOver);
+    exhaust_required_images(&mut a, o);
 }
 #[test]
 fn virtual_screen_requires_its_own_image() {
     let mut a = Agent::new(Config {
-        mode: Mode::Virtual,
+        isolated: true,
         ..config()
     });
     reobserve(a.advance(Event::Start));
@@ -338,13 +361,13 @@ fn virtual_screen_requires_its_own_image() {
         a.advance(observed(screen("A"))),
         Effect::Observe { image: true }
     );
-    prompt(a.advance(observed(screen("A"))), Prompt::TakeOver);
+    exhaust_required_images(&mut a, screen("A"));
 }
 #[test]
 fn virtual_display_without_a_target_allows_only_launch_or_metadata() {
     let mut a = requested(
         Config {
-            mode: Mode::Virtual,
+            isolated: true,
             ..config()
         },
         Observation {
@@ -395,7 +418,7 @@ fn interaction_can_be_answered_in_the_same_virtual_session() {
     o.has_image = true;
     let mut a = requested(
         Config {
-            mode: Mode::Virtual,
+            isolated: true,
             ..config()
         },
         o.clone(),
@@ -421,7 +444,7 @@ fn answer_reaches_the_model_after_a_stale_window_and_is_not_repeated_as_new_inpu
     );
     reobserve(a.advance(answer("上海虹桥")));
     // Re-entering the target can produce a transient null window before the host settles.
-    reobserve(a.advance(observed(Observation::default())));
+    frame_retry(&mut a, Observation::default(), 100);
     let mut o = screen("B");
     o.poor_tree = true;
     assert_eq!(
@@ -503,7 +526,7 @@ fn tools_never_query_the_host_or_an_empty_virtual_display() {
     ] {
         let mut a = requested(
             Config {
-                mode: Mode::Virtual,
+                isolated: true,
                 ..config()
             },
             o,
@@ -679,7 +702,18 @@ fn wrong_foreground_after_launch_does_not_go_to_model() {
     });
     dispatched(a.advance(Event::Start), "launch");
     reobserve(a.advance(executed(Dispatch::Dispatched)));
+    for delay in FRAME_DELAYS {
+        frame_retry(&mut a, screen("wrong"), delay);
+    }
     prompt(a.advance(observed(screen("wrong"))), Prompt::TakeOver);
+    reobserve(a.advance(answer("")));
+    frame_retry(&mut a, screen("still-wrong"), 100);
+    let o = Observation {
+        package: "com.android.settings".into(),
+        ..screen("right")
+    };
+    messages(a.advance(observed(o)), false);
+    assert_eq!(a.steps, 1);
 }
 #[test]
 fn cloud_read_consent_precedes_screenshot_for_private_packages() {
@@ -874,7 +908,7 @@ fn unexpected_events_fail_closed() {
 #[test]
 fn real_virtual_text_first_pass_after_prompt_is_not_a_capture_failure() {
     let mut a = Agent::new(Config {
-        mode: Mode::Virtual,
+        isolated: true,
         ..config()
     });
     reobserve(a.advance(Event::Start));
@@ -901,4 +935,51 @@ fn real_virtual_text_first_pass_after_prompt_is_not_a_capture_failure() {
         }
     }
     terminal(a.advance(reply(FINISH)), Terminal::ModelReportedComplete);
+}
+
+#[test]
+fn full_runs_valid_writes_and_local_queries_without_approval_but_rechecks_the_target() {
+    let mut o = screen("A");
+    o.package = "com.tencent.mm".into();
+    let mut a = requested(
+        Config {
+            level: Level::Full,
+            cloud: true,
+            ..config()
+        },
+        o.clone(),
+    );
+    reobserve(a.advance(reply("do(action=call_api,name=get_current_package)")));
+    assert!(
+        messages(a.advance(observed(o.clone())), false)
+            .contains("get_current_package 返回：com.tencent.mm")
+    );
+    dispatched(a.advance(reply(SUBMIT)), "tap");
+    reobserve(a.advance(executed(Dispatch::Stale)));
+    assert_eq!(a.steps, 0);
+    messages(a.advance(observed(screen("B"))), false);
+    dispatched(a.advance(reply(SUBMIT)), "tap");
+    reobserve(a.advance(executed(Dispatch::OutcomeUnknown)));
+    prompt(a.advance(observed(screen("B"))), Prompt::Verify);
+    assert_eq!(a.steps, 1);
+    // A different run still uses its own policy.
+    prompt(ready().advance(reply(SUBMIT)), Prompt::Confirm);
+}
+
+#[test]
+fn full_never_invents_missing_input_or_approves_a_protected_window() {
+    let cfg = Config {
+        level: Level::Full,
+        ..config()
+    };
+    let mut a = requested(cfg, screen("A"));
+    prompt(
+        a.advance(reply("do(action=interact,message=when)")),
+        Prompt::Input,
+    );
+    reobserve(a.advance(answer("tomorrow")));
+    let mut protected = screen("A");
+    protected.protected = true;
+    prompt(a.advance(observed(protected)), Prompt::TakeOver);
+    assert_eq!(a.steps, 0);
 }

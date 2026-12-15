@@ -15,19 +15,13 @@ import com.ai.phoneagent.AutomationOverlay
 import com.ai.phoneagent.PhoneAgentAccessibilityService
 import com.ai.phoneagent.ShizukuBridge
 import com.ai.phoneagent.VirtualDisplayController
-import com.ai.phoneagent.UiAutomationAgent
-import com.ai.phoneagent.core.automation.AutomationModel
 import com.ai.phoneagent.core.automation.AndroidScreenDriver
 import com.ai.phoneagent.core.automation.DispatchResult
 import com.ai.phoneagent.core.automation.ScreenMode
 import com.ai.phoneagent.core.cache.ScreenshotManager
 import com.ai.phoneagent.core.cache.ScreenshotOverlayGuard
 import com.ai.phoneagent.core.config.AgentConfiguration
-import com.ai.phoneagent.core.executor.ActionExecutor
-import com.ai.phoneagent.core.parser.ActionParser
-import com.ai.phoneagent.core.tools.AppPackageManager
-import com.ai.phoneagent.core.tools.extended.ExtendedAppMapping
-import com.ai.phoneagent.ui.UIAutomationProgressOverlay
+import com.ai.phoneagent.core.automation.DeviceAction
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -73,14 +67,15 @@ class ScreenDriverFixtureTest {
                 }
                 connected
             }) { "Aries accessibility service did not connect" }
-            val config = AgentConfiguration.DEFAULT.copy(useShizukuInteraction = shizukuMain)
-            val screenMode = if (shizukuMain) ScreenMode.SHIZUKU else ScreenMode.ACCESSIBILITY
+            val config = AgentConfiguration(
+                screenMode = if (shizukuMain) ScreenMode.SHIZUKU else ScreenMode.ACCESSIBILITY,
+            )
             val overlay = AutomationOverlay(AutomationLiveNotification(context))
-            val executor = ActionExecutor(context, config, overlay, AppPackageManager(ExtendedAppMapping()))
+
             val driver = AndroidScreenDriver(
-                context, service, screenMode, config,
-                ScreenshotManager(config, ScreenshotOverlayGuard(overlay, UIAutomationProgressOverlay(context))),
-                executor,
+                context, service, config,
+                ScreenshotManager(ScreenshotOverlayGuard(overlay)),
+                overlay,
                 "fixture", SystemClock.elapsedRealtime(), { android.util.Log.i("AriesScreenFixture", it) },
             )
             assertTrue(driver.prepare())
@@ -94,7 +89,7 @@ class ScreenDriverFixtureTest {
                     observation
                 }) { "Fixture controls were not visible in the screen driver" }
                 val element = requireNotNull(initial.snapshot).elements.first { it.label.contains("Fixture target 1", ignoreCase = true) }
-                val action = ActionParser().parse("do(action=\"Tap\", id=\"${element.id}\", desc=\"Fixture\")")
+                val action = DeviceAction("tap", mapOf("id" to element.id.toString()))
                 assertEquals(DispatchResult.DISPATCHED, driver.execute(action, initial) { true })
                 assertEquals(1, clicks.get())
                 assertEquals(DispatchResult.STALE, driver.execute(action, initial) { true })
@@ -102,58 +97,18 @@ class ScreenDriverFixtureTest {
                 val final = driver.observe()
                 assertTrue(requireNotNull(final.snapshot).elements.any { it.label.contains("Fixture completed 1", ignoreCase = true) })
 
-                val legacyTimes = mutableListOf<Long>()
-                val driverTimes = mutableListOf<Long>()
                 assertEquals(DispatchResult.DISPATCHED, driver.execute(action, final) { true })
                 for (index in 1..5) {
                     val before = driver.observe()
                     val id = requireNotNull(before.snapshot).elements.first { it.label.contains("Fixture target $index", ignoreCase = true) }.id
-                    val fixedReply = ActionParser().parse("do(action=\"Tap\", id=\"$id\", desc=\"Fixture\")")
-                    val startedAt = SystemClock.elapsedRealtime()
-                    // Reproduce the former loop around the legacy dispatcher for this fixture.
-                    assertTrue(executor.execute(fixedReply, service, before.snapshot, "", before.width, before.height, {}))
-                    delay(config.stepDelayMs + config.tapActionDelayMs)
-                    service.dumpUiTreeWithRetry(maxNodes = config.uiTreeMaxNodes)
-                    val afterLegacy = driver.observe()
-                    legacyTimes += SystemClock.elapsedRealtime() - startedAt
-                    assertTrue(requireNotNull(afterLegacy.snapshot).elements.any { it.label.contains("Fixture completed $index", ignoreCase = true) })
-
-                    val driverStart = SystemClock.elapsedRealtime()
-                    assertEquals(DispatchResult.DISPATCHED, driver.execute(fixedReply, afterLegacy) { true })
+                    val tap = DeviceAction("tap", mapOf("id" to id.toString()))
+                    assertEquals(DispatchResult.DISPATCHED, driver.execute(tap, before) { true })
+                    val done = driver.observe()
+                    assertTrue(requireNotNull(done.snapshot).elements.any { it.label.contains("Fixture completed $index", ignoreCase = true) })
+                    assertEquals(DispatchResult.DISPATCHED, driver.execute(tap, done) { true })
                     assertTrue(requireNotNull(driver.observe().snapshot).elements.any { it.label.contains("Fixture target $index", ignoreCase = true) })
-                    driverTimes += SystemClock.elapsedRealtime() - driverStart
                 }
                 assertEquals(12, clicks.get())
-                android.util.Log.i("AriesScreenFixture", "legacyMs=$legacyTimes driverMs=$driverTimes")
-
-                // Use the production loop and a fixed model reply. Verify the fixture independently of finish().
-                val activeScreen = driver.observe().snapshot ?: error("Fixture snapshot missing")
-                val targetId = activeScreen.elements.first { it.fullText.contains("Fixture target 1", ignoreCase = true) }.id
-                val modelCalls = AtomicInteger()
-                val appServices = org.koin.core.context.GlobalContext.get()
-                val agent = UiAutomationAgent(
-                    appContext = context,
-                    config = config,
-                    automationOverlay = overlay,
-                    appPackageManager = appServices.get(),
-                    screenshotOverlayGuard = appServices.get(),
-                    promptTemplates = appServices.get(),
-                    localMnnInferenceEngine = appServices.get(),
-                    modelScopeModelDownloader = appServices.get(),
-                    virtualScreenPreviewOverlay = appServices.get(),
-                    modelOverride = AutomationModel {
-                        if (modelCalls.incrementAndGet() == 1) "do(action=\"Tap\", id=\"$targetId\", desc=\"Fixture\")"
-                        else "finish(message=\"Fixture done\")"
-                    },
-                )
-                val result = agent.run(
-                    "", "", "fixture-model", task = "Click the fixture button", runId = "agent-fixture",
-                    startedAt = SystemClock.elapsedRealtime(), useLocalModel = false, service = service,
-                    onLog = { android.util.Log.i("AriesScreenFixture", it) },
-                )
-                assertTrue(result.modelReportedCompletion)
-                assertEquals(2, modelCalls.get())
-                assertEquals(13, clicks.get())
 
                 lateinit var field: EditText
                 scenario.onActivity { activity ->
@@ -172,7 +127,7 @@ class ScreenDriverFixtureTest {
                     }
                     observed
                 }) { "Fixture input did not acquire focus" }
-                val type = ActionParser().parse("do(action=\"Type\", text=\"Aries 测试\", desc=\"填写夹具\")")
+                val type = DeviceAction("type", mapOf("text" to "Aries 测试"))
                 assertEquals(DispatchResult.DISPATCHED, driver.execute(type, editObservation) { true })
                 scenario.onActivity { assertEquals("Aries 测试", field.text.toString()) }
             } finally {
@@ -203,11 +158,11 @@ class ScreenDriverFixtureTest {
             }
             connected
         })
-        val config = AgentConfiguration.DEFAULT.copy(useBackgroundVirtualDisplay = true, useShizukuInteraction = true)
+        val config = AgentConfiguration(screenMode = ScreenMode.VIRTUAL)
         val overlay = AutomationOverlay(AutomationLiveNotification(context))
-        val driver = AndroidScreenDriver(context, service, ScreenMode.VIRTUAL, config,
-            ScreenshotManager(config, ScreenshotOverlayGuard(overlay, UIAutomationProgressOverlay(context))),
-            ActionExecutor(context, config, overlay, AppPackageManager(ExtendedAppMapping())),
+        val driver = AndroidScreenDriver(context, service, config,
+            ScreenshotManager(ScreenshotOverlayGuard(overlay)),
+            overlay,
             "virtual-fixture", SystemClock.elapsedRealtime(), { android.util.Log.i("AriesScreenFixture", it) })
         val fixture = InstrumentationRegistry.getInstrumentation().context.packageName
         // Use a separate test application and the production Shizuku launch path.
@@ -218,15 +173,15 @@ class ScreenDriverFixtureTest {
                 assertTrue("Could not start virtual display", driver.prepare())
                 val displayId = requireNotNull(VirtualDisplayController.getDisplayId())
                 assertTrue(displayId > 0)
-                val launch = ActionParser().parse("do(action=\"Launch\", package=\"$fixture\", desc=\"Fixture\")")
+                val launch = DeviceAction("launch", mapOf("package" to fixture))
                 assertEquals(DispatchResult.DISPATCHED, driver.execute(launch, null) { true })
                 val observation = requireNotNull(withTimeoutOrNull(45_000) {
-                    var observed = driver.observe()
+                    var observed = driver.observe(forceImage = true)
                     while (observed.target?.packageName != fixture || observed.image == null ||
                         service.targetRoot(displayId)?.findAccessibilityNodeInfosByText("Fixture button").isNullOrEmpty()
                     ) {
                         delay(200)
-                        observed = driver.observe()
+                        observed = driver.observe(forceImage = true)
                     }
                     observed
                 }) { "The virtual display did not expose the fixture window and image" }
@@ -236,7 +191,7 @@ class ScreenDriverFixtureTest {
                 val bounds = Rect().also(button::getBoundsInScreen)
                 val x = (bounds.centerX() * 1000 / observation.width).coerceIn(0, 999)
                 val y = (bounds.centerY() * 1000 / observation.height).coerceIn(0, 999)
-                val action = ActionParser().parse("do(action=\"Tap\", element=[$x,$y], desc=\"Fixture\")")
+                val action = DeviceAction("tap", mapOf("element" to "$x,$y"))
                 assertEquals(DispatchResult.DISPATCHED, driver.execute(action, observation) { true })
                 val result = withTimeoutOrNull(10_000) {
                     var label: CharSequence? = null

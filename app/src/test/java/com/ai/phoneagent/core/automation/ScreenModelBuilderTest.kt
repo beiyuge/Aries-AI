@@ -20,7 +20,9 @@ package com.ai.phoneagent.core.automation
 import android.app.Application
 import android.graphics.Rect
 import android.view.accessibility.AccessibilityNodeInfo
+import com.ai.phoneagent.PhoneAgentAccessibilityService
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -60,6 +62,88 @@ class ScreenModelBuilderTest {
     private fun tree(root: AccessibilityNodeInfo, children: List<AccessibilityNodeInfo>): AccessibilityNodeInfo {
         children.forEach { shadowOf(root).addChild(it) }
         return root
+    }
+
+    private val tapButton = DeviceAction("tap", mapOf("id" to "2"))
+    private val tapPoint = DeviceAction("tap", mapOf("element" to "[500,650]"))
+
+    private fun clockPage(
+        time: String = "07:30:00",
+        title: String = "添加闹钟",
+        pixelData: String = "YQ==",
+        activeRow: Boolean = false,
+        enabled: Boolean = true,
+        clockClass: String = "android.widget.TextView",
+    ): ScreenObservation {
+        val clock = node(time, Rect(0, 10, 100, 40)).apply { className = clockClass }
+        val row = tree(node(bounds = Rect(0, 10, 100, 40), clickable = activeRow), listOf(clock))
+        val button = node(title, Rect(0, 50, 100, 80), clickable = true).apply {
+            isVisibleToUser = true
+            isEnabled = enabled
+        }
+        val root = tree(node(bounds = Rect(0, 0, 100, 100)), listOf(row, button))
+        val page = buildScreenSnapshot(root, "s1", null, "clock.app", 100, 100, null, null,
+            listOf("确认支付"), bindActions = true)
+        return ScreenObservation(1, page, PhoneAgentAccessibilityService.ScreenshotData(100, 100, pixelData),
+            100, 100, ScreenTarget(3, "clock.app", false, 17))
+    }
+
+    @Test
+    fun `被动秒钟和无关帧变化保留按钮授权且不伪造操作进展`() {
+        val before = clockPage()
+        val tick = clockPage(time = "07:30:01", pixelData = "Yg==").copy(revision = 99)
+        assertNotEquals(before.snapshot?.treeIdentity, tick.snapshot?.treeIdentity)
+        assertNotEquals(before.snapshot?.text, tick.snapshot?.text)
+        assertEquals(before.contentKey, tick.copy(image = null).contentKey)
+        assertEquals(before.bindingKey, tick.bindingKey)
+        assertTrue(before.matchesAction(tick, tapButton))
+        assertTrue(before.copy(image = null).matchesAction(tick.copy(image = null), tapButton))
+        assertFalse(before.matchesAction(tick, DeviceAction("tap", mapOf("id" to "1"))))
+        assertFalse(before.matchesAction(tick.copy(image = null), tapButton))
+    }
+
+    @Test
+    fun `真实闹钟值和可操作行的时间变化仍撤销授权`() {
+        assertNotEquals(clockPage("07:30").bindingKey, clockPage("07:31").bindingKey)
+        assertNotEquals(clockPage(activeRow = true).bindingKey, clockPage("07:30:01", activeRow = true).bindingKey)
+        assertNotEquals(clockPage("余额 10").bindingKey, clockPage("余额 20").bindingKey)
+        assertEquals(clockPage("07:30", clockClass = "android.widget.TextClock").bindingKey,
+            clockPage("07:31", clockClass = "android.widget.TextClock").bindingKey)
+        assertFalse(clockPage().matchesAction(clockPage(title = "删除闹钟"), tapButton))
+        assertFalse(clockPage().matchesAction(clockPage(enabled = false), tapButton))
+        val protected = clockPage(title = "确认支付")
+        assertFalse(protected.matchesAction(protected, tapButton))
+    }
+
+    @Test
+    fun `无控件锚点和坐标手势不能沿用旧截图`() {
+        val before = clockPage()
+        val animation = clockPage(pixelData = "Yg==")
+        assertTrue(before.matchesAction(animation, tapButton))
+        assertTrue(before.matchesAction(before, tapPoint))
+        assertFalse(before.matchesAction(animation, tapPoint))
+        assertFalse(before.matchesAction(animation, DeviceAction("swipe", emptyMap())))
+        val unavailable = clockPage(enabled = false)
+        assertNotEquals(unavailable.bindingKey, clockPage(enabled = false, pixelData = "Yg==").bindingKey)
+        assertNotEquals(before.copy(snapshot = null).bindingKey, animation.copy(snapshot = null).bindingKey)
+    }
+
+    @Test
+    fun `窗口任务编辑框和屏幕尺寸都绑定到原观察`() {
+        val before = clockPage()
+        val target = requireNotNull(before.target)
+        for (fresh in listOf(
+            before.copy(target = null),
+            before.copy(target = target.copy(packageName = "other.app")),
+            before.copy(target = target.copy(window = 4)),
+            before.copy(target = target.copy(taskId = 18)),
+            before.copy(target = target.copy(inputFocused = true, focusKey = "editor")),
+            before.copy(width = 120),
+            before.copy(height = 120),
+        )) assertFalse(before.matchesAction(fresh, tapButton))
+        val editor = before.copy(target = target.copy(inputFocused = true, focusKey = "one"))
+        val type = DeviceAction("type", mapOf("text" to "07:30"))
+        assertFalse(editor.matchesAction(editor.copy(target = editor.target?.copy(focusKey = "two")), type))
     }
 
     @Test

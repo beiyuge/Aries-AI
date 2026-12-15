@@ -6,12 +6,12 @@ import '../../design_system/aries_theme.dart';
 
 const _status = {
   'RUNNING': '正在执行',
-  'PAUSE_REQUESTED': '正在暂停',
   'PAUSED': '已暂停',
   'WAITING_INPUT': '需要补充信息',
   'WAITING_CONFIRM': '等待你的确认',
   'TAKE_OVER': '需要手动操作',
   'VERIFY': '请核实操作结果',
+  'SUBMITTED': '已提交给系统时钟',
   'SUCCEEDED': '任务已完成',
   'MODEL_REPORTED_COMPLETE': '模型报告已完成',
   'FAILED': '执行失败',
@@ -21,6 +21,7 @@ const _status = {
   'UNAVAILABLE': '找不到本次任务',
 };
 const _terminal = {
+  'SUBMITTED',
   'SUCCEEDED',
   'MODEL_REPORTED_COMPLETE',
   'FAILED',
@@ -29,12 +30,12 @@ const _terminal = {
   'INTERRUPTED',
   'UNAVAILABLE',
 };
-const _modes = {
-  'ACCESSIBILITY': '无障碍',
-  'SHIZUKU': 'Shizuku 主屏',
-  'VIRTUAL': '后台虚拟屏',
+const _levels = {
+  'CAUTIOUS': '谨慎',
+  'BALANCED': '均衡',
+  'CONVENIENT': '便捷',
+  'FULL': '完全',
 };
-const _levels = {'CAUTIOUS': '谨慎', 'BALANCED': '均衡', 'CONVENIENT': '便捷'};
 
 typedef SendCommand =
     Future<bool> Function(TaskFrame frame, TaskCommand command, String text);
@@ -117,7 +118,6 @@ class _TaskPageState extends State<TaskPage> {
       alwaysUse24HourFormat: true,
     );
     final details = [
-      if (_modes[frame.mode] != null) _modes[frame.mode]!,
       if (_levels[frame.level] != null) '${_levels[frame.level]}策略',
       if (frame.startedAt > 0) '$time 开始',
     ];
@@ -312,7 +312,7 @@ class _TaskPageState extends State<TaskPage> {
         child: const Text('开始新任务'),
       );
     }
-    final paused = status == 'PAUSED' || status == 'PAUSE_REQUESTED';
+    final paused = status == 'PAUSED';
     final label = switch (status) {
       'WAITING_INPUT' => '提交回答',
       'WAITING_CONFIRM' => '仅允许本次',

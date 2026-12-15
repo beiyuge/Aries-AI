@@ -3,8 +3,8 @@ import 'package:pigeon/pigeon.dart';
 @ConfigurePigeon(
   PigeonOptions(
     dartOut: 'lib/core/task_api.g.dart',
-    kotlinOut: '../app/src/preview/java/com/ai/phoneagent/preview/TaskApi.g.kt',
-    kotlinOptions: KotlinOptions(package: 'com.ai.phoneagent.preview'),
+    kotlinOut: '../app/src/main/java/com/ai/phoneagent/automation/TaskApi.g.kt',
+    kotlinOptions: KotlinOptions(package: 'com.ai.phoneagent.automation'),
   ),
 )
 enum TaskCommand { pause, resume, cancel, answer, reject, back, next }
@@ -20,7 +20,6 @@ class TaskFrame {
     required this.log,
     required this.startedAt,
     required this.promptId,
-    required this.mode,
     required this.level,
   });
   String runId;
@@ -32,7 +31,6 @@ class TaskFrame {
   String log;
   int startedAt;
   int promptId;
-  String mode;
   String level;
 }
 

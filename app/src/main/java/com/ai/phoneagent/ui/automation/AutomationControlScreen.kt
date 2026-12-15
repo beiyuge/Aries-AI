@@ -1,46 +1,33 @@
 package com.ai.phoneagent.ui.automation
 
-import com.ai.phoneagent.core.designsystem.theme.AriesGlassCard
-import com.ai.phoneagent.core.designsystem.theme.AriesGlassButton
-import com.ai.phoneagent.core.designsystem.theme.AriesGlassIconButton
-import com.composables.icons.lucide.Layers
-
-import com.ai.phoneagent.ui.components.AriesPageTopBar
-import com.ai.phoneagent.core.designsystem.theme.ariesGlass
+import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.consumeWindowInsets
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.TextButton
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
-import com.composables.icons.lucide.Lucide
-import com.composables.icons.lucide.RefreshCw
-import com.composables.icons.lucide.Smartphone
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import com.ai.phoneagent.core.designsystem.theme.glass.AriesLiquidSwitch
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -49,9 +36,14 @@ import androidx.compose.ui.res.dimensionResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import com.ai.phoneagent.R
-import com.ai.phoneagent.ui.components.InfoTooltip
+import com.ai.phoneagent.core.designsystem.theme.AriesGlassButton
+import com.ai.phoneagent.core.designsystem.theme.AriesGlassCard
+import com.ai.phoneagent.core.designsystem.theme.AriesGlassIconButton
+import com.ai.phoneagent.core.designsystem.theme.ariesGlass
+import com.ai.phoneagent.ui.components.AriesPageTopBar
+import com.composables.icons.lucide.Lucide
+import com.composables.icons.lucide.RefreshCw
 
 enum class AutomationStatusTone {
     Ready,
@@ -59,45 +51,31 @@ enum class AutomationStatusTone {
     Inactive,
 }
 
-private data class AutomationStatusPalette(
-    val container: Color,
-    val content: Color,
-    val accent: Color,
-)
-
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun AutomationControlScreen(
     statusSummary: String,
-    interactionModeText: String,
     accessibilityStatusText: String,
     shizukuStatusText: String,
     statusTone: AutomationStatusTone,
-    showShizukuControls: Boolean,
-    isBackgroundMode: Boolean,
-    virtualDisplayStatus: String,
-    useShizukuInteraction: Boolean,
     logText: String,
-    showShizukuAuthorize: Boolean,
+    @StringRes shizukuActionLabel: Int?,
     onBack: () -> Unit,
     onOpenAccessibility: () -> Unit,
     onAuthorizeShizuku: () -> Unit,
     onRefreshStatus: () -> Unit,
-    onExecutionModeChange: (Boolean) -> Unit,
-    onShizukuModeChange: (Boolean) -> Unit,
     onCopyLog: () -> Unit,
     onOpenTask: (() -> Unit)? = null,
 ) {
     val spacingXs = dimensionResource(com.ai.phoneagent.core.designsystem.R.dimen.m3t_spacing_xs)
     val spacingSm = dimensionResource(com.ai.phoneagent.core.designsystem.R.dimen.m3t_spacing_sm)
     val spacingMd = dimensionResource(com.ai.phoneagent.core.designsystem.R.dimen.m3t_spacing_md)
-    val statusPalette = statusPalette(statusTone)
 
     Scaffold(
         modifier = Modifier.fillMaxSize(),
-        containerColor = androidx.compose.ui.graphics.Color.Transparent,
+        containerColor = Color.Transparent,
         topBar = {
-            AriesPageTopBar(stringResource(R.string.automation_toolbar_title), onBack) {
+            AriesPageTopBar(stringResource(R.string.automation_console_overview_title), onBack) {
                 // 顶栏动作按钮：与返回按钮一致的圆形液态玻璃。
                 AriesGlassIconButton(onClick = onRefreshStatus) {
                     Icon(Lucide.RefreshCw, stringResource(R.string.automation_refresh_status))
@@ -125,59 +103,47 @@ fun AutomationControlScreen(
                 ) {
                     if (onOpenTask != null) item {
                         TextButton(onClick = onOpenTask, modifier = Modifier.fillMaxWidth()) {
-                            Text(stringResource(R.string.preview_open_task))
+                            Text(stringResource(R.string.automation_engine_open_task))
                         }
                     }
                     item {
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(spacingSm)) {
-                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(spacingXs)) {
-                                Text(statusSummary, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                                Text(interactionModeText, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                            AutomationStatusBadge(text = statusTone.badgeText(), containerColor = Color.Transparent, contentColor = statusPalette.accent)
+                        Column(verticalArrangement = Arrangement.spacedBy(spacingXs)) {
+                            Text(
+                                stringResource(R.string.automation_automatic_title),
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                stringResource(R.string.automation_automatic_note),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                         }
                     }
                     item {
-                        Text(stringResource(R.string.automation_console_runtime_title), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                        Spacer(Modifier.height(spacingSm))
                         AriesGlassCard(Modifier.fillMaxWidth()) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(spacingSm)) {
-                                Icon(Lucide.Smartphone, null, Modifier.size(dimensionResource(com.ai.phoneagent.core.designsystem.R.dimen.aries_suggestion_icon)), tint = statusPalette.accent)
-                                Text(accessibilityStatusText, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    stringResource(R.string.automation_console_runtime_title),
+                                    modifier = Modifier.weight(1f),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                AutomationStatusBadge(statusTone)
                             }
-                            Text(stringResource(R.string.automation_console_runtime_subtitle), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(statusSummary, style = MaterialTheme.typography.bodyMedium)
+                            Text(accessibilityStatusText, style = MaterialTheme.typography.bodySmall)
+                            Text(shizukuStatusText, style = MaterialTheme.typography.bodySmall)
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(spacingSm)) {
-                                AriesGlassButton(onClick = onOpenAccessibility) { Text(stringResource(R.string.automation_open_accessibility)) }
-                                if (showShizukuAuthorize) AriesGlassButton(onClick = onAuthorizeShizuku) { Text(stringResource(R.string.automation_one_tap_shizuku_authorize)) }
-                            }
-                        }
-                        if (showShizukuControls) {
-                            Spacer(Modifier.height(spacingSm))
-                            AutomationConnectionBadge(value = shizukuStatusText, accentColor = statusPalette.accent)
-                        }
-                    }
-
-                    item {
-                        Text(stringResource(R.string.automation_execution_mode_label), style = MaterialTheme.typography.titleMedium)
-                        Row(Modifier.fillMaxWidth().padding(top = spacingSm), horizontalArrangement = Arrangement.spacedBy(spacingMd)) {
-                            listOf(false, true).forEach { background ->
-                                Surface(onClick = { onExecutionModeChange(background) }, modifier = Modifier.weight(1f).ariesGlass(
-                                    MaterialTheme.shapes.large, selected = isBackgroundMode == background),
-                                    shape = MaterialTheme.shapes.large,
-                                    color = Color.Transparent, contentColor = MaterialTheme.colorScheme.onSurface) {
-                                    Column(Modifier.padding(spacingMd), verticalArrangement = Arrangement.spacedBy(spacingSm)) {
-                                        Icon(if (background) Lucide.Layers else Lucide.Smartphone, null, tint = if (isBackgroundMode == background) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
-                                        Text(stringResource(if (background) R.string.ui_v2_background else R.string.ui_v2_foreground), style = MaterialTheme.typography.titleMedium)
-                                        Text(stringResource(if (background) R.string.ui_v2_background_hint else R.string.ui_v2_foreground_hint), style = MaterialTheme.typography.bodySmall)
+                                AriesGlassButton(onClick = onOpenAccessibility) {
+                                    Text(stringResource(R.string.automation_open_accessibility))
+                                }
+                                if (shizukuActionLabel != null) {
+                                    AriesGlassButton(onClick = onAuthorizeShizuku) {
+                                        Text(stringResource(shizukuActionLabel))
                                     }
                                 }
                             }
-                        }
-                    }
-                    if (isBackgroundMode) item { Text(virtualDisplayStatus, style = MaterialTheme.typography.bodySmall) }
-                    if (showShizukuControls) item {
-                        AriesGlassCard(Modifier.fillMaxWidth()) {
-                            AutomationSwitchRow(title = stringResource(R.string.automation_shizuku_mode_label), checked = useShizukuInteraction, onCheckedChange = onShizukuModeChange)
                         }
                     }
                 }
@@ -213,76 +179,17 @@ private fun AutomationLogPanel(logText: String, onCopyLog: () -> Unit, modifier:
 }
 
 @Composable
-private fun AutomationConnectionBadge(
-    value: String,
-    modifier: Modifier = Modifier,
-    accentColor: Color = MaterialTheme.colorScheme.primary,
-) {
-    val spacingSm = dimensionResource(com.ai.phoneagent.core.designsystem.R.dimen.m3t_spacing_sm)
-    val spacingMd = dimensionResource(com.ai.phoneagent.core.designsystem.R.dimen.m3t_spacing_md)
-
-    val badgeShape = RoundedCornerShape(dimensionResource(com.ai.phoneagent.core.designsystem.R.dimen.m3t_radius_lg))
-    Surface(
-        modifier = modifier.ariesGlass(badgeShape),
-        color = Color.Transparent,
-        shape = badgeShape,
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = spacingMd, vertical = spacingSm),
-            horizontalArrangement = Arrangement.spacedBy(spacingSm),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(
-                modifier = Modifier.size(dimensionResource(com.ai.phoneagent.core.designsystem.R.dimen.m3t_automation_status_dot)).background(
-                    color = accentColor,
-                    shape = MaterialTheme.shapes.small,
-                ),
-            )
-            Text(
-                text = value,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-        }
+private fun AutomationStatusBadge(tone: AutomationStatusTone) {
+    val contentColor = when (tone) {
+        AutomationStatusTone.Ready -> MaterialTheme.colorScheme.primary
+        AutomationStatusTone.Partial -> MaterialTheme.colorScheme.tertiary
+        AutomationStatusTone.Inactive -> MaterialTheme.colorScheme.error
     }
-}
-
-@Composable
-private fun statusPalette(statusTone: AutomationStatusTone): AutomationStatusPalette =
-    when (statusTone) {
-        AutomationStatusTone.Ready ->
-            AutomationStatusPalette(
-                container = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
-                content = MaterialTheme.colorScheme.onSurface,
-                accent = MaterialTheme.colorScheme.primary,
-            )
-
-        AutomationStatusTone.Partial ->
-            AutomationStatusPalette(
-                container = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.72f),
-                content = MaterialTheme.colorScheme.onSurface,
-                accent = MaterialTheme.colorScheme.tertiary,
-            )
-
-        AutomationStatusTone.Inactive ->
-            AutomationStatusPalette(
-                container = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.72f),
-                content = MaterialTheme.colorScheme.onSurface,
-                accent = MaterialTheme.colorScheme.error,
-            )
-    }
-
-@Composable
-private fun AutomationStatusBadge(
-    text: String,
-    containerColor: Color,
-    contentColor: Color,
-) {
     val spacingXs = dimensionResource(com.ai.phoneagent.core.designsystem.R.dimen.m3t_spacing_xs)
     val spacingSm = dimensionResource(com.ai.phoneagent.core.designsystem.R.dimen.m3t_spacing_sm)
 
     Surface(
-        color = containerColor,
+        color = Color.Transparent,
         shape = MaterialTheme.shapes.large,
     ) {
         Row(
@@ -297,7 +204,7 @@ private fun AutomationStatusBadge(
                         .background(contentColor, MaterialTheme.shapes.small),
             )
             Text(
-                text = text,
+                text = tone.badgeText(),
                 style = MaterialTheme.typography.labelLarge,
                 color = contentColor,
                 maxLines = 1,
@@ -314,41 +221,3 @@ private fun AutomationStatusTone.badgeText(): String =
         AutomationStatusTone.Partial -> stringResource(R.string.ui_v2_setup_incomplete)
         AutomationStatusTone.Inactive -> stringResource(R.string.ui_v2_not_connected)
     }
-
-@Composable
-private fun AutomationSwitchRow(
-    title: String,
-    summary: String? = null,
-    tooltipText: String? = null,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(dimensionResource(com.ai.phoneagent.core.designsystem.R.dimen.m3t_spacing_sm)),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    fontWeight = FontWeight.Medium,
-                )
-                if (tooltipText != null) {
-                    Spacer(modifier = Modifier.width(dimensionResource(com.ai.phoneagent.core.designsystem.R.dimen.m3t_spacing_xs)))
-                    InfoTooltip(tooltipText = tooltipText)
-                }
-            }
-            if (summary != null) {
-                Text(
-                    text = summary,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-        AriesLiquidSwitch(checked = checked, onCheckedChange = onCheckedChange)
-    }
-}

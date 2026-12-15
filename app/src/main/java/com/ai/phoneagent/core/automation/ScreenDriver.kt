@@ -2,14 +2,17 @@ package com.ai.phoneagent.core.automation
 
 import android.content.Context
 import android.os.SystemClock
+import android.view.accessibility.AccessibilityNodeInfo
 import com.ai.phoneagent.PhoneAgentAccessibilityService
 import com.ai.phoneagent.VirtualDisplayController
-import com.ai.phoneagent.core.agent.ParsedAgentAction
+import com.ai.phoneagent.AutomationOverlay
 import com.ai.phoneagent.core.cache.ScreenshotManager
 import com.ai.phoneagent.core.config.AgentConfiguration
 import com.ai.phoneagent.core.executor.ActionExecutor
+import com.ai.phoneagent.data.preferences.VirtualDisplayConfigRepository
 import com.ai.phoneagent.vdiso.ShizukuServiceHub
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 
 internal enum class ScreenMode { ACCESSIBILITY, SHIZUKU, VIRTUAL }
@@ -17,76 +20,63 @@ internal enum class DispatchResult {
     DISPATCHED, STALE, UNKNOWN, REFUSED, TARGET_NOT_FOUND, INVALID_ARGUMENT, FOCUS_REQUIRED, UNSUPPORTED,
 }
 
-internal data class ScreenObservation(
-    val revision: Long,
-    val snapshot: ScreenSnapshot?,
-    val image: PhoneAgentAccessibilityService.ScreenshotData?,
-    val width: Int,
-    val height: Int,
-    val target: ScreenTarget?,
-)
-
-internal data class ScreenTarget(
-    val window: Int,
-    val packageName: String,
-    val inputFocused: Boolean,
-    val taskId: Int? = null,
-    val focusKey: String? = null,
-)
-
 internal interface ScreenDriver {
-    fun prepare(): Boolean
+    suspend fun prepare(): Boolean
     suspend fun observe(forceImage: Boolean = false): ScreenObservation
-    suspend fun execute(action: ParsedAgentAction, observation: ScreenObservation?, allowed: () -> Boolean): DispatchResult
+    suspend fun execute(action: DeviceAction, observation: ScreenObservation?, allowed: () -> Boolean): DispatchResult
     fun close()
 }
 
 // One instance belongs to one agent run. A virtual display is never replaced by the main screen.
 internal class AndroidScreenDriver(
     private val context: Context,
-    private val service: PhoneAgentAccessibilityService?,
-    private val mode: ScreenMode,
+    private val service: PhoneAgentAccessibilityService,
     private val config: AgentConfiguration,
     private val screenshots: ScreenshotManager,
-    private val executor: ActionExecutor,
+    private val overlay: AutomationOverlay,
     private val runId: String,
     private val startedAt: Long,
     private val log: (String) -> Unit,
-    private val preview: Boolean = false,
 ) : ScreenDriver {
     private var displayId = 0
     private var generation = 0L
     private var sequence = 0
     private var cached: ScreenObservation? = null
+    private val mode = config.screenMode
+    private val executor = ActionExecutor(context, service, config)
     private var firstDispatch = true
+    private var lastFrameAt = 0L
 
     private fun size(): Pair<Int, Int> = if (mode == ScreenMode.VIRTUAL) {
-        VirtualDisplayController.getContentSizeBestEffort(context)
+        VirtualDisplayController.getContentSizeBestEffort()
     } else context.resources.displayMetrics.let { it.widthPixels to it.heightPixels }
 
-    override fun prepare(): Boolean {
-        if (mode != ScreenMode.VIRTUAL) return service != null
-        displayId = VirtualDisplayController.prepareForTask(context, "") ?: return false
+    override suspend fun prepare(): Boolean {
+        if (mode != ScreenMode.VIRTUAL) return current()
+        val display = VirtualDisplayConfigRepository(context).display()
+        displayId = VirtualDisplayController.prepareForTask(display) ?: return false
         generation = VirtualDisplayController.generation()
         return displayId > 0
     }
 
-    private fun current(): Boolean = if (mode == ScreenMode.VIRTUAL) {
-        VirtualDisplayController.getDisplayId() == displayId && VirtualDisplayController.generation() == generation
-    } else PhoneAgentAccessibilityService.instance === service && service != null
+    private fun current(): Boolean = when {
+        service !== PhoneAgentAccessibilityService.instance -> false
+        mode == ScreenMode.VIRTUAL -> VirtualDisplayController.getDisplayId() == displayId &&
+            VirtualDisplayController.generation() == generation
+        else -> true
+    }
 
     private fun revision(): Long = if (mode == ScreenMode.VIRTUAL) {
         VirtualDisplayController.latestFrameTime()
-    } else service?.lastWindowEventTime() ?: 0L
+    } else service.lastWindowEventTime()
 
-    private fun target(): ScreenTarget? {
-        val root = service?.targetRoot(displayId)
+    private fun readTarget(root: AccessibilityNodeInfo?): ScreenTarget? {
         val rootPackage = root?.packageName?.toString()?.takeIf(String::isNotBlank)
-        val editor = if (preview) service?.automationFocusKey(displayId) else null
-        val focused = if (preview) editor != null else service?.hasAutomationInputFocus(displayId) == true
+        val editor = root?.let { service.automationFocusKey(it) }
+        val focused = editor != null
         if (mode == ScreenMode.VIRTUAL) {
             val task = ShizukuServiceHub.foregroundTaskOnDisplay(displayId) ?: return null
-            if (rootPackage != null && rootPackage != task.packageName) return null
+            if (root != null && rootPackage != task.packageName) return null
             return ScreenTarget(root?.windowId ?: -1, task.packageName,
                 focused, task.taskId, editor)
         }
@@ -94,101 +84,125 @@ internal class AndroidScreenDriver(
             focused, focusKey = editor)
     }
 
+    private fun readSnapshot(
+        root: AccessibilityNodeInfo?,
+        target: ScreenTarget,
+        width: Int,
+        height: Int,
+    ): ScreenSnapshot? = root?.let {
+        buildScreenSnapshot(it, screenId(mode == ScreenMode.VIRTUAL, sequence), null, target.packageName,
+            width, height, null, null, config.sensitiveKeywords, bindActions = true)
+    }
+
     override suspend fun observe(forceImage: Boolean): ScreenObservation = observeTarget(forceImage, null)
 
     internal suspend fun observeTarget(forceImage: Boolean, expected: ScreenTarget?): ScreenObservation {
-        if (preview) cached = null // A preview observation is a single-use dispatch capability.
+        cached = null // Each observation may authorize at most one dispatch.
+        // Rate-limited by AccessibilityService. Wait before reading the window so a
+        // target transition during this interval is checked before capture.
+        if (forceImage && mode == ScreenMode.ACCESSIBILITY && lastFrameAt != 0L) {
+            delay((350L - (SystemClock.elapsedRealtime() - lastFrameAt)).coerceAtLeast(0L))
+        }
         val startedAt = SystemClock.elapsedRealtime()
         val (width, height) = size()
         val revision = revision()
-        if (!current()) return ScreenObservation(revision, null, null, width, height, null)
-        val target = target()
-        if (expected != null && target != expected) {
+        fun unavailable(): ScreenObservation {
+            cached = null
             return ScreenObservation(revision, null, null, width, height, null)
         }
-        cached?.let {
-            if (!forceImage && it.revision == revision && it.target == target && it.width == width &&
-                    it.height == height && it.snapshot != null) return it
-        }
-        val keys = cached?.snapshot?.keys
-        val snapshot = when {
-            preview && target != null -> service?.targetRoot(displayId)?.let { root ->
-                if (root.packageName?.toString() != target.packageName) return@let null
-                buildScreenSnapshot(root, screenId(mode == ScreenMode.VIRTUAL, ++sequence), null, target.packageName,
-                    width, height, null, null, config.sensitiveKeywords, bindActions = true)
-            }
-            mode == ScreenMode.VIRTUAL -> null
-            else -> service?.getScreenSnapshot(width, height, null, keys, index = ++sequence)
-        }
+        if (!current()) return unavailable()
+        val root = service.targetRoot(displayId)
+        val target = readTarget(root) ?: return unavailable()
+        if (expected != null && target != expected) return unavailable()
+        sequence++
+        val snapshot = readSnapshot(root, target, width, height)
         // The reducer first checks the target and text, then requests an image separately.
-        val needImage = forceImage || (!preview && (mode == ScreenMode.VIRTUAL || snapshot?.poorTree != false))
-        val screenshot = if (target != null && needImage && (!preview || (target.packageName != context.packageName && snapshot?.protectedContent != true))) {
-            screenshots.getOptimizedScreenshot(service)
+        val screenshot = if (forceImage && snapshot?.protectedContent != true && target.packageName != context.packageName) {
+            lastFrameAt = SystemClock.elapsedRealtime()
+            screenshots.capture(service, config)
         } else null
-        val consistent = current() && target == target() && (mode == ScreenMode.VIRTUAL || revision == revision())
-        return ScreenObservation(
-            if (mode == ScreenMode.VIRTUAL) revision() else revision,
-            snapshot.takeIf { consistent }, screenshot.takeIf { consistent }, width, height, target.takeIf { consistent },
-        ).also {
+        val latestRoot = service.targetRoot(displayId)
+        if (!current() || target != readTarget(latestRoot) || size() != (width to height)) return unavailable()
+        // Hiding the overlay and ticking clocks also produce window events. If a frame
+        // was captured, check the actual content again before releasing it to the model.
+        if (screenshot != null) {
+            val latest = readSnapshot(latestRoot, target, width, height)
+            if (snapshot?.actionIdentity != latest?.actionIdentity || latest?.protectedContent == true) return unavailable()
+        }
+        return ScreenObservation(revision, snapshot, screenshot, width, height, target).also {
             cached = it
             log("[耗时] 屏幕采集 ${SystemClock.elapsedRealtime() - startedAt}ms，图片编码 ${it.image?.base64Png?.length ?: 0} 字符")
         }
     }
 
     override suspend fun execute(
-        action: ParsedAgentAction,
+        action: DeviceAction,
         observation: ScreenObservation?,
         allowed: () -> Boolean,
     ): DispatchResult {
         val coroutine = currentCoroutineContext()
-        val name = action.actionName.orEmpty().trim().lowercase()
-        val launch = name in setOf("launch", "open_app", "start_app")
-        val wait = name in setOf("wait", "sleep")
-        val requiresTarget = !launch && !wait
+        val name = action.name
+        val requiresTarget = name != "launch"
         val expected = observation?.target
+        if (!current() || !allowed()) return DispatchResult.REFUSED
+        if (requiresTarget && expected == null) return DispatchResult.REFUSED
+        if (requiresTarget && cached !== observation) return DispatchResult.STALE
+        if (requiresTarget) action.fields["id"]?.let { value ->
+            val id = value.toIntOrNull() ?: return DispatchResult.INVALID_ARGUMENT
+            if (observation?.snapshot?.element(id) == null) return DispatchResult.TARGET_NOT_FOUND
+        }
+        if (mode == ScreenMode.VIRTUAL && requiresTarget && observation?.image == null) {
+            return DispatchResult.STALE
+        }
+        // AndroidTaskDevice already checked the decision's original pixels against this frame.
+        val bound = observation
         var baseline = revision()
+        var verifiedRevision: Long? = null
         fun canDispatch(): Boolean {
             coroutine.ensureActive()
             if (!allowed() || !current()) return false
             if (requiresTarget) {
-                if (observation == null || cached !== observation || expected == null || target() != expected) return false
-                if (mode != ScreenMode.VIRTUAL && observation.revision != revision()) return false
+                if (bound == null || cached !== bound || expected == null) return false
+                val event = revision()
+                val root = service.targetRoot(displayId)
+                if (readTarget(root) != expected) return false
                 val (width, height) = size()
-                if (observation.width != width || observation.height != height) return false
+                if (bound.width != width || bound.height != height) return false
+                // Revalidate on first use even without an event. On subsequent guard calls,
+                // an event only requires a fresh check, not automatic rejection.
+                if (verifiedRevision != event) {
+                    val fresh = readSnapshot(root, expected, width, height)
+                    if (fresh?.protectedContent == true || !bound.matchesTree(fresh, action)) return false
+                    if (!current() || !allowed()) return false
+                    verifiedRevision = event
+                }
             }
             baseline = revision()
             return true
         }
-        if (!current() || !allowed()) return DispatchResult.REFUSED
-        if (requiresTarget && expected == null) return DispatchResult.REFUSED
-        if (preview && mode == ScreenMode.VIRTUAL && requiresTarget && observation?.image == null) {
-            return DispatchResult.STALE
-        }
         if (!canDispatch()) return DispatchResult.STALE
         val startedAt = SystemClock.elapsedRealtime()
-        val result = executor.executeSession(
-            action, service, observation?.snapshot, observation?.width ?: 0, observation?.height ?: 0,
-            displayId, expected?.packageName, ::canDispatch, log, policyChecked = preview,
-        )
-        if (preview) cached = null
-        if (result != DispatchResult.DISPATCHED) return result
-        if (name !in setOf("wait", "sleep", "clipboard", "notify")) {
-            if (firstDispatch) {
-                firstDispatch = false
-                log("[耗时] 任务 $runId 首次输入派发 ${SystemClock.elapsedRealtime() - startedAt}ms")
-            }
-            val settled = awaitScreenChange(baseline, config.getAwaitWindowTimeoutMs(name),
-                if (mode == ScreenMode.VIRTUAL) 0 else 90, ::revision, { current() && allowed() })
-            log("[耗时] 动作与稳定等待 ${SystemClock.elapsedRealtime() - startedAt}ms，界面变化=$settled")
-            // Prime the next decision after the driver has settled. Only reuse an observation while its revision is current.
-            if (!preview) observe()
+        val result = try {
+            if (mode != ScreenMode.VIRTUAL && name in setOf("tap", "longpress", "doubletap", "swipe")) {
+                overlay.withHidden(settleMs = 32L) { executor.execute(action, bound, displayId, ::canDispatch) }
+            } else executor.execute(action, bound, displayId, ::canDispatch)
+        } finally {
+            cached = null // No observation can be used for two input attempts, even on a transport exception.
         }
+        if (result != DispatchResult.DISPATCHED) return result
+        if (firstDispatch) {
+            firstDispatch = false
+            log("[耗时] 任务 $runId 首次输入派发 ${SystemClock.elapsedRealtime() - startedAt}ms")
+        }
+        val settled = awaitScreenChange(baseline, config.getAwaitWindowTimeoutMs(name),
+            if (mode == ScreenMode.VIRTUAL) 0 else 90, ::revision, { current() && allowed() })
+        log("[耗时] 动作与稳定等待 ${SystemClock.elapsedRealtime() - startedAt}ms，界面变化=$settled")
         return result
     }
 
     override fun close() {
         if (mode == ScreenMode.VIRTUAL && displayId > 0) {
-            VirtualDisplayController.cleanupSession(context, displayId, generation)
+            VirtualDisplayController.cleanupSession(displayId, generation)
         }
     }
 }

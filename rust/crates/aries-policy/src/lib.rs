@@ -43,27 +43,36 @@ pub fn protected_package(p: &str) -> bool {
     PROTECTED_PACKAGES.contains(&p)
 }
 
-fn sensitive(s: &str) -> bool {
+fn credentials(s: &str) -> bool {
     let lower = s.to_ascii_lowercase();
     [
         "密码",
         "验证码",
         "安全码",
-        "银行卡",
-        "信用卡",
-        "确认支付",
-        "确认付款",
-        "支付密码",
-        "确认转账",
+        "卡号",
+        "动态口令",
         "password",
         "security code",
         "passcode",
         "cvv",
         "one-time code",
-        "confirm payment",
     ]
     .iter()
     .any(|k| lower.contains(k))
+}
+
+fn sensitive(s: &str) -> bool {
+    credentials(s)
+        || [
+            "银行卡",
+            "信用卡",
+            "确认支付",
+            "确认付款",
+            "确认转账",
+            "confirm payment",
+        ]
+        .iter()
+        .any(|k| s.to_ascii_lowercase().contains(k))
 }
 
 /// The legacy preference can only opt ordinary, read-only goals into a home countdown.
@@ -148,7 +157,11 @@ pub fn read(obs: &Observation, level: Level, cloud: bool, consented: bool) -> De
         .replace("密码、通行密钥和账号", "");
     if obs.protected
         || protected_package(&obs.package)
-        || sensitive(&content)
+        || (if level == Level::Full {
+            credentials(&content)
+        } else {
+            sensitive(&content)
+        })
         || [
             "允许访问此设备",
             "授予此权限",
@@ -158,9 +171,14 @@ pub fn read(obs: &Observation, level: Level, cloud: bool, consented: bool) -> De
             "allow access to",
         ]
         .iter()
-        .any(|p| obs.text.to_ascii_lowercase().contains(p))
+        .any(|p| content.contains(p))
     {
         return Decision::Manual("受保护或包含私密内容的页面，请手动处理后继续");
+    }
+    // Full is selected explicitly by the user, never by model output or the countdown.
+    // Protected surfaces and secrets remain outside the normal device action interface.
+    if level == Level::Full {
+        return Decision::Allow;
     }
     if !consented
         && ((cloud && private_package(&obs.package))
@@ -191,6 +209,56 @@ fn browsing_scroll(a: &Action) -> bool {
         }
         _ => false,
     }
+}
+
+// A "Clock" label in a third-party app or an alarm time/switch never
+// establishes navigation. Match just the tabs of known system clock apps.
+fn clock_tab(package: &str, target: &str, details: &str) -> bool {
+    matches!(
+        package,
+        "com.android.deskclock"
+            | "com.google.android.deskclock"
+            | "com.sec.android.app.clockpackage"
+            | "com.huawei.deskclock"
+            | "com.coloros.alarmclock"
+    ) && [
+        "闹钟",
+        "时钟",
+        "世界时钟",
+        "计时器",
+        "秒表",
+        "alarm",
+        "alarms",
+        "clock",
+        "world clock",
+        "timer",
+        "stopwatch",
+    ]
+    .iter()
+    .any(|s| target.eq_ignore_ascii_case(s))
+        && ![
+            "设置闹钟",
+            "添加",
+            "修改",
+            "创建",
+            "开启",
+            "启用",
+            "关闭",
+            "停用",
+            "取消",
+            "开关",
+            "set alarm",
+            "set an alarm",
+            "add",
+            "edit",
+            "create",
+            "enable",
+            "disable",
+            "toggle",
+            "cancel",
+        ]
+        .iter()
+        .any(|k| details.contains(k))
 }
 
 // Labels and model-supplied text are untrusted. Keep them on one line, outside
@@ -230,6 +298,10 @@ pub fn action(a: &Action, obs: &Observation, level: Level, visited: bool) -> Dec
     if obs.protected {
         return Decision::Manual("请在设备上手动处理敏感页面");
     }
+    // Validation, target binding and replay prevention are independent of the approval preference.
+    if level == Level::Full {
+        return Decision::Allow;
+    }
     if matches!(a.name.as_str(), "back" | "home") || (a.name == "swipe" && browsing_scroll(a)) {
         return Decision::Allow;
     }
@@ -238,7 +310,8 @@ pub fn action(a: &Action, obs: &Observation, level: Level, visited: bool) -> Dec
         .get(a.field("id"))
         .map(String::as_str)
         .unwrap_or("");
-    let details = format!("{} {} {}", a.field("desc"), a.field("description"), target);
+    let details =
+        format!("{} {} {}", a.field("desc"), a.field("description"), target).to_ascii_lowercase();
     if sensitive(&details)
         || sensitive(a.field("text"))
         || [
@@ -251,7 +324,7 @@ pub fn action(a: &Action, obs: &Observation, level: Level, visited: bool) -> Dec
             "confirm transfer",
         ]
         .iter()
-        .any(|s| details.to_ascii_lowercase().contains(s))
+        .any(|s| details.contains(s))
     {
         return Decision::Manual("此操作涉及敏感信息或授权，请手动完成");
     }
@@ -263,10 +336,10 @@ pub fn action(a: &Action, obs: &Observation, level: Level, visited: bool) -> Dec
         "移除", "同意", "send", "submit", "delete", "publish", "order", "save", "share", "call",
     ]
     .iter()
-    .any(|k| details.to_ascii_lowercase().contains(k));
+    .any(|k| details.contains(k));
     let identified_nav = a.name == "tap"
         && !target.is_empty()
-        && [
+        && ([
             "返回",
             "详情",
             "搜索",
@@ -280,7 +353,8 @@ pub fn action(a: &Action, obs: &Observation, level: Level, visited: bool) -> Dec
             "details",
         ]
         .iter()
-        .any(|s| target.trim().eq_ignore_ascii_case(s));
+        .any(|s| target.trim().eq_ignore_ascii_case(s))
+            || (level != Level::Cautious && clock_tab(pkg, target.trim(), &details)));
     if !consequential
         && (identified_nav
             || (editing

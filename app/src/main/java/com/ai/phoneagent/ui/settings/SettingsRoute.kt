@@ -86,6 +86,7 @@ fun SettingsRoute(
         current as androidx.lifecycle.ViewModelStoreOwner
     }
     val automationVm: AutomationViewModel = koinViewModel(viewModelStoreOwner = automationOwner)
+    val automationOptions by automationVm.runtime.options.collectAsState()
     val lifecycleOwner = LocalLifecycleOwner.current
     var isExitingSettingsRoute by remember { mutableStateOf(false) }
 
@@ -164,8 +165,7 @@ fun SettingsRoute(
                     embedded = embedded,
                     accountName = viewModel.ariesLoggedInUser,
                     modelSummary = viewModel.resolveApiModel(),
-                    executionSummary = stringResource(if (automationVm.isBackgroundMode) R.string.ui_v2_background else R.string.ui_v2_foreground),
-                    confirmationSummary = stringResource(if (automationVm.autoApprove) R.string.ui_v2_confirm_enabled else R.string.ui_v2_confirm_disabled),
+                    confirmationSummary = stringResource(if (automationOptions?.countdown == true) R.string.ui_v2_confirm_enabled else R.string.ui_v2_confirm_disabled),
                     accessibilitySummary = automationVm.accessibilityStatusText,
                     onOpenControl = { navController.navigate(Routes.Automation.route) },
                     onOpenPermissions = { navController.navigate(Routes.PermissionGuide.route) },

@@ -36,28 +36,23 @@ fun AutomationScreen(
         viewModelStoreOwner = activityOwner ?: LocalViewModelStoreOwner.current!!,
     )
     val task by viewModel.taskSnapshot.collectAsState()
-    val options by viewModel.runtime.options.collectAsState()
     // 在启动参数可能触发新运行之前，先捕获既有运行。
     var lastObservedRunId by rememberSaveable { mutableStateOf(task?.runId) }
 
     // 消费 MainActivity intent 分发带来的待处理启动参数
-    LaunchedEffect(Unit) {
-        AutomationViewModel.pendingLaunchArgs?.let { args ->
-            AutomationViewModel.pendingLaunchArgs = null
+    LaunchedEffect(viewModel) {
+        viewModel.pendingLaunches.collect { args ->
             if (args.forceTopOnEntry && args.automationTask.isNullOrBlank()) {
                 val restored = viewModel.runtime.restoredTask()
-                if (restored?.preview == true && viewModel.runtime.options.value?.enabled == true) {
+                if (restored != null) {
                     navController.navigate("task/${restored.runId}") {
                         popUpTo("automation") { inclusive = true }
                         launchSingleTop = true
                     }
-                    return@LaunchedEffect
+                    return@collect
                 }
             }
             viewModel.consumeLaunchArgs(args)
-            if (args.popBackImmediately && viewModel.runtime.options.value?.enabled == false) {
-                navController.popBackStack()
-            }
         }
     }
 
@@ -81,33 +76,27 @@ fun AutomationScreen(
         lastObservedRunId = currentTask?.runId
         if (openDetails && currentTask != null && navController.currentDestination?.route == "automation") {
             navController.navigate("task/${currentTask.runId}") {
-                if (currentTask.preview) popUpTo("automation") { inclusive = true }
+                popUpTo("automation") { inclusive = true }
                 launchSingleTop = true
             }
         }
     }
+    val permissionAction = viewModel.shizukuActionLabel
     AutomationControlScreen(
         statusSummary = viewModel.statusSummary,
-        interactionModeText = viewModel.interactionModeText,
         accessibilityStatusText = viewModel.accessibilityStatusText,
         shizukuStatusText = viewModel.shizukuStatusText,
         statusTone = viewModel.statusTone(),
-        showShizukuControls = viewModel.showShizukuControls,
-        isBackgroundMode = viewModel.isBackgroundMode,
-        virtualDisplayStatus = viewModel.virtualDisplayStatus,
-        useShizukuInteraction = viewModel.useShizukuInteraction,
-        logText = viewModel.logText,
-        showShizukuAuthorize = viewModel.showShizukuAuthorize,
+        logText = task?.log.orEmpty(),
+        shizukuActionLabel = permissionAction,
         onBack = { navController.popBackStack() },
         onOpenAccessibility = {
             context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
         },
-        onAuthorizeShizuku = { viewModel.authorizeShizukuAndAccessibility() },
+        onAuthorizeShizuku = { viewModel.authorizeShizukuAndAccessibility(permissionAction) },
         onRefreshStatus = { viewModel.onRefreshStatus() },
-        onExecutionModeChange = { viewModel.onExecutionModeChange(it) },
-        onShizukuModeChange = { viewModel.onShizukuModeChange(it) },
         onCopyLog = { viewModel.copyLog() },
-        onOpenTask = task?.takeIf { it.preview && options?.enabled == true }?.let { frame ->
+        onOpenTask = task?.let { frame ->
             { navController.navigate("task/${frame.runId}") { launchSingleTop = true } }
         },
     )

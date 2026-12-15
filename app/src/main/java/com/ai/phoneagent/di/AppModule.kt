@@ -22,7 +22,6 @@ import com.ai.phoneagent.core.automation.ActivityAutomationInstructionGateway
 import com.ai.phoneagent.core.automation.AutomationDispatchAuthenticator
 import com.ai.phoneagent.core.automation.AutomationInstructionGateway
 import com.ai.phoneagent.core.tools.extended.ExtendedAppMapping
-import com.ai.phoneagent.core.templates.PromptTemplates
 import com.ai.phoneagent.core.tools.AIToolHandler
 import com.ai.phoneagent.core.tools.AppPackageManager
 import com.ai.phoneagent.core.tools.ToolRegistration
@@ -30,16 +29,14 @@ import com.ai.phoneagent.core.tools.file.FileToolExecutor
 import com.ai.phoneagent.permissions.ToolPermissionSystem
 import com.ai.phoneagent.vdiso.ShizukuVirtualDisplayEngine
 import com.ai.phoneagent.input.InputHelper
-import com.ai.phoneagent.VirtualScreenPreviewOverlay
 import com.ai.phoneagent.AutomationLiveNotification
 import com.ai.phoneagent.AutomationOverlay
-import com.ai.phoneagent.preview.AutomationRuntime
+import com.ai.phoneagent.automation.AutomationRuntime
 import com.ai.phoneagent.core.cache.ScreenshotOverlayGuard
 import com.ai.phoneagent.net.AriesOidcAuthManager
 import com.ai.phoneagent.net.LocalMnnInferenceEngine
 import com.ai.phoneagent.net.ModelScopeModelDownloader
 import com.ai.phoneagent.telemetry.TelemetryHeartbeatManager
-import com.ai.phoneagent.ui.UIAutomationProgressOverlay
 import com.ai.phoneagent.updates.ReleaseRepository
 import org.koin.android.ext.koin.androidApplication
 import org.koin.android.ext.koin.androidContext
@@ -69,7 +66,6 @@ val appModule = module {
 
     // 任务 19 第一阶段：object → class DI 迁移
     single { ExtendedAppMapping() }
-    single { PromptTemplates() }
     // Task 19 Phase 2: 工具执行器链迁移
     single { FileToolExecutor(androidContext()) }
     single { AIToolHandler(androidContext()) }
@@ -78,7 +74,6 @@ val appModule = module {
     // Task 19 Phase 3: 虚拟屏集群迁移
     single { ShizukuVirtualDisplayEngine() }
     single { InputHelper() }
-    single { VirtualScreenPreviewOverlay(get()) }
 
     // Task 19 Phase 4: object → class DI 迁移
     single { AppPackageManager(get()) }
@@ -98,9 +93,8 @@ val appModule = module {
 
     single { AutomationLiveNotification(androidContext()) }
     single { AutomationOverlay(get()) }
-    single { UIAutomationProgressOverlay(androidContext()) }
-    single { ScreenshotOverlayGuard(get(), get()) }
-    single { AutomationRuntime(androidContext(), get(), get(), get(), get(), get(), get(), get()) }
+    single { ScreenshotOverlayGuard(get()) }
+    single { AutomationRuntime(androidContext(), get(), get(), get(), get(), get(), get()) }
 
     single {
         ToolRegistration(

@@ -21,119 +21,44 @@ import com.ai.phoneagent.viewmodel.AutomationViewModel
 
 class AutomationLiveNotification(context: Context) {
 
-    @Volatile private var registered = false
-    @Volatile private var active = false
-    private val mainHandler = Handler(Looper.getMainLooper())
     private val appContext = context.applicationContext
-    private var title: String = "Aries AI"
-    private var subtitle: String = "自动化执行中"
-    private var detail: String = "准备开始"
-    private var progress: Int = 0
-    private var maxSteps: Int = 1
-    private var estimatedTotalSteps: Int = 0
-    private var hasEstimatedSteps: Boolean = false
-    private var navigateMainOnClick: Boolean = false
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var active = false
     private var promoted = false
-    private var lastNotifyElapsedMs: Long = 0L
+    private var subtitle = ""
+    private var lastNotifyElapsedMs = 0L
     private var notifyScheduled = false
-
-    fun initialize(): Boolean {
-        createChannel(appContext)
-        registered = canUseLiveUpdate(appContext)
-        Log.i(TAG, "live update registered=$registered")
-        return registered
+    private val refresh = Runnable {
+        notifyScheduled = false
+        if (active) notifyCurrent(completed = false, immediate = true)
     }
 
-    fun isRegistered(): Boolean {
-        registered = canUseLiveUpdate(appContext)
-        return registered
+    fun initialize() = createChannel(appContext)
+
+    fun show(allowStandard: Boolean) {
+        mainHandler.removeCallbacks(refresh)
+        notifyScheduled = false
+        active = false
+        if (!canPost(appContext)) return
+        promoted = canUseLiveUpdate(appContext)
+        if (!promoted && !allowStandard) return
+        subtitle = appContext.getString(R.string.automation_scene_running)
+        active = notifyCurrent(completed = false, immediate = true)
     }
 
-    fun isActive(): Boolean = active
-
-    fun show(
-        title: String,
-        subtitle: String,
-        maxSteps: Int,
-        navigateMainOnClick: Boolean,
-        allowStandard: Boolean = false,
-    ): Boolean {
-        createChannel(appContext)
-        promoted = isRegistered()
-        if (!promoted && (!allowStandard || !canPost(appContext))) return false
-
-        this.title = title.ifBlank { "Aries AI" }
-        this.subtitle = subtitle.ifBlank { "自动化执行中" }
-        this.detail = "准备开始"
-        this.progress = 0
-        this.maxSteps = maxSteps.coerceAtLeast(1)
-        this.estimatedTotalSteps = 0
-        this.hasEstimatedSteps = false
-        this.navigateMainOnClick = navigateMainOnClick
-        this.lastNotifyElapsedMs = 0L
-        this.notifyScheduled = false
-        active = true
-
-        return notifyCurrent(completed = false, immediate = true).also { ok ->
-            if (!ok) {
-                active = false
-            }
-        }
-    }
-
-    fun updateEstimatedSteps(estimated: Int) {
-        if (!active || estimated <= 0 || hasEstimatedSteps) return
-        estimatedTotalSteps = estimated
-        hasEstimatedSteps = true
-    }
-
-    fun updateProgress(step: Int, phaseInStep: Float, maxSteps: Int? = null, subtitle: String? = null) {
-        if (!active) return
-        if (maxSteps != null && !hasEstimatedSteps) {
-            this.maxSteps = maxSteps.coerceAtLeast(1)
-        }
-        subtitle?.trim()?.takeIf { it.isNotBlank() }?.let {
-            this.subtitle = it.take(48)
-        }
-        val current = calculateProgressPercent(step.coerceAtLeast(0))
-        val next = calculateProgressPercent(step.coerceAtLeast(0) + 1)
-        val t = phaseInStep.coerceIn(0f, 1f)
-        progress = (current + ((next - current) * t)).toInt().coerceIn(0, MAX_PROGRESS)
+    fun update(hint: String) {
+        if (!active || hint.isBlank()) return
+        subtitle = hint.take(96)
         notifyCurrent(completed = false)
     }
 
-    fun updateState(title: String? = null, subtitle: String? = null, detail: String? = null) {
+    fun complete(message: String) {
+        mainHandler.removeCallbacks(refresh)
+        notifyScheduled = false
         if (!active) return
-        title?.trim()?.takeIf { it.isNotBlank() }?.let { this.title = it.take(48) }
-        subtitle?.trim()?.takeIf { it.isNotBlank() }?.let { this.subtitle = it.take(64) }
-        detail?.trim()?.takeIf { it.isNotBlank() }?.let { this.detail = it.take(96) }
-        notifyCurrent(completed = false)
-    }
-
-    fun updateFromLogLine(line: String) {
-        if (!active) return
-        val normalized = simplifyLine(line).trim()
-        if (normalized.isBlank()) return
-        detail = normalized.take(96)
-        parseStep(line)?.let { step ->
-            progress = calculateProgressPercent(step).coerceIn(0, MAX_PROGRESS)
-        }
-        notifyCurrent(completed = false)
-    }
-
-    fun complete(message: String, success: Boolean = true, status: String? = null) {
-        if (!active) return
-        title = status ?: appContext.getString(if (success) R.string.ui_v2_success else R.string.ui_v2_failed)
-        subtitle = message.ifBlank { "任务完成" }.take(64)
-        detail = title
-        progress = MAX_PROGRESS
+        active = false
+        subtitle = message
         notifyCurrent(completed = true, immediate = true)
-        active = false
-    }
-
-    fun hide() {
-        active = false
-        NotificationManagerCompat.from(appContext).cancel(NOTIFICATION_ID)
     }
 
     private fun canPost(context: Context): Boolean {
@@ -158,15 +83,14 @@ class AutomationLiveNotification(context: Context) {
     }
 
     private fun createChannel(context: Context) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
         val channel =
             NotificationChannel(
                 CHANNEL_ID,
-                "自动化实时进度",
+                context.getString(R.string.automation_live_channel),
                 NotificationManager.IMPORTANCE_HIGH,
             ).apply {
-                description = "显示 Aries AI 自动化任务的实时进度"
+                description = context.getString(R.string.automation_live_description)
                 setShowBadge(false)
                 enableVibration(false)
                 setSound(null, null)
@@ -209,15 +133,7 @@ class AutomationLiveNotification(context: Context) {
         }
         if (!notifyScheduled) {
             notifyScheduled = true
-            mainHandler.postDelayed(
-                {
-                    notifyScheduled = false
-                    if (active) {
-                        notifyCurrent(completed = false, immediate = true)
-                    }
-                },
-                MIN_UPDATE_INTERVAL_MS - elapsed,
-            )
+            mainHandler.postDelayed(refresh, MIN_UPDATE_INTERVAL_MS - elapsed)
         }
         return false
     }
@@ -233,20 +149,15 @@ class AutomationLiveNotification(context: Context) {
                             Intent.FLAG_ACTIVITY_SINGLE_TOP or
                             Intent.FLAG_ACTIVITY_REORDER_TO_FRONT,
                     )
-                    if (navigateMainOnClick) {
-                        putExtra(MainActivity.EXTRA_SCROLL_TO_BOTTOM, true)
-                        putExtra(MainActivity.EXTRA_SHOW_AUTOMATION_STOP, true)
-                    } else {
-                        putExtra(AutomationViewModel.EXTRA_FORCE_TOP_ON_ENTRY, true)
-                    }
+                    putExtra(AutomationViewModel.EXTRA_FORCE_TOP_ON_ENTRY, true)
                 },
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             )
 
         return NotificationCompat.Builder(context, CHANNEL_ID)
-            .setContentTitle(title)
+            .setContentTitle(context.getString(R.string.app_name))
             .setContentText(subtitle)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(detail))
+            .setStyle(NotificationCompat.BigTextStyle().bigText(subtitle))
             .setSmallIcon(R.drawable.ic_launcher_monochrome)
             .setLargeIcon(BitmapFactory.decodeResource(context.resources, R.mipmap.ic_launcher_round))
             .setContentIntent(contentIntent)
@@ -261,32 +172,6 @@ class AutomationLiveNotification(context: Context) {
             .setAutoCancel(completed)
             .setTimeoutAfter(if (completed) 3_000L else 0L)
             .build()
-    }
-
-    private fun calculateProgressPercent(step: Int): Int {
-        return if (hasEstimatedSteps && estimatedTotalSteps > 0) {
-            (step.toFloat() / estimatedTotalSteps * MAX_PROGRESS).toInt().coerceIn(0, MAX_PROGRESS)
-        } else {
-            val normalized = step.toFloat() / 15f
-            val fakeProgress =
-                when {
-                    normalized < 0.3f -> normalized * 2f
-                    normalized < 0.6f -> 0.6f + (normalized - 0.3f) * 0.8f
-                    else -> 0.84f + kotlin.math.min((normalized - 0.6f) * 0.15f, 0.06f)
-                }
-            (fakeProgress * MAX_PROGRESS).toInt().coerceIn(0, 90)
-        }
-    }
-
-    private fun parseStep(line: String): Int? {
-        return Regex("\\[Step\\s+(\\d+)]").find(line)
-            ?.groupValues
-            ?.getOrNull(1)
-            ?.toIntOrNull()
-    }
-
-    private fun simplifyLine(line: String): String {
-        return line.trim().replace(Regex("\\[Step\\s+\\d+]\\s*"), "").trim()
     }
 
     companion object {

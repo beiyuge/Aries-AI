@@ -6,7 +6,7 @@
 
 **开源 Android AI 自动化引擎**
 
-当前开发版本：**2.0.0 Alpha**（versionCode 21）。安装包版本以 [GitHub Releases](https://github.com/ZG0704666/Aries-AI/releases) 为准。
+当前开发版本为 **2.0.0 Alpha**（versionCode 21）。本页描述 `xuanyu/flutter-rust-preview` 分支，[上游发布版](https://github.com/ZG0704666/Aries-AI/releases) 的功能可能不同。
 
 用自然语言描述目标，让 AI 理解手机界面、规划步骤并执行操作。
 
@@ -27,7 +27,7 @@ Aries AI 是一个开源的 Android UI 自动化引擎，通过接入大语言�
 
 **核心亮点**：
 - 🖥️ **虚拟屏自动化**：通过独立显示、焦点管理与定向输入，减少后台任务对主屏操作的干扰
-- ⚡ **执行链路可配置**：支持截图缓存、流式响应与异步输入等自动化能力；实际耗时受设备、模型和网络影响
+- ⚡ **自动执行** 根据任务和已授予的权限选择操作方式。单次闹钟可直接交给系统时钟，无需配置模型。
 - 🔓 **完全开源**：代码透明，可自由定制和扩展
 - 🔌 **模型灵活**：提供第三方 OpenAI 兼容 API、Aries API 和本地 MNN 三种接入模式
 - 🎙️ **对话与语音**：支持流式回复、会话历史、附件输入与 sherpa-onnx（X-ASR-zh-en）离线语音识别
@@ -40,7 +40,7 @@ Aries AI 是一个开源的 Android UI 自动化引擎，通过接入大语言�
 
 ### 虚拟屏与输入控制
 
-Aries AI 将任务运行、画面采集和输入注入组织到虚拟屏执行链路中，并提供实时预览：
+需要继续使用主屏时，可以直接在任务里说「在后台打开日历，查看本周安排」。Aries 识别到后台要求后，会在独立显示屏中操作并提供预览。无法建立隔离时，任务会提示原因，不会自动转到主屏继续输入。
 
 | 特性 | 说明 |
 |------|------|
@@ -58,7 +58,7 @@ Aries AI 将任务运行、画面采集和输入注入组织到虚拟屏执行�
 | 截图处理 | 支持压缩、缓存与节流，减少重复采集与传输 |
 | 流式响应 | 增量展示回复，并支持自动化动作的流式解析 |
 | 状态采集 | 结合截图和 UI 状态，为模型提供当前页面上下文 |
-| 输入执行 | 按执行模式选择无障碍、Shizuku 或虚拟屏输入路径 |
+| 输入执行 | 普通界面任务需要无障碍服务，已授权的 Shizuku 可辅助输入。明确要求后台操作的任务只使用隔离屏幕。 |
 | 对话管理 | 保存会话历史，支持 Markdown、代码块和附件展示 |
 | 离线语音 | 通过 sherpa-onnx（X-ASR-zh-en 模型，自带标点）在设备端识别语音，需要准备语音模型 |
 
@@ -84,34 +84,28 @@ Aries AI 将任务运行、画面采集和输入注入组织到虚拟屏执行�
 
 **系统要求**为 Android 11（API 30）及以上，支持 `arm64-v8a` 与 `x86_64`。本地 MNN 推理仅支持 ARM64。
 
-1. **下载安装**
-   - [Releases](https://github.com/ZG0704666/Aries-AI/releases) 下载最新 APK
-   - 或加入 [QQ 群 746439473](http://qm.qq.com/cgi-bin/qm/qr?_wv=1027&k=&authKey=&noverify=0&group_code=746439473) 获取
+1. **安装预览版** 登录 GitHub，打开[本分支的 Android CI](https://github.com/beiyuge/Aries-AI/actions/workflows/ci.yml?query=branch%3Axuanyu%2Fflutter-rust-preview)，选择成功的构建，在摘要中下载 `Aries-AI-preview.apk`。构建产物保留 7 天。预览包使用预编译的 Flutter 模块和构建机临时测试签名，包名与原版相同。不同构建可能无法直接覆盖安装，切换前请先备份重要数据。
+2. **试用单次闹钟** 在首页直接输入「定个闹钟」，填入 `0730`，核对日期和时间后点「设置闹钟」。也可以先输入「定个早上七点半的闹钟」，再确认预填时间。有可用的悬浮窗时可在卡片上操作，否则使用应用内对话框。这个流程无需模型、无障碍或 Shizuku。系统时钟是否实际保存了闹钟，请在时钟应用中核实。
+3. **使用跨应用自动化** 在「设置 → 模型与 API」配置可用模型，再到「设置 → 自动化设置 → 自动化控制中心」检查无障碍连接。希望在后台完成任务时，还需要连接并授权 [Shizuku](https://shizuku.rikka.app/)。按需授予悬浮窗、麦克风或通知权限。
 
-2. **配置环境**
-   - 开启无障碍服务权限
-   - 安装 [Shizuku](https://shizuku.rikka.app/)（虚拟屏功能必需）
-   - 在设置中选择模型模式；第三方模式填写 Base URL、模型名称和 API Key，并执行连通性检查
-   - 按实际使用功能授予悬浮窗、麦克风或通知权限
+### 执行时如何确认
 
-3. **开始使用**
-   - 语音或文本输入任务指令
-   - 先用打开应用、查找信息等简短任务验证执行链路
-   - 开启虚拟屏幕后台运行
+跨应用操作时，点悬浮窗标题可展开或收起，拖动标题可移动。需要确认时，卡片会自动展开。可以直接点「允许一次」或「拒绝并停止」，也能补充信息、暂停、继续和核实结果。没有悬浮窗时可在任务页处理。
+
+在「设置 → 自动化设置 → 操作确认方式」选择档位。默认「均衡」会询问修改操作。「谨慎」还会在首次进入敏感应用前询问。「便捷」允许在普通输入框中直接编辑。
+
+**完全** 需要主动启用。后续任务可以直接发送消息、提交订单、确认交易和删除内容，可能产生费用或无法撤销。使用云端模型时也可能发送私密应用的界面内容。只对可信指令和模型使用。明确时间的单次闹钟也会直接提交。缺少时间、系统权限、密码、验证码和结果不明的步骤仍需要本人处理。任务结束后可以随时切回「均衡」。
 
 ### 开发者构建
 
 ```bash
 # 克隆仓库
-git clone https://github.com/ZG0704666/Aries-AI.git
+git clone --branch xuanyu/flutter-rust-preview https://github.com/beiyuge/Aries-AI.git
 cd Aries-AI
 
-# 原生版可独立构建
-bash gradlew -PariesPreview=false assembleDebug
-
-# 实验版在此基础上加入 Flutter 与 Rust，首次使用需要安装下方工具链
-python3 scripts/build_preview.py --check
-bash gradlew -PariesPreview=true assembleDebug
+# 首次构建以及修改 Rust、Flutter 或 Pigeon 后，先生成两端产物
+python3 scripts/build_android.py --check
+bash gradlew assembleDebug
 ```
 
 仓库无子模块。离线语音模型不入库（约 128MB）：按 `app/src/main/assets/sherpa-models/README.md` 放置 X-ASR 模型后再使用语音功能，或直接使用 CI 产出的 APK（构建时已自动下载模型）。Windows PowerShell 使用 `./gradlew.bat` 替代 `./gradlew`。
@@ -123,11 +117,11 @@ bash gradlew -PariesPreview=true assembleDebug
 | Build Tools | CI 安装 37.0.0 |
 | Gradle / AGP | Wrapper 9.4.1 / AGP 9.2.1 |
 | Kotlin | 2.4.10，应用模块 Java / Kotlin 字节码目标为 17 |
-| 语音库 | sherpa-onnx 预编译 `.so` 随 APK 打包，无 CMake/NDK |
-| 实验版额外依赖 | Flutter 3.44.0、Rust 1.100.1、cargo-ndk 4.1.2、NDK 28.2.13676358、SDK 36 和 Python 3 |
+| 语音库 | sherpa-onnx 预编译 `.so` 随 APK 打包，语音库不需本地编译 |
+| 任务引擎和界面 | Flutter 3.44.0、Rust 1.100.1、cargo-ndk 4.1.2、NDK 28.2.13676358、SDK 36 和 Python 3 |
 | ABI / 应用 ID | `arm64-v8a`、`x86_64` / `com.ai.phoneagent` |
 
-实验版保留原应用包名。安装后在「设置 → 自动化设置」开启「试用 Flutter 任务页与 Rust 引擎」，新任务才会使用实验路径。可以随时在任务结束后关闭。详细步骤见[构建脚本与工具链](./Aries-site/docs/开发规范与工具/构建脚本与工具链.md)。
+本分支统一使用 Rust 引擎和 Flutter 任务页，不需要启用试用开关。详细步骤见[构建脚本与工具链](./Aries-site/docs/开发规范与工具/构建脚本与工具链.md)。
 
 配置 Android SDK 路径后构建，Debug APK 输出为 `app/build/outputs/apk/debug/app-debug.apk`。上述版本来自 [应用构建配置](./app/build.gradle.kts)、[依赖版本目录](./gradle/libs.versions.toml) 和 [CI 工作流](./.github/workflows/ci.yml)。
 
@@ -137,29 +131,26 @@ bash gradlew -PariesPreview=true assembleDebug
 
 ## 📖 使用说明
 
-### 三种使用方式
+<a id="三种使用方式"></a>
 
-**1. 主界面对话**
-```
-"帮我在携程订一张明天北京到上海的机票，经济舱"
-"在美团上找一家评分4.5以上的川菜馆，预订今晚7点，3个人"
-```
+### 直接描述任务
 
-**2. 预设任务**
-- 餐厅预订
-- 火车票预订
-- 机票预订
-- 自定义任务
+| 输入 | 接下来会发生什么 |
+|---|---|
+| 定个闹钟 | 先补时间并确认，只提交一次。 |
+| 设置明天早上七点半的闹钟 | 预填 `07:30`，检查下一次响铃是否在明天。日期不符时不会提交。 |
+| 打开日历，查看本周安排 | 自动选择已授权的操作方式。读取私密信息时可能需要确认。 |
+| 在后台打开日历，查看本周安排 | 在隔离屏幕内运行。权限或设备能力不足时会提示原因。 |
 
-**3. 虚拟屏幕模式**（推荐）
-- 点击"虚拟屏幕"按钮启动
-- 实时预览窗口显示执行过程
-- 主屏幕可继续使用其他应用
-- 焦点和输入隔离效果需在目标设备上验证
+**闹钟范围** 在首页单独发送设闹钟的指令，不带附件时可直接调用 Android 的单次闹钟接口。它只能表达下一次响铃。例如今天上午 6 点发出「明天早上 7 点半」时，下一次 7 点半仍是今天，请在时钟应用中指定日期。重复闹钟、取消、修改或多步任务不走这个快捷入口。
+
+**遇到页面刷新** 界面任务会在窗口切换时短暂等候，再定位控件。能识别目标控件时，旁边时钟跳秒通常不会打断操作。若目标或焦点确实改变，原确认会失效。只有坐标或截图可用时，画面变化仍可能需要重新定位。
+
+**遇到操作失败** 尚未发送的动作可以重新规划。可能已经生效的动作不会因超时而自动重发。看到核实提示时先检查目标应用，避免重复提交。「普通任务倒计时启动」只影响首页的启动确认，不能代答后续提示。
 
 ### 开发集成
 
-自动化入口为 `UiAutomationAgent`，由应用提供上下文、偏好仓储、悬浮层、提示词和本地推理等依赖。它是应用内部组件，集成时应参考当前构造函数与依赖注入配置。
+`AutomationViewModel` 通过 `ExecutionPlan` 区分系统闹钟、界面任务和暂时不可用的能力。`AutomationRuntime` 持有当前任务。`TaskRunner` 调用 Rust 状态机，Android 负责读屏、核对目标和输入。Flutter 任务页与原生悬浮窗共用同一条确认记录。
 
 - [Agent 主循环](./Aries-site/docs/自动化引擎/自动化%20Agent%20主循环.md)：任务调度、模型请求与动作执行。
 - [Agent 数据模型与状态](./Aries-site/docs/自动化引擎/Agent%20数据模型与状态.md)：执行步数、截图、重试和流式响应配置。
@@ -211,6 +202,8 @@ Aries-AI/
 ├── feature/
 │   ├── settings/              # 设置模块
 │   └── updates/               # 更新模块
+├── flutter_module/            # 实验版任务详情和结果页
+├── rust/                      # 实验版状态机、策略、模型协议与 JNI
 ├── Aries-site/                # 官网与文档中心
 │   └── docs/                  # 中文分类文档与英文兼容入口
 ├── .github/workflows/         # CI 工作流
@@ -230,11 +223,11 @@ Aries-AI/
 
 ### 技术栈
 
-- **语言**：Kotlin 2.4.10
+- **Android 宿主** 使用 Kotlin 2.4.10，任务页使用 Dart，执行策略使用 Rust
 - **构建**：Gradle Wrapper 9.4.1 + AGP 9.2.1
 - **异步**：Kotlin Coroutines
 - **权限管理**：Shizuku（系统级权限）
-- **界面**：Jetpack Compose + Material 3
+- **界面** 使用 Jetpack Compose 和 Material 3，任务页使用 Flutter
 - **图形处理**：OpenGL ES 3.0+
 - **虚拟屏**：VirtualDisplay + SurfaceTexture
 - **存储与依赖注入**：Room + DataStore + Koin

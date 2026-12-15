@@ -21,7 +21,7 @@ TaskFrame frame(
   String status, {
   int sequence = 1,
   int prompt = 0,
-  String mode = 'ACCESSIBILITY',
+  String level = 'BALANCED',
   String message = '正在检查界面',
 }) => TaskFrame(
   runId: 'task-1',
@@ -33,8 +33,7 @@ TaskFrame frame(
   log: '第 3 步  正在检查界面',
   startedAt: 1000,
   promptId: prompt,
-  mode: mode,
-  level: 'BALANCED',
+  level: level,
 );
 
 class FakeHost extends TaskHost {
@@ -122,15 +121,37 @@ void main() {
       ]);
     },
   );
+  testWidgets(
+    'task details show the confirmation policy without device driver settings',
+    (tester) async {
+      for (final (level, name) in [
+        ('CAUTIOUS', '谨慎'),
+        ('BALANCED', '均衡'),
+        ('CONVENIENT', '便捷'),
+        ('FULL', '完全'),
+      ]) {
+        await tester.pumpWidget(
+          MaterialApp(
+            home: TaskPage(
+              frame: frame('RUNNING', level: level),
+              palette: samplePalette(),
+              send: (_, _, _) async => true,
+            ),
+          ),
+        );
+        await tester.pump();
+        expect(find.textContaining('$name策略'), findsOneWidget);
+        expect(find.textContaining(RegExp('无障碍|Shizuku|后台虚拟屏')), findsNothing);
+        expect(find.text('暂停'), findsOneWidget);
+      }
+    },
+  );
   testWidgets('answer uses the current prompt and ignores blank submissions', (
     tester,
   ) async {
-    final host = FakeHost(
-      frame('WAITING_INPUT', sequence: 7, prompt: 7, mode: 'VIRTUAL'),
-    );
+    final host = FakeHost(frame('WAITING_INPUT', sequence: 7, prompt: 7));
     await tester.pumpWidget(AriesTasks(host: host));
     await tester.pumpAndSettle();
-    expect(find.textContaining('后台虚拟屏'), findsOneWidget);
     await tester.tap(find.text('提交回答'));
     await tester.pump();
     expect(host.events, isEmpty);
@@ -196,6 +217,19 @@ void main() {
       expect(find.text('继续'), findsNothing);
     },
   );
+  testWidgets('an alarm handoff is final without claiming the alarm was set', (
+    tester,
+  ) async {
+    final host = FakeHost(frame('SUBMITTED', message: '请在系统时钟中核实 07:30 的闹钟。'));
+    await tester.pumpWidget(AriesTasks(host: host));
+    await tester.pumpAndSettle();
+    expect(find.text('已提交给系统时钟'), findsOneWidget);
+    expect(find.text(host.current.message), findsOneWidget);
+    expect(find.text('任务已完成'), findsNothing);
+    expect(find.text('停止任务'), findsNothing);
+    expect(find.text('开始新任务'), findsOneWidget);
+    expect(host.events, isEmpty);
+  });
   testWidgets(
     'model completion is unverified, logs are collapsed and next is explicit',
     (tester) async {
@@ -260,12 +294,7 @@ void main() {
         home: MediaQuery(
           data: const MediaQueryData(textScaler: TextScaler.linear(1.6)),
           child: TaskPage(
-            frame: frame(
-              'WAITING_CONFIRM',
-              prompt: 2,
-              mode: 'SHIZUKU',
-              message: '检查页面。' * 100,
-            ),
+            frame: frame('WAITING_CONFIRM', prompt: 2, message: '检查页面。' * 100),
             palette: p,
             send: (_, _, _) async => true,
           ),
