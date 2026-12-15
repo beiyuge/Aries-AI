@@ -278,6 +278,7 @@ data class TranscriptAutomationUi(
     val secondaryActionEnabled: Boolean = false,
     /** 当系统未就绪时为 true，secondaryActionLabel 是"去开启"按钮 */
     val openSetupAction: Boolean = false,
+    val background: Boolean? = null,
 )
 
 fun LazyListScope.conversationTranscriptItems(
@@ -2148,6 +2149,13 @@ private fun AutomationMessageCard(
                 )
             }
 
+            automation.background?.let { background ->
+                Text(
+                    text = stringResource(if (background) R.string.automation_target_background else R.string.automation_target_foreground),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             if (item.runId != null) {
                 androidx.compose.material3.TextButton(onClick = { onAutomationAction(item.copy(openTaskDetails = true)) }) {
                     Text(stringResource(R.string.ui_v2_details))

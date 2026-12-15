@@ -1,5 +1,6 @@
 //! Wire types shared by the portable state machine and its host.
 //! Images stay in a platform-owned buffer. An observation identifies a single usable frame.
+pub mod gesture;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -19,10 +20,12 @@ pub enum Level {
 pub struct Config {
     pub run_id: String,
     pub goal: String,
+    #[serde(skip)]
     pub launch: String,
     pub level: Level,
     /// Isolated surfaces may start empty and require their own image before
     /// acting. Android alone selects and owns the input transport.
+    #[serde(skip)]
     pub isolated: bool,
     pub cloud: bool,
     pub require_description: bool,
@@ -109,10 +112,11 @@ impl Action {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum Dispatch {
     Dispatched,
+    Scrolled,
     Stale,
     TargetNotFound,
     InvalidArgument,
@@ -122,10 +126,13 @@ pub enum Dispatch {
     OutcomeUnknown,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Event {
     Start,
+    Prepared {
+        ready: bool,
+    },
     Observed {
         observation: Observation,
     },
@@ -183,6 +190,9 @@ pub struct Message {
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Effect {
+    Prepare {
+        background: bool,
+    },
     Observe {
         image: bool,
     },
@@ -198,6 +208,10 @@ pub enum Effect {
     Dispatch {
         action: Action,
         key: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        swipe: Option<gesture::Swipe>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        point: Option<gesture::Pixel>,
     },
     Wait {
         millis: u64,

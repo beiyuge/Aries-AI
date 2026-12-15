@@ -29,6 +29,8 @@ import com.ai.phoneagent.core.automation.DispatchResult
 import com.ai.phoneagent.core.automation.ScreenMode
 import com.ai.phoneagent.core.automation.ScreenObservation
 import com.ai.phoneagent.core.automation.ScreenPoint
+import com.ai.phoneagent.core.automation.scrollRegion
+import com.ai.phoneagent.core.automation.perform
 import com.ai.phoneagent.core.config.AgentConfiguration
 import kotlinx.coroutines.delay
 
@@ -57,26 +59,27 @@ internal class ActionExecutor(
         val target = screen?.target ?: return DispatchResult.TARGET_NOT_FOUND
         if (screen.snapshot?.protectedContent == true) return DispatchResult.REFUSED
         if (screen.width <= 0 || screen.height <= 0) return DispatchResult.INVALID_ARGUMENT
+        if (action.point != null && !action.point.fits(screen.width, screen.height)) return DispatchResult.INVALID_ARGUMENT
         return when (action.name) {
             "back", "home" -> navigation(displayId, action.name == "back").outcome()
             "type" -> {
                 val text = fields["text"]?.takeIf(String::isNotEmpty) ?: return DispatchResult.INVALID_ARGUMENT
                 if (!target.inputFocused) return DispatchResult.FOCUS_REQUIRED
                 // The service checks selectors and the focused editor again immediately before ACTION_SET_TEXT.
-                val handled = service.setVerifiedAutomationText(displayId, text, fields, screen.width, screen.height,
+                val handled = service.setVerifiedAutomationText(displayId, text, action, screen.width, screen.height,
                     target.packageName, guard)
                 handled?.outcome() ?: if (guard()) DispatchResult.FOCUS_REQUIRED else DispatchResult.STALE
             }
             "tap", "longpress", "doubletap" -> {
                 val point = if ("id" in fields) {
-                    if ("element" in fields || action.name != "tap") return DispatchResult.INVALID_ARGUMENT
+                    if ("element" in fields || action.point != null || action.name != "tap") return DispatchResult.INVALID_ARGUMENT
                     val id = fields["id"]?.toIntOrNull()?.takeIf { it > 0 } ?: return DispatchResult.INVALID_ARGUMENT
                     val bounds = screen.snapshot?.element(id)?.bounds ?: return DispatchResult.TARGET_NOT_FOUND
                     val x = bounds.centerX()
                     val y = bounds.centerY()
                     if (x !in 0 until screen.width || y !in 0 until screen.height) return DispatchResult.TARGET_NOT_FOUND
-                    ScreenPoint(x.toFloat(), y.toFloat())
-                } else ScreenPoint.parse(fields["element"], screen.width, screen.height) ?: return DispatchResult.INVALID_ARGUMENT
+                    ScreenPoint(x, y)
+                } else action.point ?: return DispatchResult.INVALID_ARGUMENT
 
                 if (!guard()) return DispatchResult.STALE
                 if (action.name == "longpress") return swipe(displayId, point, point, config.longPressDurationMs).outcome()
@@ -88,17 +91,16 @@ internal class ActionExecutor(
                 tap(displayId, point).outcome()
             }
             "swipe" -> {
-                val from = ScreenPoint.parse(fields["start"], screen.width, screen.height) ?: return DispatchResult.INVALID_ARGUMENT
-                val to = ScreenPoint.parse(fields["end"], screen.width, screen.height) ?: return DispatchResult.INVALID_ARGUMENT
-                val raw = fields["duration"]?.trim()
-                val duration = when {
-                    raw == null -> config.scrollDurationMs
-                    raw.endsWith("ms") -> raw.dropLast(2).trim().toLongOrNull()
-                    raw.endsWith("s") -> raw.dropLast(1).trim().toLongOrNull()?.takeIf { it in 1..5 }?.times(1000)
-                    else -> raw.toLongOrNull()
-                }?.takeIf { it in 1..5000 } ?: return DispatchResult.INVALID_ARGUMENT
+                val plan = action.swipe?.takeIf { it.fits(screen.width, screen.height) }
+                    ?: return DispatchResult.INVALID_ARGUMENT
+                val region = screen.snapshot?.scrollRegion(plan)
+                if (region != null && plan.scroll != null) {
+                    return region.perform(service.targetRoot(displayId), target, plan.scroll, guard)
+                }
                 if (!guard()) return DispatchResult.STALE
-                swipe(displayId, from, to, duration).outcome()
+                val from = ScreenPoint(plan.startX, plan.startY)
+                val to = ScreenPoint(plan.endX, plan.endY)
+                swipe(displayId, from, to, plan.durationMs).outcome()
             }
             else -> DispatchResult.UNSUPPORTED
         }
@@ -139,19 +141,19 @@ internal class ActionExecutor(
     }
 
     private suspend fun tap(display: Int, p: ScreenPoint): Boolean = when (mode) {
-        ScreenMode.VIRTUAL -> VirtualDisplayController.injectTapBestEffort(display, p.px, p.py)
-        ScreenMode.SHIZUKU -> ShizukuBridge.execResult("input tap ${p.px} ${p.py}").exitCode == 0
-        ScreenMode.ACCESSIBILITY -> service.clickAwait(p.x, p.y, config.clickDurationMs)
+        ScreenMode.VIRTUAL -> VirtualDisplayController.injectTapBestEffort(display, p.x, p.y)
+        ScreenMode.SHIZUKU -> ShizukuBridge.execResult("input tap ${p.x} ${p.y}").exitCode == 0
+        ScreenMode.ACCESSIBILITY -> service.clickAwait(p.x.toFloat(), p.y.toFloat(), config.clickDurationMs)
     }
 
     private suspend fun swipe(display: Int, from: ScreenPoint, to: ScreenPoint, duration: Long): Boolean = when (mode) {
         ScreenMode.VIRTUAL -> if (from == to) {
-            VirtualDisplayController.injectLongPressBestEffort(display, from.px, from.py, duration)
-        } else VirtualDisplayController.injectSwipeBestEffort(display, from.px, from.py, to.px, to.py, duration)
+            VirtualDisplayController.injectLongPressBestEffort(display, from.x, from.y, duration)
+        } else VirtualDisplayController.injectSwipeBestEffort(display, from.x, from.y, to.x, to.y, duration)
         ScreenMode.SHIZUKU -> ShizukuBridge.execResult(
-            "input swipe ${from.px} ${from.py} ${to.px} ${to.py} $duration",
+            "input swipe ${from.x} ${from.y} ${to.x} ${to.y} $duration",
         ).exitCode == 0
-        ScreenMode.ACCESSIBILITY -> if (from == to) service.clickAwait(from.x, from.y, duration)
-            else service.swipeAwait(from.x, from.y, to.x, to.y, duration)
+        ScreenMode.ACCESSIBILITY -> if (from == to) service.clickAwait(from.x.toFloat(), from.y.toFloat(), duration)
+            else service.swipeAwait(from.x.toFloat(), from.y.toFloat(), to.x.toFloat(), to.y.toFloat(), duration)
     }
 }

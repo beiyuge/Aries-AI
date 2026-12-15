@@ -17,7 +17,7 @@ import kotlinx.coroutines.ensureActive
 
 internal enum class ScreenMode { ACCESSIBILITY, SHIZUKU, VIRTUAL }
 internal enum class DispatchResult {
-    DISPATCHED, STALE, UNKNOWN, REFUSED, TARGET_NOT_FOUND, INVALID_ARGUMENT, FOCUS_REQUIRED, UNSUPPORTED,
+    DISPATCHED, SCROLLED, STALE, UNKNOWN, REFUSED, TARGET_NOT_FOUND, INVALID_ARGUMENT, FOCUS_REQUIRED, UNSUPPORTED,
 }
 
 internal interface ScreenDriver {
@@ -100,7 +100,7 @@ internal class AndroidScreenDriver(
         cached = null // Each observation may authorize at most one dispatch.
         // Rate-limited by AccessibilityService. Wait before reading the window so a
         // target transition during this interval is checked before capture.
-        if (forceImage && mode == ScreenMode.ACCESSIBILITY && lastFrameAt != 0L) {
+        if (forceImage && mode != ScreenMode.VIRTUAL && lastFrameAt != 0L) {
             delay((350L - (SystemClock.elapsedRealtime() - lastFrameAt)).coerceAtLeast(0L))
         }
         val startedAt = SystemClock.elapsedRealtime()
@@ -119,7 +119,7 @@ internal class AndroidScreenDriver(
         // The reducer first checks the target and text, then requests an image separately.
         val screenshot = if (forceImage && snapshot?.protectedContent != true && target.packageName != context.packageName) {
             lastFrameAt = SystemClock.elapsedRealtime()
-            screenshots.capture(service, config)
+            screenshots.capture(service, config, target.window, width, height)
         } else null
         val latestRoot = service.targetRoot(displayId)
         if (!current() || target != readTarget(latestRoot) || size() != (width to height)) return unavailable()
@@ -182,22 +182,39 @@ internal class AndroidScreenDriver(
         }
         if (!canDispatch()) return DispatchResult.STALE
         val startedAt = SystemClock.elapsedRealtime()
-        val result = try {
-            if (mode != ScreenMode.VIRTUAL && name in setOf("tap", "longpress", "doubletap", "swipe")) {
-                overlay.withHidden(settleMs = 32L) { executor.execute(action, bound, displayId, ::canDispatch) }
-            } else executor.execute(action, bound, displayId, ::canDispatch)
+        val plan = action.swipe
+        var receipt: ScrollReceipt? = null
+        suspend fun send(): DispatchResult = executor.execute(action, bound, displayId) guard@{
+            if (!canDispatch()) return@guard false
+            // Each subsequent guard replaces any evidence from before the final
+            // target check. A later event from another window cannot erase a match.
+            if (expected != null && plan?.scroll != null) {
+                receipt = ScrollReceipt(expected, SystemClock.uptimeMillis(), plan.scroll)
+                service.scrollReceipt = receipt
+            }
+            true
+        }
+        try {
+            val result = when {
+                mode == ScreenMode.VIRTUAL -> send()
+                plan != null && bound?.snapshot?.scrollRegion(plan) != null -> send()
+                plan != null -> overlay.withSwipeStart(plan.startX, plan.startY) { send() }
+                name in setOf("tap", "longpress", "doubletap") -> overlay.withHidden(32L) { send() }
+                else -> send()
+            }
+            if (result != DispatchResult.DISPATCHED) return result
+            if (firstDispatch) {
+                firstDispatch = false
+                log("[耗时] 任务 $runId 首次输入派发 ${SystemClock.elapsedRealtime() - startedAt}ms")
+            }
+            val settled = awaitScreenChange(baseline, config.getAwaitWindowTimeoutMs(name),
+                if (mode == ScreenMode.VIRTUAL) 0 else 90, ::revision, { current() && allowed() })
+            log("[耗时] 动作与稳定等待 ${SystemClock.elapsedRealtime() - startedAt}ms，界面变化=$settled")
+            return if (receipt?.confirmed == true) DispatchResult.SCROLLED else result
         } finally {
+            if (receipt != null && service.scrollReceipt === receipt) service.scrollReceipt = null
             cached = null // No observation can be used for two input attempts, even on a transport exception.
         }
-        if (result != DispatchResult.DISPATCHED) return result
-        if (firstDispatch) {
-            firstDispatch = false
-            log("[耗时] 任务 $runId 首次输入派发 ${SystemClock.elapsedRealtime() - startedAt}ms")
-        }
-        val settled = awaitScreenChange(baseline, config.getAwaitWindowTimeoutMs(name),
-            if (mode == ScreenMode.VIRTUAL) 0 else 90, ::revision, { current() && allowed() })
-        log("[耗时] 动作与稳定等待 ${SystemClock.elapsedRealtime() - startedAt}ms，界面变化=$settled")
-        return result
     }
 
     override fun close() {

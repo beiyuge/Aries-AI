@@ -1,0 +1,341 @@
+//! The portable task loop. Android implements one cancellable I/O operation per
+//! turn. No task state, continuations or JNI references live beyond run().
+use super::{Agent, done, failed};
+use aries_core::{Config, Dispatch, Effect, Event, Prompt, Terminal};
+use aries_model::route::{self, Route};
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Task {
+    #[serde(flatten)]
+    pub config: Config,
+    /// Set by the chat handoff. Direct tasks ask the model before any display I/O.
+    pub background: Option<bool>,
+    #[serde(default)]
+    pub background_available: bool,
+    #[serde(default = "default_idle")]
+    pub idle_timeout_ms: u64,
+}
+
+fn default_idle() -> u64 {
+    180_000
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Turn {
+    pub run_id: String,
+    pub sequence: u64,
+    pub steps: u32,
+    pub background: Option<bool>,
+    pub status: Status,
+    pub prompt_id: u64,
+    pub progress: &'static str,
+    pub timeout_ms: Option<u64>,
+    pub settle_ms: u64,
+    pub effect: Effect,
+}
+
+#[derive(Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum Status {
+    Running,
+    Paused,
+    WaitingConfirm,
+    WaitingInput,
+    TakeOver,
+    Verify,
+    #[serde(untagged)]
+    End(Terminal),
+}
+
+pub trait Host {
+    type Error;
+    /// Monotonic milliseconds. Model retries share one deadline.
+    fn now_ms(&self) -> u64;
+    fn exchange(&mut self, turn: &Turn) -> Result<Event, Self::Error>;
+}
+
+fn status(effect: &Effect) -> Status {
+    match effect {
+        Effect::Done { status, .. } => Status::End(*status),
+        Effect::Paused => Status::Paused,
+        Effect::Ask { kind, .. } => match kind {
+            Prompt::Confirm => Status::WaitingConfirm,
+            Prompt::Input => Status::WaitingInput,
+            Prompt::TakeOver => Status::TakeOver,
+            Prompt::Verify => Status::Verify,
+        },
+        _ => Status::Running,
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Trigger {
+    User,
+    Retry,
+    Executed(Dispatch),
+    Other,
+}
+
+impl From<&Event> for Trigger {
+    fn from(event: &Event) -> Self {
+        match event {
+            Event::Answer { accepted: true, .. } | Event::Resume => Self::User,
+            Event::RequestFailed { .. } => Self::Retry,
+            Event::Executed { result } => Self::Executed(*result),
+            _ => Self::Other,
+        }
+    }
+}
+
+/// These identifiers map to Android resources. They never contain screen text,
+/// model output, user input, coordinates or application identifiers.
+fn progress(effect: &Effect, trigger: Trigger, routing: bool) -> &'static str {
+    match effect {
+        Effect::Request { .. } if matches!(trigger, Trigger::Retry) => "retry",
+        Effect::Request { .. } if routing => "route",
+        Effect::Request { .. } => "model",
+        Effect::Prepare { background: true } => "background",
+        Effect::Prepare { background: false } => "foreground",
+        Effect::Observe { image } => match trigger {
+            Trigger::Executed(Dispatch::Stale) => "stale",
+            Trigger::Executed(Dispatch::OutcomeUnknown) => "unknown",
+            Trigger::Executed(Dispatch::Scrolled) => "scrolled",
+            Trigger::Executed(Dispatch::Dispatched) => "verify",
+            Trigger::Executed(_) => "repair",
+            _ if *image => "image",
+            _ => "read",
+        },
+        Effect::Resolve { .. } => "resolve",
+        Effect::Dispatch { action, .. } if action.name == "swipe" => "swipe",
+        Effect::Dispatch { .. } => "dispatch",
+        Effect::Wait { .. } if matches!(trigger, Trigger::Executed(Dispatch::Stale)) => "stale",
+        Effect::Wait { .. } => "wait",
+        Effect::Ask { .. } => "ask",
+        Effect::Paused => "paused",
+        Effect::Done { .. } => "end",
+    }
+}
+
+struct Deadlines {
+    last_activity: u64,
+    idle: u64,
+    decision: Option<u64>,
+}
+
+impl Deadlines {
+    fn budget(&mut self, now: u64, trigger: Trigger, effect: &Effect) -> Option<u64> {
+        if matches!(
+            trigger,
+            Trigger::User | Trigger::Executed(Dispatch::Dispatched | Dispatch::Scrolled)
+        ) {
+            self.last_activity = now;
+        }
+        if !matches!(effect, Effect::Request { .. }) {
+            self.decision = None;
+        }
+        let idle = if self.idle == 0 {
+            u64::MAX
+        } else {
+            self.idle
+                .saturating_sub(now.saturating_sub(self.last_activity))
+        };
+        match effect {
+            Effect::Paused | Effect::Done { .. } => None,
+            Effect::Ask { .. } => Some(300_000),
+            Effect::Request { .. } => {
+                let end = self
+                    .decision
+                    .get_or_insert_with(|| now.saturating_add(45_000));
+                Some(idle.min(end.saturating_sub(now)))
+            }
+            _ => (idle != u64::MAX).then_some(idle),
+        }
+    }
+}
+
+enum Phase {
+    Select,
+    Prepare,
+    Resolve,
+    Active,
+}
+
+struct Session {
+    agent: Agent,
+    available: bool,
+    route: Option<Route>,
+    phase: Phase,
+    paused: bool,
+    correction: Option<&'static str>,
+    repairs: u32,
+}
+
+impl Session {
+    fn startup(&self, delay_ms: u64) -> Effect {
+        let Some(route) = &self.route else {
+            return Effect::Request {
+                messages: route::messages(&self.agent.config.goal, self.available, self.correction),
+                image: false,
+                delay_ms,
+            };
+        };
+        if route.background && !self.available {
+            return failed("后台执行需要已连接并授权的 Shizuku，未切换到主屏");
+        }
+        if let Phase::Resolve = self.phase
+            && let Some(app) = &route.app
+        {
+            return Effect::Resolve { app: app.clone() };
+        }
+        Effect::Prepare {
+            background: route.background,
+        }
+    }
+
+    fn activate(&mut self, package: String) -> Effect {
+        self.phase = Phase::Active;
+        self.agent.config.isolated = self.route.as_ref().is_some_and(|r| r.background);
+        self.agent.config.launch = package;
+        self.agent.advance(Event::Start)
+    }
+
+    fn advance(&mut self, event: Event) -> Effect {
+        if matches!(self.phase, Phase::Active) {
+            return self.agent.advance(event);
+        }
+        let config = &self.agent.config;
+        match event {
+            Event::Cancel => done(Terminal::Cancelled, "用户已停止任务"),
+            Event::Timeout => done(Terminal::Stop, "任务等待超时，已停止"),
+            Event::Pause => {
+                self.paused = true;
+                Effect::Paused
+            }
+            Event::Resume if self.paused => {
+                self.paused = false;
+                self.startup(0)
+            }
+            _ if self.paused => Effect::Paused,
+            Event::Start => {
+                if config.goal.trim().is_empty() || config.run_id.is_empty() {
+                    return failed("任务或任务标识为空");
+                }
+                self.startup(0)
+            }
+            Event::RequestFailed {
+                retryable,
+                retry_after_ms,
+            } if matches!(self.phase, Phase::Select) => {
+                match self.agent.retry_delay(retryable, retry_after_ms) {
+                    Some(delay) => self.startup(delay),
+                    None => failed("模型未能选择执行屏幕"),
+                }
+            }
+            Event::Reply { text } if matches!(self.phase, Phase::Select) => {
+                self.agent.retries = 0;
+                match route::parse_route(&text) {
+                    Ok(route) => {
+                        self.route = Some(route);
+                        self.phase = Phase::Prepare;
+                    }
+                    Err(error) if self.repairs < config.max_parse_repairs => {
+                        self.correction = Some(error);
+                        self.repairs += 1;
+                    }
+                    Err(_) => return failed("模型未提供有效的前后台参数，未操作设备"),
+                }
+                self.startup(0)
+            }
+            Event::Prepared { ready } if matches!(self.phase, Phase::Prepare) => {
+                let Some(route) = &self.route else {
+                    return failed("未选择执行屏幕");
+                };
+                if !ready {
+                    return failed(if route.background {
+                        "后台虚拟屏不可用，未切换到主屏"
+                    } else {
+                        "无法连接主屏，请检查无障碍服务和设备权限"
+                    });
+                }
+                if route.app.is_some() {
+                    self.phase = Phase::Resolve;
+                    self.startup(0)
+                } else {
+                    self.activate(String::new())
+                }
+            }
+            Event::Resolved { package } if matches!(self.phase, Phase::Resolve) => {
+                if package.is_empty() {
+                    self.agent.feedback = "未找到指定应用，请核实名称并重新选择".into();
+                }
+                self.activate(package)
+            }
+            _ => failed("启动事件顺序不正确，已停止"),
+        }
+    }
+}
+
+/// One native invocation owns one task. An exchange only returns after
+/// completion or cancellation, so a second effect cannot race a prior one.
+pub fn run<H: Host>(task: Task, host: &mut H) -> Result<Turn, H::Error> {
+    let mut deadlines = Deadlines {
+        last_activity: host.now_ms(),
+        idle: task.idle_timeout_ms,
+        decision: None,
+    };
+    let mut session = Session {
+        agent: Agent::new(task.config),
+        route: task.background.map(|background| Route {
+            background,
+            app: None,
+        }),
+        available: task.background_available,
+        phase: if task.background.is_some() {
+            Phase::Prepare
+        } else {
+            Phase::Select
+        },
+        paused: false,
+        correction: None,
+        repairs: 0,
+    };
+    let mut event = Event::Start;
+    let mut sequence = 0;
+    loop {
+        sequence += 1;
+        // Drop the observation, model text or private user input as soon as
+        // the reducer consumes it. Scheduling only needs the type of event.
+        let trigger = Trigger::from(&event);
+        let mut effect = session.advance(event);
+        let background = session.route.as_ref().map(|r| r.background);
+        let mut timeout_ms = deadlines.budget(host.now_ms(), trigger, &effect);
+        if timeout_ms == Some(0) {
+            effect = session.advance(Event::Timeout);
+            timeout_ms = None;
+        }
+        let settling = background == Some(false) && matches!(trigger, Trigger::User);
+        let turn = Turn {
+            run_id: session.agent.run_id().to_owned(),
+            sequence,
+            steps: session.agent.steps,
+            background,
+            status: status(&effect),
+            prompt_id: if matches!(effect, Effect::Ask { .. }) {
+                sequence
+            } else {
+                0
+            },
+            progress: progress(&effect, trigger, matches!(session.phase, Phase::Select)),
+            settle_ms: if settling { 400 } else { 0 },
+            timeout_ms,
+            effect,
+        };
+        if matches!(turn.status, Status::End(_)) {
+            return Ok(turn);
+        }
+        event = host.exchange(&turn)?;
+    }
+}

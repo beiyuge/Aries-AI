@@ -21,6 +21,7 @@ data class StoredMessageRecord(
     val runId: String? = null,
     val thinkingDurationMs: Long? = null,
     val attachments: List<StoredAttachmentRecord> = emptyList(),
+    val automationBackground: Boolean? = null,
 )
 
 /** 反序列化后的会话记录，供业务层直接使用。 */

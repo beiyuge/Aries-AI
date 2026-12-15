@@ -190,8 +190,8 @@ class AutomationRuntime(
                     // Write before the first side effect. Never store a pending action or approval.
                     persist(initial)
                     execute(spec, initial, queue)
-                } catch (_: TaskDeviceUnavailable) {
-                    failure(initial, when (spec.mode) {
+                } catch (unavailable: TaskDeviceUnavailable) {
+                    failure(task.value ?: initial, when (unavailable.mode) {
                         ScreenMode.VIRTUAL -> R.string.automation_engine_virtual_error
                         ScreenMode.SHIZUKU -> R.string.automation_engine_shizuku_error
                         ScreenMode.ACCESSIBILITY -> R.string.automation_engine_service_error
@@ -199,7 +199,7 @@ class AutomationRuntime(
                 } catch (_: LinkageError) {
                     failure(initial, R.string.automation_engine_library_error)
                 } catch (_: Exception) {
-                    failure(initial, R.string.automation_engine_task_error)
+                    failure(task.value ?: initial, R.string.automation_engine_task_error)
                 }
                 val final = saveTerminal(terminal)
                 title = context.getString(when (final.status) {
@@ -250,7 +250,7 @@ class AutomationRuntime(
         }
         var savedStep = 0
         AndroidTaskDevice(context, service, spec, apps, overlay, guard, SystemClock.elapsedRealtime(), ::isStopping).use { device ->
-            return TaskRunner(context.resources, spec, device, model, queue).run(initial) { frame ->
+            return AndroidTaskHost(context.resources, spec, device, model, queue).run(initial) { frame ->
                 mutableTask.value = frame
                 if (frame.steps != savedStep) {
                     // A checkpoint contains progress, never a replayable prompt or the user's response.

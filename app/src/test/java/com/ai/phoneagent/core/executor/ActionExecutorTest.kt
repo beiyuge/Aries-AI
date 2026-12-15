@@ -8,8 +8,10 @@ import com.ai.phoneagent.core.automation.DeviceAction
 import com.ai.phoneagent.core.automation.DispatchResult
 import com.ai.phoneagent.core.automation.ScreenMode
 import com.ai.phoneagent.core.automation.ScreenObservation
+import com.ai.phoneagent.core.automation.ScreenPoint
 import com.ai.phoneagent.core.automation.ScreenSnapshot
 import com.ai.phoneagent.core.automation.ScreenTarget
+import com.ai.phoneagent.core.automation.SwipePlan
 import com.ai.phoneagent.core.config.AgentConfiguration
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -28,7 +30,7 @@ class ActionExecutorTest {
     private val screen = ScreenObservation(
         1, null, null, 360, 800, ScreenTarget(1, "test.clock", inputFocused = true),
     )
-    private val tap = DeviceAction("tap", mapOf("element" to "500,250"))
+    private val tap = DeviceAction("tap", mapOf("element" to "500,250"), point = ScreenPoint(180, 200))
 
     @Test fun staleApprovalAndWrongDisplayNeverReachAndroid() = runBlocking {
         assertEquals(DispatchResult.STALE, executor.execute(tap, screen, 0) { false })
@@ -48,6 +50,9 @@ class ActionExecutorTest {
         for (value in listOf("bad", "0,1,2", "nan,2", "-1,500", "1001,200", "1% , 0")) {
             assertEquals(value, DispatchResult.INVALID_ARGUMENT, dispatch(mapOf("element" to value)))
         }
+        assertEquals(DispatchResult.INVALID_ARGUMENT, dispatch(mapOf("element" to "500,250")))
+        val outOfRange = tap.copy(point = ScreenPoint(360, 799))
+        assertEquals(DispatchResult.INVALID_ARGUMENT, executor.execute(outOfRange, screen, 0) { true })
         assertEquals(DispatchResult.UNSUPPORTED, executor.execute(DeviceAction("unknown"), screen, 0) { true })
     }
 
@@ -65,14 +70,18 @@ class ActionExecutorTest {
     }
 
     @Test fun longPressAndSwipeClampTheLastPixelAndRespectDuration() = runBlocking {
-        val press = DeviceAction("longpress", mapOf("element" to "1000,1000"))
+        val press = DeviceAction("longpress", mapOf("element" to "1000,1000"), point = ScreenPoint(359, 799))
         coEvery { service.clickAwait(359f, 799f, config.longPressDurationMs) } returns true
         assertEquals(DispatchResult.DISPATCHED, executor.execute(press, screen, 0) { true })
-        val swipe = DeviceAction("swipe", mapOf("start" to "1000,1000", "end" to "0,0", "duration" to "2s"))
+        val plan = SwipePlan(359, 799, 0, 0, 2000)
+        val swipe = DeviceAction("swipe", swipe = plan)
         coEvery { service.swipeAwait(359f, 799f, 0f, 0f, 2000L) } returns true
         assertEquals(DispatchResult.DISPATCHED, executor.execute(swipe, screen, 0) { true })
-        val excessive = swipe.copy(fields = swipe.fields + ("duration" to "5001ms"))
+        val excessive = swipe.copy(swipe = plan.copy(durationMs = 5001))
         assertEquals(DispatchResult.INVALID_ARGUMENT, executor.execute(excessive, screen, 0) { true })
+        for (invalid in listOf(null, plan.copy(startX = 360), plan.copy(endY = -1))) {
+            assertEquals(DispatchResult.INVALID_ARGUMENT, executor.execute(swipe.copy(swipe = invalid), screen, 0) { true })
+        }
         coVerify(exactly = 1) { service.swipeAwait(any(), any(), any(), any(), any()) }
     }
 
@@ -80,7 +89,7 @@ class ActionExecutorTest {
         val action = DeviceAction("type", mapOf("text" to "07:30", "id" to "2"))
         val blurred = screen.copy(target = screen.target!!.copy(inputFocused = false))
         assertEquals(DispatchResult.FOCUS_REQUIRED, executor.execute(action, blurred, 0) { true })
-        every { service.setVerifiedAutomationText(0, "07:30", action.fields, 360, 800, "test.clock", any()) } returns null
+        every { service.setVerifiedAutomationText(0, "07:30", action, 360, 800, "test.clock", any()) } returns null
         assertEquals(DispatchResult.FOCUS_REQUIRED, executor.execute(action, screen, 0) { true })
         verify(exactly = 1) { service.setVerifiedAutomationText(any(), any(), any(), any(), any(), any(), any()) }
     }

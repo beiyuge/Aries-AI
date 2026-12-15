@@ -1,7 +1,10 @@
 //! A deterministic, run-scoped state machine. The host performs one effect at a time.
 //! No Android objects, threads, file handles or image buffers enter the reducer.
+pub mod handoff;
 mod recovery;
+pub mod runtime;
 mod tools;
+use aries_core::gesture::{Pixel, Swipe, point};
 use aries_core::{Action, Config, Dispatch, Effect, Event, Level, Observation, Prompt, Terminal};
 use aries_model::{History, parse, valid_point, wait_ms};
 use aries_policy::Decision;
@@ -191,16 +194,10 @@ impl Agent {
                 retryable,
                 retry_after_ms,
             } if matches!(self.last, Some(Effect::Request { .. })) => {
-                if !retryable || self.retries >= self.config.max_model_retries {
-                    return failed("模型请求失败，已停止");
+                match self.retry_delay(retryable, retry_after_ms) {
+                    Some(delay) => self.request(delay),
+                    None => failed("模型请求失败，已停止"),
                 }
-                let delay = retry_after_ms.unwrap_or_else(|| {
-                    self.config
-                        .retry_delay_ms
-                        .saturating_mul(1 << self.retries.min(6))
-                });
-                self.retries += 1;
-                self.request(delay)
             }
             Event::Resolved { package } if matches!(self.last, Some(Effect::Resolve { .. })) => {
                 if package.is_empty() {
@@ -211,9 +208,12 @@ impl Agent {
                 self.authorize(action)
             }
             Event::Executed { result } => {
-                let Some(Effect::Dispatch { action, .. }) = self.last.take() else {
+                let Some(Effect::Dispatch { action, swipe, .. }) = self.last.take() else {
                     return failed("没有等待结果的操作，已停止");
                 };
+                if result == Dispatch::Scrolled && swipe.and_then(|plan| plan.scroll).is_none() {
+                    return failed("无效的滚动回执");
+                }
                 self.executed(action, result)
             }
             Event::Answer { accepted, text } if matches!(self.last, Some(Effect::Ask { .. })) => {
@@ -367,6 +367,19 @@ impl Agent {
         )
     }
 
+    fn retry_delay(&mut self, retryable: bool, retry_after_ms: Option<u64>) -> Option<u64> {
+        if !retryable || self.retries >= self.config.max_model_retries {
+            return None;
+        }
+        let delay = retry_after_ms.unwrap_or_else(|| {
+            self.config
+                .retry_delay_ms
+                .saturating_mul(1 << self.retries.min(6))
+        });
+        self.retries += 1;
+        Some(delay)
+    }
+
     fn request(&mut self, delay_ms: u64) -> Effect {
         self.recovery.frame_ready();
         let c = &self.config;
@@ -387,7 +400,7 @@ impl Agent {
 
     fn reply(&mut self, text: &str) -> Effect {
         self.retries = 0;
-        let a = match parse(text, self.config.require_description) {
+        let mut a = match parse(text, self.config.require_description) {
             Ok(a) => a,
             Err(e) => {
                 if self.parse_repairs >= self.config.max_parse_repairs {
@@ -405,6 +418,12 @@ impl Agent {
         {
             self.history
                 .remember(input.content.clone(), text, &self.config);
+        }
+        // A model may echo the selected surface but can never redirect an in-flight action.
+        if let Some(value) = a.fields.remove("background")
+            && value.parse::<bool>().ok() != Some(self.config.isolated)
+        {
+            return self.repair("本次任务的执行屏幕已固定，不能切换前后台");
         }
         if a.name == "finish" {
             return done(
@@ -540,7 +559,24 @@ impl Agent {
         if self.steps >= self.config.max_steps {
             return failed("达到最大步数限制");
         }
+        let swipe = if a.name == "swipe" {
+            match Swipe::plan(&a, self.observation.width, self.observation.height) {
+                Ok(plan) => Some(plan),
+                Err(message) => return self.repair(message),
+            }
+        } else {
+            None
+        };
+        let point = match a.fields.get("element") {
+            Some(raw) => match Pixel::plan(raw, self.observation.width, self.observation.height) {
+                Ok(p) => Some(p),
+                Err(message) => return self.repair(message),
+            },
+            None => None,
+        };
         Effect::Dispatch {
+            point,
+            swipe,
             action: a,
             key: self.observation.key.clone(),
         }
@@ -585,11 +621,19 @@ impl Agent {
                 self.no_progress += 1;
                 self.observe(false)
             }
-            Dispatch::Dispatched => {
+            Dispatch::Scrolled | Dispatch::Dispatched => {
                 self.steps += 1;
                 self.repairs = 0;
                 self.recovery = Recovery::default();
                 self.capture = Capture::Ready;
+                if r == Dispatch::Scrolled {
+                    // A matching scroll delta is evidence of movement even when
+                    // a recycling list presents exactly the same accessibility tree.
+                    self.no_progress = 0;
+                    self.last_input = None;
+                    self.feedback = "列表已滚动，请检查新内容再决定下一步".into();
+                    return self.observe(false);
+                }
                 self.last_input = Some(DeviceInput {
                     action,
                     outcome: Outcome::AwaitingObservation {
@@ -650,10 +694,6 @@ fn same_input(left: &Action, right: &Action) -> bool {
     if left.name != right.name {
         return false;
     }
-    let point = |s: &str| {
-        let (x, y) = s.split_once(',')?;
-        Some((x.trim().parse::<f32>().ok()?, y.trim().parse::<f32>().ok()?))
-    };
     // Compare the input itself, independent of labels, target hints and spelling.
     match left.name.as_str() {
         "launch" => left.field("package") == right.field("package"),
@@ -715,25 +755,7 @@ fn validate(a: &Action, o: &Observation) -> Result<(), &'static str> {
             }
         }
         "swipe" => {
-            if let Some(duration) = a.fields.get("duration") {
-                let d = duration.trim();
-                let ms = if let Some(s) = d.strip_suffix("ms") {
-                    s.trim().parse::<u64>().ok()
-                } else if let Some(s) = d.strip_suffix('s') {
-                    s.trim()
-                        .parse::<u64>()
-                        .ok()
-                        .and_then(|n| n.checked_mul(1000))
-                } else {
-                    d.parse::<u64>().ok()
-                };
-                if !matches!(ms, Some(1..=5000)) {
-                    return Err("滑动时长无效");
-                }
-            }
-            if !valid_point(a.field("start")) || !valid_point(a.field("end")) {
-                return Err("滑动起点或终点无效");
-            }
+            Swipe::plan(a, o.width, o.height)?;
         }
         "type" => {
             if a.fields

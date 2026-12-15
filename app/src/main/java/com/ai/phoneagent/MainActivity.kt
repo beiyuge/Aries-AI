@@ -360,6 +360,7 @@ class MainActivity : AppCompatActivity() {
             val runId: String? = null,
             val thinkingDurationMs: Long? = null,
             val attachments: List<AttachmentInfo>? = null,
+            val automationBackground: Boolean? = null,
     )
 
     private data class Conversation(
@@ -378,7 +379,8 @@ class MainActivity : AppCompatActivity() {
                 messages.map { message ->
                     StoredMessageRecord(
                         runId = message.runId,
-                author = message.author,
+                        automationBackground = message.automationBackground,
+                        author = message.author,
                         content = message.content,
                         isUser = message.isUser,
                         thinkingDurationMs = message.thinkingDurationMs,
@@ -406,7 +408,8 @@ class MainActivity : AppCompatActivity() {
                 messages.map { message ->
                     UiMessage(
                         runId = message.runId,
-                author = message.author,
+                        automationBackground = message.automationBackground,
+                        author = message.author,
                         content = message.content,
                         isUser = message.isUser,
                         thinkingDurationMs = message.thinkingDurationMs,
@@ -430,10 +433,11 @@ class MainActivity : AppCompatActivity() {
             val messageIndex: Int,
     )
 
-        private data class PendingAutomationConfirmTarget(
-            val messageRef: AutomationMessageRef,
-            val instruction: String,
-        )
+    private data class PendingAutomationConfirmTarget(
+        val messageRef: AutomationMessageRef,
+        val instruction: String,
+        val background: Boolean?,
+    )
 
     private lateinit var onboardingOverlay: MainOnboardingOverlay
     private val drawerStateHolder = mutableStateOf<DrawerState?>(null)
@@ -1364,6 +1368,7 @@ class MainActivity : AppCompatActivity() {
             buildTranscriptAutomationUi(
                 messageRef = messageRef,
                 command = automationCommandText,
+                background = message.automationBackground,
                 logs = automationLogs,
                 hasConfirm = !confirmInstruction.isNullOrBlank(),
                 hasConfirmed = hasConfirmedMarker,
@@ -1402,6 +1407,7 @@ class MainActivity : AppCompatActivity() {
     private fun buildTranscriptAutomationUi(
         messageRef: AutomationMessageRef,
         command: String?,
+        background: Boolean?,
         logs: List<String>,
         hasConfirm: Boolean,
         hasConfirmed: Boolean,
@@ -1414,7 +1420,7 @@ class MainActivity : AppCompatActivity() {
         val isTerminatePending = isAutomationTerminatePending(messageRef)
         val readyStateForPendingCommand =
             if (!hasConfirm && !hasConfirmed && !hasRejected && !hasTerminalLog && logs.isEmpty()) {
-                resolveAutomationReadyState(command)
+                resolveAutomationReadyState(command, background)
             } else {
                 null
             }
@@ -1481,7 +1487,7 @@ class MainActivity : AppCompatActivity() {
             }
             else -> {
                 // 系统未就绪：显示"去开启"按钮引导用户开启权限
-                val readyState = readyStateForPendingCommand ?: resolveAutomationReadyState(command)
+                val readyState = readyStateForPendingCommand ?: resolveAutomationReadyState(command, background)
                 if (!readyState.ready) {
                     val btnLabel = if (DeviceCapabilities.read(this).shizukuReady) {
                         getString(R.string.automation_setup_enable_accessibility)
@@ -1506,7 +1512,12 @@ class MainActivity : AppCompatActivity() {
 
         return TranscriptAutomationUi(
             command = command,
-            status = status,
+            background = background,
+            status = when (background) {
+                true -> getString(R.string.automation_background_status, status)
+                false -> getString(R.string.automation_foreground_status, status)
+                null -> status
+            },
             logs = logs.toImmutableList(),
             actionLabel = actionLabel,
             actionEnabled = actionEnabled,
@@ -1563,13 +1574,13 @@ class MainActivity : AppCompatActivity() {
 
         val messageRef = AutomationMessageRef(item.conversationId, item.messageIndex)
         if (!automation.confirmInstruction.isNullOrBlank()) {
-            confirmAutomationFromHome(automation.confirmInstruction, messageRef)
+            confirmAutomationFromHome(automation.confirmInstruction, messageRef, automation.background)
             return
         }
 
         // 重试操作：重新执行上一次的自动化命令
         if (automation.retryInstruction != null) {
-            val readyState = resolveAutomationReadyState(automation.retryInstruction)
+            val readyState = resolveAutomationReadyState(automation.retryInstruction, automation.background)
             if (!readyState.ready) {
                 Toast.makeText(
                     this,
@@ -1583,6 +1594,7 @@ class MainActivity : AppCompatActivity() {
             openAutomation(AutomationViewModel.LaunchArgs(
                 runId = runId,
                 automationTask = automation.retryInstruction,
+                background = automation.background,
                 automationSource = AutomationInstructionRequest.Source.ADVANCED_AI.wireValue,
                 automationAutoStart = true,
 
@@ -1780,7 +1792,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun openAutomation(args: AutomationViewModel.LaunchArgs) {
         // Local actions stay on the current page and never open the screen-control UI.
-        if (args.automationAutoStart && AlarmRequest.parse(args.automationTask.orEmpty()) != null) {
+        if (args.automationAutoStart && args.background != true && AlarmRequest.parse(args.automationTask.orEmpty()) != null) {
             automationVm.consumeLaunchArgs(args)
             return
         }
@@ -1793,6 +1805,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun stripAutomationControlExtras(target: Intent) {
         target.removeExtra(AutomationViewModel.EXTRA_AUTOMATION_TASK)
+        target.removeExtra(AutomationViewModel.EXTRA_AUTOMATION_BACKGROUND)
         target.removeExtra(AutomationViewModel.EXTRA_AUTOMATION_SOURCE)
         target.removeExtra(AutomationViewModel.EXTRA_AUTOMATION_AUTO_START)
         target.removeExtra(AutomationViewModel.EXTRA_FORCE_TOP_ON_ENTRY)
@@ -2080,6 +2093,7 @@ class MainActivity : AppCompatActivity() {
         return PendingAutomationConfirmTarget(
             messageRef = AutomationMessageRef(targetConversation.id, targetIndex),
             instruction = instruction,
+            background = targetConversation.messages[targetIndex].automationBackground,
         )
     }
 
@@ -2109,7 +2123,7 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
-        if (!resolveAutomationReadyState(target.instruction).ready) {
+        if (!resolveAutomationReadyState(target.instruction, target.background).ready) {
             clearAutomationAutoConfirm()
             return
         }
@@ -2144,7 +2158,7 @@ class MainActivity : AppCompatActivity() {
                     return@launch
                 }
 
-                confirmAutomationFromHome(target.instruction, target.messageRef)
+                confirmAutomationFromHome(target.instruction, target.messageRef, target.background)
             }
 
         if (previousRef != null && previousRef != target.messageRef) {
@@ -2156,7 +2170,7 @@ class MainActivity : AppCompatActivity() {
     private fun shouldContinueAutomationAutoConfirm(target: PendingAutomationConfirmTarget): Boolean {
         if (!isHomeAutomationAutoConfirmEnabled(target.instruction)) return false
         if (automationAutoConfirmRef != target.messageRef) return false
-        if (!resolveAutomationReadyState(target.instruction).ready) return false
+        if (!resolveAutomationReadyState(target.instruction, target.background).ready) return false
 
         val conversation = conversations.firstOrNull { it.id == target.messageRef.conversationId } ?: return false
         if (conversation.id != activeConversation?.id) return false
@@ -2244,8 +2258,8 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun resolveAutomationReadyState(instruction: String): AutomationReadyState =
-        when (val plan = ExecutionPlan.resolve(instruction) { DeviceCapabilities.read(this) }) {
+    private fun resolveAutomationReadyState(instruction: String, background: Boolean?): AutomationReadyState =
+        when (val plan = ExecutionPlan.resolve(instruction, background) { DeviceCapabilities.read(this) }) {
             is ExecutionPlan.Unavailable -> AutomationReadyState(false, getString(plan.reason))
             else -> AutomationReadyState(true, "")
         }
@@ -3017,10 +3031,6 @@ class MainActivity : AppCompatActivity() {
         smoothScrollToBottom()
     }
 
-    private fun extractAutomationInstruction(rawAnswer: String): Pair<String, String?> {
-        return AutomationMessageParser.extractAutomationInstruction(rawAnswer)
-    }
-
     private fun extractAutomationConfirmInstruction(rawMessage: String): Pair<String, String?> {
         return AutomationMessageParser.extractAutomationConfirmInstruction(rawMessage)
     }
@@ -3401,44 +3411,45 @@ class MainActivity : AppCompatActivity() {
                             formatChatRequestFailure(lastError)
                         }
 
-
-
                 val parsedPersisted = parseStoredAiContent(finalContent)
-                val thinkingContent =
+                val handoff = com.ai.phoneagent.automation.chatHandoff(finalContent)
+                val answerContent = parsedPersisted.second.trim().ifBlank {
+                    when {
+                        handoff != null -> ""
+                        finalContent.contains("[[AUTO_EXECUTE:", ignoreCase = true) ->
+                            getString(R.string.automation_invalid_handoff)
+                        else -> stripAutomationMarker(finalContent).trim()
+                    }
+                }
+                // Only the card created below may contain runtime markers.
+                val thinkingContent = stripAutomationMarker(
                     synchronized(streamBufferLock) { reasoningSb.toString() }
                         .trim()
                         .ifBlank { parsedPersisted.first.orEmpty().trim() }
-                val answerContentRaw =
-                    parsedPersisted.second.trim().ifBlank { stripAutomationMarker(finalContent).trim() }
-                val (answerContent, markerInAnswer) =
-                        extractAutomationInstruction(answerContentRaw)
-                val automationInstruction =
-                        markerInAnswer ?: extractAutomationInstruction(finalContent).second
-
-                val persistContent =
-                        if (thinkingContent.isNotEmpty()) {
-                            "<think>${thinkingContent}</think>\n${answerContent}"
-                        } else if (answerContent.isNotEmpty()) {
-                            answerContent
-                        } else {
-                            finalContent
-                        }
-
-                val cc = conversations.firstOrNull { it.id == c.id } ?: return@launch
-                cc.messages.add(
-                    UiMessage(
-                        author = "Aries AI",
-                        content = persistContent,
-                        isUser = false,
-                        thinkingDurationMs = timeCostMs
-                    )
                 )
-                cc.updatedAt = System.currentTimeMillis()
-                if (activeConversation?.id == cc.id) replaceStreamingTranscriptWithConversation(cc)
-                persistConversations()
+                val persistContent = if (thinkingContent.isNotEmpty()) {
+                    "<think>${thinkingContent}</think>\n${answerContent}"
+                } else {
+                    answerContent
+                }
+                val cc = conversations.firstOrNull { it.id == c.id } ?: return@launch
+                if (persistContent.isNotBlank()) {
+                    cc.messages.add(
+                        UiMessage(
+                            author = "Aries AI",
+                            content = persistContent,
+                            isUser = false,
+                            thinkingDurationMs = timeCostMs
+                        )
+                    )
+                    cc.updatedAt = System.currentTimeMillis()
+                    if (activeConversation?.id == cc.id) replaceStreamingTranscriptWithConversation(cc)
+                    persistConversations()
+                }
 
-                if (!automationInstruction.isNullOrBlank()) {
-                    val readyState = resolveAutomationReadyState(automationInstruction)
+                if (handoff != null) {
+                    val automationInstruction = handoff.instruction
+                    val readyState = resolveAutomationReadyState(automationInstruction, handoff.background)
                     
                     // 如果权限未就绪，显示 Toast 提示
                     if (!readyState.ready) {
@@ -3461,6 +3472,7 @@ class MainActivity : AppCompatActivity() {
                         UiMessage(
                             author = "Aries AI",
                             content = commandMessage,
+                            automationBackground = handoff.background,
                             isUser = false
                         )
                     )
@@ -3512,8 +3524,9 @@ class MainActivity : AppCompatActivity() {
     private fun confirmAutomationFromHome(
         instruction: String,
         messageRef: AutomationMessageRef,
+        background: Boolean?,
     ) {
-        val readyState = resolveAutomationReadyState(instruction)
+        val readyState = resolveAutomationReadyState(instruction, background)
         if (!readyState.ready) {
             Toast.makeText(
                 this,
@@ -3534,6 +3547,7 @@ class MainActivity : AppCompatActivity() {
         openAutomation(AutomationViewModel.LaunchArgs(
             runId = runId,
             automationTask = instruction,
+            background = background,
             automationSource = AutomationInstructionRequest.Source.ADVANCED_AI.wireValue,
             automationAutoStart = true,
 

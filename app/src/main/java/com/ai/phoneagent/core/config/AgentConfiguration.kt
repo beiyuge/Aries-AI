@@ -35,7 +35,6 @@ internal data class AgentConfiguration(
     val maxContextTokens: Int = 20000,
     val maxHistoryTurns: Int = 6,
     val imageTokenEstimate: Int = 1500,
-    val scrollDurationMs: Long = 400L,
     val clickDurationMs: Long = 60L,
     val longPressDurationMs: Long = 520L,
     val doubleTapIntervalMs: Long = 90L,

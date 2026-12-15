@@ -152,6 +152,19 @@ class AutomationOverlay(private val notification: AutomationLiveNotification) {
         closing?.close()
     }
 
+    /** Android assigns the touch stream at DOWN. A swipe starting outside the
+     * panel needs no visibility change, even if it later crosses the panel. */
+    internal suspend fun <T> withSwipeStart(x: Int, y: Int, block: suspend () -> T): T {
+        val overlap = withContext(Dispatchers.Main.immediate) {
+            val view = panel?.root ?: return@withContext false
+            val location = IntArray(2)
+            view.getLocationOnScreen(location)
+            view.isShown && x in location[0] until location[0] + view.width &&
+                y in location[1] until location[1] + view.height
+        }
+        return if (overlap) withHidden(32L, block) else block()
+    }
+
     /** Nested gestures and screenshots share a hide lease. Never restore a subsequent run's window. */
     internal suspend fun <T> withHidden(settleMs: Long, block: suspend () -> T): T {
         var hidden: Panel? = null
@@ -206,7 +219,6 @@ class AutomationOverlay(private val notification: AutomationLiveNotification) {
         private var hidden = 0
 
         fun show(initial: TaskSnapshot, maxSteps: Int) {
-            if (initial.isolated) isolated = VirtualScreenPanel(root)
             message.movementMethod = ScrollingMovementMethod.getInstance()
             if (alarm != null) {
                 answer.inputType = InputType.TYPE_CLASS_NUMBER
@@ -224,6 +236,7 @@ class AutomationOverlay(private val notification: AutomationLiveNotification) {
             val previous = frame
             if (previous != null && next.sequence <= previous.sequence) return
             frame = next
+            if (next.isolated && isolated == null) isolated = VirtualScreenPanel(root)
             pending = false
             val asking = next.promptId != 0L
             val input = next.status == TaskStatus.WAITING_INPUT

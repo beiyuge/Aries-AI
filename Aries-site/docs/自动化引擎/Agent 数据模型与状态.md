@@ -4,9 +4,9 @@
 
 ## 从指令到任务
 
-1. `AutomationViewModel` 接收本次目标，读取确认档位。`ExecutionPlan.resolve` 优先识别明确的单次闹钟，其余指令才检查设备能力。
-2. `AutomationRuntime.reserve` 取得唯一的任务占用权。同时提交的第二条任务会收到忙碌提示。跨应用任务在启动时固定模型、驱动、配置和档位。
-3. `TaskRunner` 持有一个 `RustSession`。Android 发送事件，Rust 返回下一步需要执行的工作。暂停、等待答复和取消都通过同一条命令队列处理。
+1. `AutomationViewModel` 接收本次目标、可选的 `background` 参数和确认档位。`ExecutionPlan.resolve` 检查单次系统闹钟入口和设备能力。
+2. `AutomationRuntime.reserve` 取得唯一的任务占用权。同时提交的第二条任务会收到忙碌提示。模型、配置和档位在启动时固定。
+3. 一次 `NativeAgent.run` 调用持有一个 Rust 会话。`background` 缺失时先让模型选屏，随后只绑定这一块屏幕。`AndroidTaskHost` 为每次请求返回一个事件，接受暂停、答复和取消。
 4. 结果保存后销毁悬浮窗、关闭命令队列、释放设备。系统时钟的本地请求使用同一项任务占用权，通过 `AlarmPrompt` 收取一次时间答复。
 
 ## 界面读取哪些字段
@@ -14,7 +14,7 @@
 | 字段 | 含义 |
 |---|---|
 | `runId`、`goal`、`startedAt` | 标识本次任务、用户目标和启动时间。重试会得到新 ID。 |
-| `level`、`isolated` | 本次任务的确认档位、是否隔离显示。 |
+| `level`、`isolated` | 本次任务的确认档位、是否已选择虚拟屏。选屏前 `Turn.background` 为空，界面尚未启用虚拟屏预览。 |
 | `status`、`steps` | 当前阶段、执行步数。等待缺失画面和重新定位失效按钮不会增加步数。 |
 | `sequence` | 每次状态机返回结果时递增。即使步数相同，两次画面也可能对应不同指令。 |
 | `promptId` | 等待答复时标记具体问题。零表示当前没有可回答的问题。 |

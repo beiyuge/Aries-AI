@@ -16,6 +16,8 @@ fn screen(key: &str) -> Observation {
     Observation {
         key: key.into(),
         package: "sample.reader".into(),
+        width: 1080,
+        height: 2400,
         text: "文章列表".into(),
         targets: [
             ("1".into(), "详情".into()),

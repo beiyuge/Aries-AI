@@ -16,12 +16,13 @@ import com.ai.phoneagent.PhoneAgentAccessibilityService
 import com.ai.phoneagent.ShizukuBridge
 import com.ai.phoneagent.VirtualDisplayController
 import com.ai.phoneagent.core.automation.AndroidScreenDriver
+import com.ai.phoneagent.core.automation.DeviceAction
 import com.ai.phoneagent.core.automation.DispatchResult
 import com.ai.phoneagent.core.automation.ScreenMode
+import com.ai.phoneagent.core.automation.ScreenPoint
 import com.ai.phoneagent.core.cache.ScreenshotManager
 import com.ai.phoneagent.core.cache.ScreenshotOverlayGuard
 import com.ai.phoneagent.core.config.AgentConfiguration
-import com.ai.phoneagent.core.automation.DeviceAction
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -189,9 +190,7 @@ class ScreenDriverFixtureTest {
                 assertEquals(fixture, root.packageName.toString())
                 val button = root.findAccessibilityNodeInfosByText("Fixture button").single()
                 val bounds = Rect().also(button::getBoundsInScreen)
-                val x = (bounds.centerX() * 1000 / observation.width).coerceIn(0, 999)
-                val y = (bounds.centerY() * 1000 / observation.height).coerceIn(0, 999)
-                val action = DeviceAction("tap", mapOf("element" to "$x,$y"))
+                val action = DeviceAction("tap", point = ScreenPoint(bounds.centerX(), bounds.centerY()))
                 assertEquals(DispatchResult.DISPATCHED, driver.execute(action, observation) { true })
                 val result = withTimeoutOrNull(10_000) {
                     var label: CharSequence? = null

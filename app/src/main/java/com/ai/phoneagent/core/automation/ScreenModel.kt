@@ -66,6 +66,7 @@ data class ScreenSnapshot(
     val treeIdentity: String? = null,
     /** Includes every control, state and text except ticks of passive clock labels. */
     val actionIdentity: String? = treeIdentity,
+    val scrollRegions: List<ScrollRegion> = emptyList(),
 ) {
     fun element(id: Int): ScreenElement? =
             elements.getOrNull(id - 1)?.takeIf { it.id == id } ?: elements.firstOrNull { it.id == id }
@@ -102,14 +103,16 @@ fun buildScreenSnapshot(
     val (identity, actions) = walker.identities()
     if (items.isEmpty()) {
         return ScreenSnapshot(screenId, appLabel, "(没有可读的元素)", emptyList(), emptySet(), poorTree = true,
-            hidden = 0, protectedContent = protected, treeIdentity = identity, actionIdentity = actions)
+            hidden = 0, protectedContent = protected, treeIdentity = identity, actionIdentity = actions,
+            scrollRegions = walker.scrollRegions)
     }
     val keys = items.mapTo(mutableSetOf()) { it.observationKey() }
     val all = items.mapIndexed { i, item -> item.toElement(i + 1, previousKeys) }
     val (text, hidden, visible) = render(all, appLabel, packageName ?: "", screenWidth, screenHeight, keyboardShown, charBudget)
     val poorTree = items.size <= 4 || items.any { it.password }
     return ScreenSnapshot(screenId, appLabel, text, visible, keys, poorTree, hidden,
-        protectedContent = protected, treeIdentity = identity, actionIdentity = actions)
+        protectedContent = protected, treeIdentity = identity, actionIdentity = actions,
+        scrollRegions = walker.scrollRegions)
 }
 
 private val clockWithSeconds = Regex("""(?:[01]?\d|2[0-3])[:：][0-5]\d[:：][0-5]\d""")
@@ -139,6 +142,8 @@ private fun AccessibilityNodeInfo.passiveClock(insideControl: Boolean): Boolean 
 /** 走一遍无障碍树，折叠布局节点，保留文本/交互节点。 */
 private class TreeWalker(sensitiveWords: List<String>, bindActions: Boolean) {
     val items = mutableListOf<Item>()
+    val scrollRegions = mutableListOf<ScrollRegion>()
+    private val path = mutableListOf<Int>()
     private val sensitive = sensitiveWords.filter(String::isNotBlank)
     private val digest = if (bindActions) MessageDigest.getInstance("SHA-256") else null
     private val clockValues = mutableListOf<String>()
@@ -173,6 +178,7 @@ private class TreeWalker(sensitiveWords: List<String>, bindActions: Boolean) {
             })
         ) protectedContent = true
         val hash = digest ?: return
+        ScrollRegion.read(node, bounds, path)?.let(scrollRegions::add)
         fun add(value: String) {
             hash.update(value.length.toString().toByteArray())
             hash.update(':'.code.toByte())
@@ -212,6 +218,7 @@ private class TreeWalker(sensitiveWords: List<String>, bindActions: Boolean) {
             child.getBoundsInScreen(bounds)
             val text = nodeText(child)
             val interactive = insideControl || child.interactive()
+            path.add(i)
             inspect(child, bounds, text, interactive)
             if (child.isPassword || child.isClickable || child.isFocusable || child.isEditable || child.isLongClickable || text.isNotBlank()) {
                 items += Item(
@@ -231,6 +238,7 @@ private class TreeWalker(sensitiveWords: List<String>, bindActions: Boolean) {
                 )
             }
             walk(child, depth + 1, interactive)
+            path.removeAt(path.lastIndex)
         }
     }
 

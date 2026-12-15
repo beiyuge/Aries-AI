@@ -5,15 +5,18 @@ import com.ai.phoneagent.AutomationOverlay
 import com.ai.phoneagent.PhoneAgentAccessibilityService
 import com.ai.phoneagent.ShizukuBridge
 import com.ai.phoneagent.core.automation.AndroidScreenDriver
+import com.ai.phoneagent.core.automation.DeviceAction
 import com.ai.phoneagent.core.automation.DispatchResult
 import com.ai.phoneagent.core.automation.ScreenMode
 import com.ai.phoneagent.core.automation.ScreenObservation
+import com.ai.phoneagent.core.automation.ScreenPoint
+import com.ai.phoneagent.core.automation.SwipePlan
 import com.ai.phoneagent.core.cache.ScreenshotManager
 import com.ai.phoneagent.core.cache.ScreenshotOverlayGuard
-import com.ai.phoneagent.core.automation.DeviceAction
 import com.ai.phoneagent.core.tools.AppPackageManager
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
@@ -21,7 +24,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 
 internal interface TaskDevice : AutoCloseable {
-    suspend fun prepare(): Boolean
+    suspend fun prepare(background: Boolean): Boolean
     fun resolve(target: String): String
     suspend fun observe(image: Boolean): JsonObject
     suspend fun dispatch(effect: JsonObject): JsonObject
@@ -33,28 +36,38 @@ internal class AndroidTaskDevice(
     private val service: PhoneAgentAccessibilityService,
     private val spec: RunSpec,
     private val apps: AppPackageManager,
-    overlay: AutomationOverlay,
-    guard: ScreenshotOverlayGuard,
-    started: Long,
+    private val overlay: AutomationOverlay,
+    private val guard: ScreenshotOverlayGuard,
+    private val started: Long,
     private val isStopping: () -> Boolean,
 ) : TaskDevice {
-    private val driver = AndroidScreenDriver(
-        context, service, spec.config,
-        ScreenshotManager(guard),
-        overlay, spec.runId, started, {},
-    )
+    private lateinit var driver: AndroidScreenDriver
+    private var mode = spec.config.screenMode
+    private var prepared = false
     private var current: ScreenObservation? = null
     // The reducer can observe again after an approval. Keep the model's original
     // frame until dispatch so a changed visual target cannot inherit that approval.
     private var decision: ScreenObservation? = null
 
     private fun connected() = PhoneAgentAccessibilityService.instance === service &&
-        (spec.mode == ScreenMode.ACCESSIBILITY || ShizukuBridge.isShizukuAvailable())
+        (mode == ScreenMode.ACCESSIBILITY || ShizukuBridge.isShizukuAvailable())
 
-    override suspend fun prepare(): Boolean {
-        if (!connected()) return false
+    override suspend fun prepare(background: Boolean): Boolean {
+        if (::driver.isInitialized) {
+            // Resume can revisit preparation, but a task cannot migrate to another display.
+            if ((mode == ScreenMode.VIRTUAL) != background) return false
+            if (prepared) return connected()
+            driver.close()
+        }
+        mode = if (background) ScreenMode.VIRTUAL else spec.config.screenMode
+        if ((mode == ScreenMode.VIRTUAL) != background || !connected()) return false
+        driver = AndroidScreenDriver(
+            context, service, spec.config.copy(screenMode = mode), ScreenshotManager(guard),
+            overlay, spec.runId, started, {},
+        )
         apps.initializeCache(context)
-        return driver.prepare()
+        prepared = driver.prepare()
+        return prepared
     }
 
     override fun resolve(target: String): String {
@@ -66,14 +79,14 @@ internal class AndroidTaskDevice(
     override fun image() = current?.image
 
     override suspend fun observe(image: Boolean): JsonObject {
-        if (!connected()) throw TaskDeviceUnavailable()
+        if (!prepared || !connected()) throw TaskDeviceUnavailable(mode)
         val o = driver.observeTarget(image, current?.target.takeIf { image })
         if (decision?.bindingKey != o.bindingKey) decision = o
         current = o
         val screen = o.snapshot
         val sensitive = screen?.protectedContent == true
         val host = o.target?.packageName == context.packageName
-        val noTarget = if (spec.mode == ScreenMode.VIRTUAL && o.target == null) "no-virtual-target" else ""
+        val noTarget = if (mode == ScreenMode.VIRTUAL && o.target == null) "no-virtual-target" else ""
         return buildJsonObject {
             put("type", "observed")
             put("observation", buildJsonObject {
@@ -102,8 +115,12 @@ internal class AndroidTaskDevice(
         val a = effect.getValue("action").jsonObject
         val name = a.string("name")
         val fields = a.getValue("fields").jsonObject.mapValues { it.value.jsonPrimitive.content }
-        val action = DeviceAction(name, fields)
-        if (!connected() || isStopping()) return dispatchEvent("DENIED")
+        val swipe = effect["swipe"]?.let { Json.decodeFromJsonElement(SwipePlan.serializer(), it) }
+        if ((name == "swipe") != (swipe != null)) return dispatchEvent("INVALID_ARGUMENT")
+        val point = effect["point"]?.let { Json.decodeFromJsonElement(ScreenPoint.serializer(), it) }
+        if (("element" in fields) != (point != null)) return dispatchEvent("INVALID_ARGUMENT")
+        val action = DeviceAction(name, fields, swipe, point)
+        if (!prepared || !connected() || isStopping()) return dispatchEvent("DENIED")
         val expected = effect.string("key")
         val original = decision
         val previous = current
@@ -123,10 +140,11 @@ internal class AndroidTaskDevice(
                 if (previous.snapshot?.element(id) == null) return dispatchEvent("TARGET_NOT_FOUND")
             }
             if (!original.matchesAction(previous, action)) return dispatchEvent("STALE")
-            val fresh = driver.observeTarget(previous.image != null, previous.target)
+            val needsImage = mode == ScreenMode.VIRTUAL || (previous.image != null && !original.canBindScroll(action))
+            val fresh = driver.observeTarget(needsImage, previous.target)
             if (fresh.snapshot?.protectedContent == true) return dispatchEvent("DENIED")
             if (fresh.target == null || !original.matchesAction(fresh, action)) return dispatchEvent("STALE")
-            if (spec.mode == ScreenMode.VIRTUAL && fresh.image == null) return dispatchEvent("STALE")
+            if (mode == ScreenMode.VIRTUAL && fresh.image == null) return dispatchEvent("STALE")
             if (name == "type" && !fresh.target.inputFocused) return dispatchEvent("FOCUS_REQUIRED")
             fresh
         }
@@ -142,7 +160,8 @@ internal class AndroidTaskDevice(
     override fun close() {
         current = null
         decision = null
-        driver.close()
+        if (::driver.isInitialized) driver.close()
+        prepared = false
     }
 
     private companion object {

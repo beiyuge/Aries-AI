@@ -2,22 +2,38 @@ package com.ai.phoneagent.automation
 
 import androidx.annotation.Keep
 import com.ai.phoneagent.core.config.AgentConfiguration
+import com.ai.phoneagent.core.automation.ScreenMode
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.int
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.long
 import kotlinx.serialization.json.put
 
 @Keep
 internal object NativeAgent {
     init { System.loadLibrary("aries_android") }
+    external fun chatHandoff(answer: String): String?
     external fun canUseCountdown(instruction: String): Boolean
-    external fun open(config: String): Long
-    external fun step(handle: Long, event: String): String?
-    external fun close(handle: Long)
+    external fun run(config: String, port: NativePort): String?
+}
+
+/** Synchronous on a single I/O worker. JNI never holds a JVM reference after run returns. */
+@Keep
+internal fun interface NativePort {
+    @Keep fun exchange(turn: String): String
+}
+
+@Serializable
+internal data class ChatHandoff(val instruction: String, val background: Boolean?)
+
+internal fun chatHandoff(answer: String): ChatHandoff? {
+    if (!answer.contains("[[AUTO_EXECUTE:", ignoreCase = true)) return null
+    return try {
+        NativeAgent.chatHandoff(answer)?.let { Json.decodeFromString<ChatHandoff>(it) }
+    } catch (_: LinkageError) {
+        null
+    }
 }
 
 internal fun canUseCountdown(instruction: String): Boolean = try {
@@ -39,17 +55,18 @@ internal class RunSpec(
     val local: Boolean,
     val enforceDescription: Boolean,
     val mirrorToChat: Boolean,
+    val background: Boolean? = null,
 ) {
     val config = if (level == AutomationLevel.FULL) {
         config.copy(sensitiveKeywords = AgentConfiguration.credentials)
     } else config
-    val mode = config.screenMode
 
-    fun configJson(launch: String) = buildJsonObject {
+    fun configJson() = buildJsonObject {
         put("runId", runId)
         put("goal", goal)
-        put("launch", launch)
-        put("isolated", config.isolated)
+        background?.let { put("background", it) }
+        put("backgroundAvailable", config.screenMode != ScreenMode.ACCESSIBILITY)
+        put("idleTimeoutMs", config.idleTimeoutMs)
         put("level", level.name)
         put("cloud", !local)
         put("requireDescription", enforceDescription)
@@ -65,27 +82,3 @@ internal class RunSpec(
 
 internal fun signal(type: String) = buildJsonObject { put("type", type) }
 internal fun JsonObject.string(key: String): String = getValue(key).jsonPrimitive.content
-
-/** One handle belongs to one serial event consumer. There is no cross-run JNI callback. */
-internal class RustSession(private val spec: RunSpec, launch: String) : AutoCloseable {
-    private val handle = NativeAgent.open(spec.configJson(launch).toString()).also { check(it != 0L) }
-    var steps = 0
-        private set
-    var sequence = 0L
-        private set
-
-    fun next(event: JsonObject): JsonObject {
-        val request = buildJsonObject {
-            put("runId", spec.runId)
-            put("sequence", ++sequence)
-            put("event", event)
-        }
-        val raw = checkNotNull(NativeAgent.step(handle, request.toString()))
-        val response = Json.parseToJsonElement(raw).jsonObject
-        check(response.string("runId") == spec.runId && response.getValue("sequence").jsonPrimitive.long == sequence)
-        steps = response.getValue("steps").jsonPrimitive.int
-        return response.getValue("effect").jsonObject
-    }
-
-    override fun close() = NativeAgent.close(handle)
-}

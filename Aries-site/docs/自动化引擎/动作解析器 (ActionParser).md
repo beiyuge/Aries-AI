@@ -2,6 +2,12 @@
 
 模型一次只返回一个请求。`rust/crates/aries-model/src/lib.rs` 中的 `parse` 把文本转换为 `aries_core::Action`。Android 仅接收通过能力、参数、目标和策略检查的设备动作。
 
+## 执行前选屏
+
+聊天模型可在最终回复末尾单独输出 `[[AUTO_EXECUTE:{"instruction":"打开日历","background":true}]]`。Rust 只接受这两个字段，`background` 必须为布尔值。缺少参数的旧式纯文本标记仍可启动选屏请求。
+
+直接提交的界面任务通过 `aries-model/src/route.rs` 先请求选屏。只接受 `Start` 或 `Launch`，例如 `do(action="Start",background=false)`。明确目标应用时可用 `do(action="Launch",app="日历",background=true)`。选屏时不给模型看屏幕。运行中再次传入不同的 `background` 会触发修正，不会把操作发到另一块屏幕。
+
 ## 返回格式
 
 下面是三轮独立的模型回复。第一轮请求启动时钟，第二轮使用这一轮观察到的按钮编号，第三轮报告结果。
@@ -25,7 +31,8 @@ finish(message="已看到闹钟列表")
 | `Launch` | `app` 或 `package` 二选一。Android 解析可启动的唯一应用，再交给策略检查。 |
 | `Tap` | 优先使用当前界面提供的 `id`。也可用 `element=[x,y]`，不能同时指定两者。 |
 | `LongPress`、`DoubleTap` | 使用 `element=[x,y]`。双击第二次输入前会复查目标。 |
-| `Swipe` | 提供 `start=[x,y]` 和 `end=[x,y]`，可选 `duration="400ms"`，有效范围 1 至 5000 毫秒。 |
+| `Scroll` | `direction="down"` 浏览下方内容，手指向上滑。`direction="up"` 相反。方向不能与坐标混用。 |
+| `Swipe` | 提供 `start=[x,y]` 和 `end=[x,y]`，可选 `duration="400ms"` 或 `duration="0.4s"`，有效范围 1 至 5000 毫秒。 |
 | `Type` | 提供 `text`。先点击目标输入框，确保实际焦点与预期相符。 |
 | `Back`、`Home` | 在当前驱动绑定的显示屏上返回或回到桌面。 |
 | `Wait` | 可用 `duration="1s"` 或 `duration="500ms"` 指明单位。等待可取消。 |

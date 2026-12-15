@@ -37,6 +37,17 @@
     <string name="automation_engine_open_task">查看当前任务</string>
     <string name="automation_engine_busy">当前有任务在执行，请先停止再重试</string>
     <string name="automation_engine_action_needed">等待你处理，点按打开任务</string>
+    <string name="automation_background_status">后台 · %1$s</string>
+    <string name="automation_foreground_status">前台 · %1$s</string>
+    <string name="automation_invalid_handoff">模型返回的自动化指令格式无效，任务未启动</string>
+    <string name="automation_target_foreground">在主屏执行</string>
+    <string name="automation_target_background">在后台虚拟屏执行</string>
+    <string name="automation_engine_log_route">正在选择前台或后台</string>
+    <string name="automation_engine_log_foreground">正在连接主屏</string>
+    <string name="automation_engine_log_background">正在连接后台虚拟屏</string>
+    <string name="automation_engine_log_swipe">正在检查滑动区域</string>
+    <string name="automation_engine_log_scrolled">已检测到滚动，正在读取新内容</string>
+    <string name="automation_engine_log_verify">操作已发出，正在检查结果</string>
     <string name="automation_engine_log_image">正在补充截图</string>
     <string name="automation_engine_log_read">正在读取界面</string>
     <string name="automation_engine_log_model">正在分析下一步</string>

@@ -41,21 +41,27 @@ class ExecutionPlanTest {
         assertTrue(plan("查看闹钟", connecting) is ExecutionPlan.Screen)
     }
 
-    @Test fun explicitIsolationNeverFallsBackToMainDisplay() {
-        for (goal in listOf("请在后台打开时钟", "后台执行任务", "使用虚拟屏幕打开地图", "不要占用主屏，查看天气")) {
-            val denied = ready.copy(shizukuPermissionGranted = false)
-            assertEquals(ExecutionPlan.Unavailable(R.string.automation_isolation_unavailable), plan(goal, denied))
-            assertEquals(ScreenMode.VIRTUAL, (plan(goal, ready) as ExecutionPlan.Screen).config.screenMode)
+    @Test fun onlyAnExplicitParameterCanSelectTheBackground() {
+        val denied = ready.copy(shizukuPermissionGranted = false)
+        for (goal in listOf("后台执行任务", "在后台打开地图", "打开后台管理", "打开天气")) {
+            assertEquals(ExecutionPlan.Unavailable(R.string.automation_isolation_unavailable),
+                ExecutionPlan.resolve(goal, true) { denied })
+            for (flag in listOf(null, false)) {
+                val route = ExecutionPlan.resolve(goal, flag) { denied } as ExecutionPlan.Screen
+                assertEquals(ScreenMode.ACCESSIBILITY, route.config.screenMode)
+            }
         }
+        assertTrue(ExecutionPlan.resolve("定个闹钟", true) { denied } is ExecutionPlan.Unavailable)
     }
 
-    @Test fun enginesShareTheSameGoalAndRustOnlyReceivesTheIsolationConstraint() {
-        for (goal in listOf("打开时钟", "在后台打开时钟")) {
-            val route = plan(goal, ready) as ExecutionPlan.Screen
-            val spec = RunSpec("id", goal, route.config, AutomationLevel.BALANCED, "", "", "", true, false, false)
-            val json = spec.configJson("")
-            assertFalse(json.containsKey("mode"))
-            assertEquals(route.config.isolated.toString(), json["isolated"].toString())
+    @Test fun missingBackgroundIsDistinctFromExplicitForeground() {
+        val route = plan("在后台打开时钟", ready) as ExecutionPlan.Screen
+        for (flag in listOf(null, false, true)) {
+            val spec = RunSpec("id", "测试", route.config, AutomationLevel.BALANCED, "private", "", "", true, false, false, flag)
+            val json = spec.configJson()
+            assertFalse(json.containsKey("mode") || json.containsKey("isolated") || json.toString().contains("private"))
+            assertEquals(flag?.toString(), json["background"]?.toString())
+            assertEquals("true", json["backgroundAvailable"].toString())
         }
     }
 }

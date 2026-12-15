@@ -198,19 +198,6 @@ pub fn read(obs: &Observation, level: Level, cloud: bool, consented: bool) -> De
     Decision::Allow
 }
 
-fn browsing_scroll(a: &Action) -> bool {
-    fn point(s: &str) -> Option<(f32, f32)> {
-        let (x, y) = s.split_once(',')?;
-        Some((x.trim().parse().ok()?, y.trim().parse().ok()?))
-    }
-    match (point(a.field("start")), point(a.field("end"))) {
-        (Some((sx, sy)), Some((ex, ey))) => {
-            (sy - ey).abs() >= 80. && (sx - ex).abs() < (sy - ey).abs() / 2.
-        }
-        _ => false,
-    }
-}
-
 // A "Clock" label in a third-party app or an alarm time/switch never
 // establishes navigation. Match just the tabs of known system clock apps.
 fn clock_tab(package: &str, target: &str, details: &str) -> bool {
@@ -302,7 +289,11 @@ pub fn action(a: &Action, obs: &Observation, level: Level, visited: bool) -> Dec
     if level == Level::Full {
         return Decision::Allow;
     }
-    if matches!(a.name.as_str(), "back" | "home") || (a.name == "swipe" && browsing_scroll(a)) {
+    if matches!(a.name.as_str(), "back" | "home")
+        || (a.name == "swipe"
+            && aries_core::gesture::Swipe::plan(a, obs.width, obs.height)
+                .is_ok_and(|p| p.scroll.is_some()))
+    {
         return Decision::Allow;
     }
     let target = obs

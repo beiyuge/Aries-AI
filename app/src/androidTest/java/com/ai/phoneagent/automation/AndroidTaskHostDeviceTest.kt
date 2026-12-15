@@ -6,6 +6,9 @@ import com.ai.phoneagent.R
 import com.ai.phoneagent.PhoneAgentAccessibilityService
 import com.ai.phoneagent.core.automation.AutomationModel
 import com.ai.phoneagent.core.automation.ScreenMode
+import com.ai.phoneagent.core.automation.ScrollDirection
+import com.ai.phoneagent.core.automation.SwipePlan
+import kotlinx.serialization.json.Json
 import com.ai.phoneagent.core.automation.TaskSnapshot
 import com.ai.phoneagent.core.automation.TaskStatus
 import com.ai.phoneagent.core.config.AgentConfiguration
@@ -25,7 +28,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
-class TaskRunnerDeviceTest {
+class AndroidTaskHostDeviceTest {
     private val strings = InstrumentationRegistry.getInstrumentation().targetContext.resources
 
     private class Device : TaskDevice {
@@ -35,7 +38,12 @@ class TaskRunnerDeviceTest {
         var closed = false
         var result = "DISPATCHED"
         var dispatchFailure: Exception? = null
-        override suspend fun prepare() = true
+        var surface: Boolean? = null
+        override suspend fun prepare(background: Boolean): Boolean {
+            check(surface == null || surface == background)
+            surface = background
+            return true
+        }
         override fun resolve(target: String) = ""
         override suspend fun observe(image: Boolean) = buildJsonObject {
             reads++
@@ -45,6 +53,8 @@ class TaskRunnerDeviceTest {
                 put("package", "example.fixture")
                 put("text", "private-page-text")
                 put("key", "frame-$sent")
+                put("width", 1080)
+                put("height", 2400)
                 put("hasImage", image)
                 put("targets", buildJsonObject {
                     put("1", "详情")
@@ -66,7 +76,7 @@ class TaskRunnerDeviceTest {
     private fun spec(mode: ScreenMode, idle: Long = 180_000L, level: AutomationLevel = AutomationLevel.BALANCED) = RunSpec(
         "jni-fixture", "测试任务", AgentConfiguration(
             screenMode = mode, idleTimeoutMs = idle,
-        ), level, "", "", "offline-script", false, false, false,
+        ), level, "", "", "offline-script", false, false, false, background = mode == ScreenMode.VIRTUAL,
     )
     private val initial = TaskSnapshot("jni-fixture", "测试任务", 1L)
 
@@ -78,7 +88,7 @@ class TaskRunnerDeviceTest {
             if (++decisions == 1) "do(action=Tap,id=2)" else "finish(message=提交完成)"
         }
         val result = withTimeout(30_000) {
-            TaskRunner(strings, spec, device, model, Channel(4)).run(initial.copy(level = "FULL")) {
+            AndroidTaskHost(strings, spec, device, model, Channel(4)).run(initial.copy(level = "FULL")) {
                 assertEquals(it.message, 0L, it.promptId)
                 assertEquals(TaskStatus.RUNNING, it.status)
             }
@@ -117,7 +127,7 @@ class TaskRunnerDeviceTest {
             val frames = mutableListOf<TaskSnapshot>()
             val terminal = withTimeout(30_000) {
                 device.use {
-                    TaskRunner(strings, spec(mode), it, model, controls).run(initial) { frame ->
+                    AndroidTaskHost(strings, spec(mode), it, model, controls).run(initial) { frame ->
                         frames += frame
                         assertFalse(device.closed)
                         when (frame.status) {
@@ -148,7 +158,7 @@ class TaskRunnerDeviceTest {
         val controls = Channel<ControlEvent>(4)
         var calls = 0
         val task = withTimeout(15_000) {
-            TaskRunner(strings, spec(ScreenMode.VIRTUAL), device, AutomationModel { messages ->
+            AndroidTaskHost(strings, spec(ScreenMode.VIRTUAL), device, AutomationModel { messages ->
                 if (++calls == 1) "do(action=call_api,name=get_page_info)" else {
                     assertTrue(messages.last().content.toString().contains("get_page_info 返回：example.fixture"))
                     "finish(message=done)"
@@ -171,7 +181,7 @@ class TaskRunnerDeviceTest {
         val device = Device().also { it.result = "OUTCOME_UNKNOWN" }
         val controls = Channel<ControlEvent>(4)
         val task = withTimeout(10_000) {
-            TaskRunner(strings, spec(ScreenMode.ACCESSIBILITY), device, AutomationModel { "do(action=Tap,id=1)" }, controls)
+            AndroidTaskHost(strings, spec(ScreenMode.ACCESSIBILITY), device, AutomationModel { "do(action=Tap,id=1)" }, controls)
                 .run(initial) {
                     if (it.status == TaskStatus.VERIFY) {
                         assertEquals(2, device.reads)
@@ -193,7 +203,7 @@ class TaskRunnerDeviceTest {
             }
         }
         val task = withTimeout(10_000) {
-            TaskRunner(strings, spec(ScreenMode.ACCESSIBILITY), device, model, Channel(4)).run(initial) {}
+            AndroidTaskHost(strings, spec(ScreenMode.ACCESSIBILITY), device, model, Channel(4)).run(initial) {}
         }
         assertEquals(2, calls)
         assertEquals(2, device.reads)
@@ -208,7 +218,7 @@ class TaskRunnerDeviceTest {
             val controls = Channel<ControlEvent>(4)
             var verified = false
             val result = withTimeout(10_000) {
-                TaskRunner(strings, spec(ScreenMode.ACCESSIBILITY), device, AutomationModel { "do(action=Tap,id=1)" }, controls)
+                AndroidTaskHost(strings, spec(ScreenMode.ACCESSIBILITY), device, AutomationModel { "do(action=Tap,id=1)" }, controls)
                     .run(initial) { frame ->
                         if (frame.status == TaskStatus.VERIFY) {
                             verified = true
@@ -240,7 +250,7 @@ class TaskRunnerDeviceTest {
             "finish(message=done)"
         }
         val task = withTimeout(10_000) {
-            TaskRunner(strings, spec(ScreenMode.ACCESSIBILITY), device, model, controls).run(initial) {
+            AndroidTaskHost(strings, spec(ScreenMode.ACCESSIBILITY), device, model, controls).run(initial) {
                 if (it.status == TaskStatus.PAUSED) {
                     assertTrue(cancelled)
                     controls.trySend(ControlEvent("resume"))
@@ -253,10 +263,66 @@ class TaskRunnerDeviceTest {
 
     @Test fun waitRespectsIdleDeadline(): Unit = runBlocking {
         val task = withTimeout(5000) {
-            TaskRunner(strings, spec(ScreenMode.ACCESSIBILITY, 400), Device(),
+            AndroidTaskHost(strings, spec(ScreenMode.ACCESSIBILITY, 400), Device(),
                 AutomationModel { "do(action=wait,duration=60s)" }, Channel(4)).run(initial) {}
         }
         assertEquals(TaskStatus.STOP, task.status)
+    }
+
+    @Test fun rustPlansAPixelSwipeAndAcceptsAConfirmedScrollWithAnUnchangedTree(): Unit = runBlocking {
+        val base = Device()
+        var count = 0
+        val device = object : TaskDevice by base {
+            override suspend fun dispatch(effect: JsonObject): JsonObject {
+                val swipe = Json.decodeFromJsonElement(SwipePlan.serializer(), effect.getValue("swipe"))
+                assertEquals(SwipePlan(540,1824,540,624,400,ScrollDirection.DOWN), swipe)
+                count++
+                return dispatchEvent("SCROLLED")
+            }
+        }
+        var calls = 0
+        val model = AutomationModel {
+            if (++calls <= 2) "do(action=Scroll,direction=down)" else "finish(message=done)"
+        }
+        val result = withTimeout(10_000) {
+            AndroidTaskHost(strings,spec(ScreenMode.ACCESSIBILITY),device,model,Channel(4)).run(initial) {
+                assertEquals(TaskStatus.RUNNING, it.status)
+            }
+        }
+        assertEquals(TaskStatus.MODEL_REPORTED_COMPLETE, result.status)
+        assertEquals(2, count)
+        assertEquals(2, result.steps)
+        assertEquals(3, base.reads)
+    }
+
+    @Test fun chatAndDirectEntryAgreeOnTheBackgroundFlag(): Unit = runBlocking {
+        val handoff = checkNotNull(chatHandoff("""好的。
+[[AUTO_EXECUTE:{"instruction":"打开地图","background":true}]]"""))
+        assertEquals("打开地图", handoff.instruction)
+        assertEquals(true, handoff.background)
+        assertEquals(null, chatHandoff("""[[AUTO_EXECUTE:{"instruction":"打开地图","background":"false"}]]"""))
+        val device = Device()
+        val spec = RunSpec("jni-fixture", "查看天气", AgentConfiguration(screenMode = ScreenMode.SHIZUKU),
+            AutomationLevel.BALANCED, "", "", "fixture", false, false, false)
+        var calls = 0
+        val model = AutomationModel { messages ->
+            if (++calls == 1) {
+                assertEquals(0, device.reads)
+                assertEquals(null, device.surface)
+                assertTrue(messages.last().content is ChatContent.Text)
+                "do(action=Start,background=true)"
+            } else {
+                assertEquals(true, device.surface)
+                assertTrue(messages.last().content is ChatContent.Multimodal)
+                "finish(message=done)"
+            }
+        }
+        val result = withTimeout(10_000) {
+            AndroidTaskHost(strings,spec,device,model,Channel(4)).run(initial) {}
+        }
+        assertEquals(TaskStatus.MODEL_REPORTED_COMPLETE, result.status)
+        assertTrue(result.isolated)
+        assertEquals(2,calls)
     }
 
     @Test fun nativeCountdownNeverAnswersSensitiveOperations() {

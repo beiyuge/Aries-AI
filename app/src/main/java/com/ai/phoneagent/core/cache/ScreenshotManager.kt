@@ -29,12 +29,21 @@ import kotlinx.coroutines.CancellationException
 
 /** An approval always needs a new frame. A window event or a cache key cannot attest to its contents. */
 internal class ScreenshotManager(private val guard: ScreenshotOverlayGuard) {
-    suspend fun capture(service: PhoneAgentAccessibilityService, config: AgentConfiguration): ScreenshotData? =
-        when (config.screenMode) {
-            ScreenMode.ACCESSIBILITY -> service.tryCaptureScreenshotBase64()
-            ScreenMode.SHIZUKU -> captureShizuku(config.screenshotOverlayHideDelayMs)
-            ScreenMode.VIRTUAL -> captureVirtual()
+    suspend fun capture(
+        service: PhoneAgentAccessibilityService, config: AgentConfiguration,
+        windowId: Int, width: Int, height: Int,
+    ): ScreenshotData? {
+        if (config.screenMode == ScreenMode.VIRTUAL) return captureVirtual()
+        // A cropped dialog or split window cannot provide full-display coordinates.
+        if (android.os.Build.VERSION.SDK_INT >= 34 && windowId >= 0) {
+            val image = service.captureWindow(windowId)
+            if (image != null && image.width == width && image.height == height) return image
+            // Even a failed window capture may consume the service's rate limit.
+            if (config.screenMode == ScreenMode.ACCESSIBILITY) kotlinx.coroutines.delay(350)
         }
+        return if (config.screenMode == ScreenMode.SHIZUKU) captureShizuku(config.screenshotOverlayHideDelayMs)
+            else service.tryCaptureScreenshotBase64()
+    }
 
     private suspend fun captureVirtual(): ScreenshotData? {
         // The task card is on the main display and cannot be present in an isolated frame.

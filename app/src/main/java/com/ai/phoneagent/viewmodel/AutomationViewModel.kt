@@ -57,6 +57,7 @@ class AutomationViewModel(
     companion object {
         const val EXTRA_FORCE_TOP_ON_ENTRY = "force_top_on_entry"
         const val EXTRA_AUTOMATION_TASK = "automation_task"
+        const val EXTRA_AUTOMATION_BACKGROUND = "automation_background"
         const val EXTRA_AUTOMATION_SOURCE = "automation_source"
         const val EXTRA_AUTOMATION_AUTO_START = "automation_auto_start"
         const val EXTRA_KEEP_MAIN_ON_TOP = "keep_main_on_top"
@@ -71,6 +72,9 @@ class AutomationViewModel(
             return LaunchArgs(
                 forceTopOnEntry = forceTop,
                 automationTask = task,
+                background = if (intent.hasExtra(EXTRA_AUTOMATION_BACKGROUND)) {
+                    intent.getBooleanExtra(EXTRA_AUTOMATION_BACKGROUND, false)
+                } else null,
                 automationSource = intent.getStringExtra(EXTRA_AUTOMATION_SOURCE),
                 automationAutoStart = intent.getBooleanExtra(EXTRA_AUTOMATION_AUTO_START, false),
             )
@@ -84,6 +88,7 @@ class AutomationViewModel(
         val automationAutoStart: Boolean = false,
         val popBackImmediately: Boolean = false,
         val runId: String? = null,
+        val background: Boolean? = null,
     )
 
     private val appContext: Context = application.applicationContext
@@ -133,7 +138,7 @@ class AutomationViewModel(
         starting = viewModelScope.launch {
             val settings = runtime.options.filterNotNull().first()
             val level = AutomationLevel.entries.find { it.name == settings.level } ?: AutomationLevel.BALANCED
-            val plan = ExecutionPlan.resolve(goal) { DeviceCapabilities.read(appContext) }
+            val plan = ExecutionPlan.resolve(goal, args.background) { DeviceCapabilities.read(appContext) }
             val initial = TaskSnapshot(runId, goal, System.currentTimeMillis(), level = level.name)
             when (plan) {
                 is ExecutionPlan.Alarm -> runAlarm(initial, plan.request, level, mirror)
@@ -147,13 +152,13 @@ class AutomationViewModel(
                         val local = isLocalModelEnabled()
                         RunSpec(runId, goal, plan.config, level, if (local) "" else getApiKey(),
                             resolveApiBaseUrl(), resolveAutomationModel(), local,
-                            appPrefsRepository.getApiUseThirdPartyBlocking(), mirror)
+                            appPrefsRepository.getApiUseThirdPartyBlocking(), mirror, args.background)
                     }
                     if (!spec.local && spec.apiKey.isBlank()) return@launch toast(R.string.settings_api_key_missing_entry)
                     if (spec.local && !modelScopeModelDownloader.isQwen35ModelReady(appContext)) {
                         return@launch toast(R.string.m3t_sidebar_local_model_not_ready)
                     }
-                    if (!runtime.reserve(initial.copy(isolated = plan.config.isolated))) {
+                    if (!runtime.reserve(initial.copy(isolated = args.background == true))) {
                         return@launch toast(R.string.automation_engine_busy)
                     }
                     runtime.start(spec)

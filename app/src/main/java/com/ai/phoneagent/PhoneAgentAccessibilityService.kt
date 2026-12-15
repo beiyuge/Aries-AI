@@ -31,7 +31,10 @@ import android.util.Log
 import com.ai.phoneagent.BuildConfig
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import com.ai.phoneagent.core.automation.DeviceAction
 import com.ai.phoneagent.core.automation.ScreenSnapshot
+import com.ai.phoneagent.core.automation.ScrollEvent
+import com.ai.phoneagent.core.automation.ScrollReceipt
 import com.ai.phoneagent.core.automation.buildScreenSnapshot
 import com.ai.phoneagent.core.automation.screenId
 import com.ai.phoneagent.core.cache.ScreenshotOverlayGuard
@@ -107,6 +110,7 @@ class PhoneAgentAccessibilityService : AccessibilityService() {
 
     @Volatile private var lastEventTimeMs: Long = 0L
     @Volatile private var lastWindowEventTimeMs: Long = 0L
+    @Volatile internal var scrollReceipt: ScrollReceipt? = null
 
     private enum class UiDetailLevel {
         MINIMAL,
@@ -147,11 +151,20 @@ class PhoneAgentAccessibilityService : AccessibilityService() {
         if (event == null) return
         lastEventTimeMs = event.eventTime
         when (event.eventType) {
+            AccessibilityEvent.TYPE_VIEW_SCROLLED -> {
+                lastWindowEventTimeMs = event.eventTime
+                if (event.scrollDeltaY != 0) {
+                    scrollReceipt?.record(
+                        ScrollEvent(event.windowId, event.packageName?.toString().orEmpty(), event.eventTime, event.scrollDeltaY)
+                    )
+                }
+            }
             AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED,
             AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED,
             AccessibilityEvent.TYPE_WINDOWS_CHANGED -> {
                 lastWindowEventTimeMs = event.eventTime
             }
+            else -> Unit
         }
     }
 
@@ -228,117 +241,120 @@ class PhoneAgentAccessibilityService : AccessibilityService() {
         return setTextOnFocused(text)
     }
 
-    suspend fun tryCaptureScreenshotBase64(): ScreenshotData? {
-        if (Build.VERSION.SDK_INT < 30) return null
+    suspend fun tryCaptureScreenshotBase64(): ScreenshotData? =
+        screenshotOverlayGuard.withOverlaysHidden(hideDelayMs = 80L) { captureScreenshot(null) }
 
-        return screenshotOverlayGuard.withOverlaysHidden(hideDelayMs = 80L) {
-            suspendCancellableCoroutine { cont ->
-                val executor = Executors.newSingleThreadExecutor()
-                try {
-                    takeScreenshot(
-                            0,
-                            executor,
-                            object : AccessibilityService.TakeScreenshotCallback {
-                                override fun onSuccess(
-                                        screenshot: AccessibilityService.ScreenshotResult
-                                ) {
-                                    try {
-                                        val hw =
-                                                Bitmap.wrapHardwareBuffer(
-                                                        screenshot.hardwareBuffer,
-                                                        screenshot.colorSpace
-                                                )
-                                        if (hw == null) {
-                                            if (cont.isActive) cont.resume(null)
-                                            return
-                                        }
+    /** Android 14 can capture a target window without ever hiding the task panel. */
+    internal suspend fun captureWindow(windowId: Int): ScreenshotData? =
+        if (Build.VERSION.SDK_INT >= 34 && windowId >= 0) captureScreenshot(windowId) else null
 
-                                        val originalBmp = hw.copy(Bitmap.Config.ARGB_8888, false)
-                                        hw.recycle()
-
-                                        val originalWidth = originalBmp.width
-                                        val originalHeight = originalBmp.height
-
-                                        // 按比例缩放截图以减少大小
-                                        val scaleFactor = SCREENSHOT_SCALE_PERCENT / 100.0
-                                        val bmpForCompress =
-                                                if (scaleFactor < 1.0) {
-                                                    val newWidth =
-                                                            (originalWidth * scaleFactor)
-                                                                    .toInt()
-                                                                    .coerceAtLeast(1)
-                                                    val newHeight =
-                                                            (originalHeight * scaleFactor)
-                                                                    .toInt()
-                                                                    .coerceAtLeast(1)
-                                                    val scaled =
-                                                            Bitmap.createScaledBitmap(
-                                                                    originalBmp,
-                                                                    newWidth,
-                                                                    newHeight,
-                                                                    true
-                                                            )
-                                                    originalBmp.recycle()
-                                                    scaled
-                                                } else {
-                                                    originalBmp
-                                                }
-
-                                        val out = ByteArrayOutputStream()
-                                        // 使用JPEG压缩以大幅减少文件大小
-                                        if (USE_JPEG_COMPRESSION) {
-                                            bmpForCompress.compress(
-                                                    Bitmap.CompressFormat.JPEG,
-                                                    SCREENSHOT_QUALITY,
-                                                    out
-                                            )
-                                        } else {
-                                            bmpForCompress.compress(
-                                                    Bitmap.CompressFormat.PNG,
-                                                    100,
-                                                    out
-                                            )
-                                        }
-                                        val bytes = out.toByteArray()
-                                        val base64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
-                                        // 返回原始尺寸供坐标计算使用
-                                        val result =
-                                                ScreenshotData(
-                                                        width = originalWidth,
-                                                        height = originalHeight,
-                                                        base64Png = base64,
-                                                        mimeType =
-                                                                if (USE_JPEG_COMPRESSION) {
-                                                                    "image/jpeg"
-                                                                } else {
-                                                                    "image/png"
-                                                                },
-                                                )
-                                        bmpForCompress.recycle()
-                                        if (cont.isActive) cont.resume(result)
-                                    } catch (_: Exception) {
-                                        if (cont.isActive) cont.resume(null)
-                                    } finally {
-                                        runCatching { screenshot.hardwareBuffer.close() }
-                                        runCatching { executor.shutdown() }
-                                    }
-                                }
-
-                                override fun onFailure(errorCode: Int) {
-                                    runCatching { executor.shutdown() }
-                                    if (cont.isActive) cont.resume(null)
-                                }
+    private suspend fun captureScreenshot(windowId: Int?): ScreenshotData? =
+        suspendCancellableCoroutine { cont ->
+            val executor = Executors.newSingleThreadExecutor()
+            try {
+                val callback = object : AccessibilityService.TakeScreenshotCallback {
+                    override fun onSuccess(
+                            screenshot: AccessibilityService.ScreenshotResult
+                    ) {
+                        try {
+                            val hw =
+                                    Bitmap.wrapHardwareBuffer(
+                                            screenshot.hardwareBuffer,
+                                            screenshot.colorSpace
+                                    )
+                            if (hw == null) {
+                                if (cont.isActive) cont.resume(null)
+                                return
                             }
-                    )
-                } catch (_: Exception) {
-                    runCatching { executor.shutdown() }
-                    if (cont.isActive) cont.resume(null)
-                } finally {
-                    cont.invokeOnCancellation { runCatching { executor.shutdownNow() } }
+
+                            val originalBmp = hw.copy(Bitmap.Config.ARGB_8888, false)
+                            hw.recycle()
+
+                            val originalWidth = originalBmp.width
+                            val originalHeight = originalBmp.height
+
+                            // 按比例缩放截图以减少大小
+                            val scaleFactor = SCREENSHOT_SCALE_PERCENT / 100.0
+                            val bmpForCompress =
+                                    if (scaleFactor < 1.0) {
+                                        val newWidth =
+                                                (originalWidth * scaleFactor)
+                                                        .toInt()
+                                                        .coerceAtLeast(1)
+                                        val newHeight =
+                                                (originalHeight * scaleFactor)
+                                                        .toInt()
+                                                        .coerceAtLeast(1)
+                                        val scaled =
+                                                Bitmap.createScaledBitmap(
+                                                        originalBmp,
+                                                        newWidth,
+                                                        newHeight,
+                                                        true
+                                                )
+                                        originalBmp.recycle()
+                                        scaled
+                                    } else {
+                                        originalBmp
+                                    }
+
+                            val out = ByteArrayOutputStream()
+                            // 使用JPEG压缩以大幅减少文件大小
+                            if (USE_JPEG_COMPRESSION) {
+                                bmpForCompress.compress(
+                                        Bitmap.CompressFormat.JPEG,
+                                        SCREENSHOT_QUALITY,
+                                        out
+                                )
+                            } else {
+                                bmpForCompress.compress(
+                                        Bitmap.CompressFormat.PNG,
+                                        100,
+                                        out
+                                )
+                            }
+                            val bytes = out.toByteArray()
+                            val base64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
+                            // 返回原始尺寸供坐标计算使用
+                            val result =
+                                    ScreenshotData(
+                                            width = originalWidth,
+                                            height = originalHeight,
+                                            base64Png = base64,
+                                            mimeType =
+                                                    if (USE_JPEG_COMPRESSION) {
+                                                        "image/jpeg"
+                                                    } else {
+                                                        "image/png"
+                                                    },
+                                    )
+                            bmpForCompress.recycle()
+                            if (cont.isActive) cont.resume(result)
+                        } catch (_: Exception) {
+                            if (cont.isActive) cont.resume(null)
+                        } finally {
+                            runCatching { screenshot.hardwareBuffer.close() }
+                            runCatching { executor.shutdown() }
+                        }
+                    }
+
+                    override fun onFailure(errorCode: Int) {
+                        runCatching { executor.shutdown() }
+                        if (cont.isActive) cont.resume(null)
+                    }
                 }
+                if (Build.VERSION.SDK_INT >= 34 && windowId != null) {
+                    takeScreenshotOfWindow(windowId, executor, callback)
+                } else {
+                    takeScreenshot(0, executor, callback)
+                }
+            } catch (_: Exception) {
+                runCatching { executor.shutdown() }
+                if (cont.isActive) cont.resume(null)
+            } finally {
+                cont.invokeOnCancellation { runCatching { executor.shutdownNow() } }
             }
         }
-    }
 
     private fun normalizeDetailLevel(detail: String?): UiDetailLevel {
         return when (detail?.lowercase()) {
@@ -740,7 +756,7 @@ class PhoneAgentAccessibilityService : AccessibilityService() {
     internal fun setVerifiedAutomationText(
         displayId: Int,
         text: String,
-        fields: Map<String, String>,
+        action: DeviceAction,
         width: Int,
         height: Int,
         packageName: String?,
@@ -752,15 +768,15 @@ class PhoneAgentAccessibilityService : AccessibilityService() {
             node.isPassword || !isTextInputCapable(node) || !node.isFocused || !node.isVisibleToUser
         ) return null
         val bounds = Rect().also(node::getBoundsInScreen)
-        for ((selector, expected) in fields) {
+        for ((selector, expected) in action.fields) {
             val actual = when (selector) {
                 "resourceid", "resource_id" -> node.viewIdResourceName
                 "contentdesc", "content_desc" -> node.contentDescription?.toString()
                 "classname", "class_name" -> node.className?.toString()
                 "elementtext", "element_text", "targettext", "target_text" -> node.text?.toString()
-                "element", "point" -> {
-                    val point = com.ai.phoneagent.core.automation.ScreenPoint.parse(expected, width, height) ?: return null
-                    if (!bounds.contains(point.px, point.py)) return null
+                "element" -> {
+                    val point = action.point ?: return null
+                    if (!point.fits(width, height) || !bounds.contains(point.x, point.y)) return null
                     continue
                 }
                 "id" -> {

@@ -128,6 +128,90 @@ class ScreenModelBuilderTest {
         assertNotEquals(before.copy(snapshot = null).bindingKey, animation.copy(snapshot = null).bindingKey)
     }
 
+    private val browse = DeviceAction("swipe", swipe = SwipePlan(50, 80, 50, 25, 400, ScrollDirection.DOWN))
+
+    @Test fun browsingIgnoresOnlyIncidentalChangesOnTheSameSurface() {
+        val before = clockPage()
+        val tick = clockPage(time = "07:30:01", pixelData = "Yg==")
+        assertTrue(before.matchesAction(tick, browse))
+        assertTrue(before.matchesAction(tick.copy(image = null), browse))
+        assertTrue(before.matchesTree(tick.snapshot, browse))
+        val drag = browse.copy(swipe = browse.swipe!!.copy(scroll = null, durationMs = 2000))
+        assertFalse(before.matchesAction(tick, drag))
+        assertFalse(before.matchesAction(tick, tapPoint))
+        assertFalse(before.matchesAction(tick.copy(width = 200), browse))
+        assertFalse(before.matchesAction(tick.copy(target = tick.target!!.copy(window = 88)), browse))
+        assertFalse(before.matchesAction(clockPage(title = "删除闹钟"), browse))
+        assertFalse(before.matchesAction(clockPage(title = "确认支付"), browse))
+        assertFalse(before.copy(snapshot = null).matchesAction(tick.copy(snapshot = null), browse))
+    }
+
+    @Test fun browsingBindsTheInnermostSupportedListAndRejectsReplacement() {
+        val list = node(bounds = Rect(0, 0, 100, 100)).apply {
+            className = "androidx.recyclerview.widget.RecyclerView"
+            isEnabled = true
+            isVisibleToUser = true
+            isScrollable = true
+            addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_DOWN)
+        }
+        val root = tree(node(bounds = Rect(0, 0, 100, 100)), listOf(list))
+        val screen = buildScreenSnapshot(root, "screen", null, "clock.app", 100,100,
+            null,null, emptyList(), bindActions = true)
+        val region = screen.scrollRegions.single()
+        assertEquals(listOf(0), region.path)
+        val plan = checkNotNull(browse.swipe)
+        assertEquals(region, screen.scrollRegion(plan))
+        assertEquals(null, screen.scrollRegion(plan.copy(scroll = ScrollDirection.UP)))
+        val nested = region.copy(path = listOf(0,1), bounds = Rect(5,10,95,90))
+        val both = screen.copy(scrollRegions = listOf(region, nested))
+        assertEquals(nested, both.scrollRegion(plan))
+        val original = clockPage().copy(snapshot = both)
+        assertTrue(original.matchesAction(original.copy(snapshot = both.copy(actionIdentity = "new-rows"), image = null), browse))
+        assertFalse(original.matchesAction(original.copy(snapshot = screen), browse))
+        assertFalse(original.matchesAction(original.copy(snapshot = both.copy(protectedContent = true)), browse))
+        list.className = "android.widget.NumberPicker"
+        assertEquals(null, ScrollRegion.read(list, region.bounds, region.path))
+    }
+
+    @Test fun semanticScrollRechecksTheTargetAndSendsOnlyOneOperation() {
+        val bounds = Rect(0, 0, 100, 100)
+        val list = node(bounds = bounds).apply {
+            className = "android.widget.ListView"
+            packageName = "clock.app"
+            isEnabled = true
+            isVisibleToUser = true
+            isScrollable = true
+            addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD)
+            addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_DOWN)
+        }
+        val root = tree(node(bounds = bounds).apply { packageName = "clock.app" }, listOf(list))
+        val region = checkNotNull(ScrollRegion.read(list, bounds, listOf(0)))
+        val target = ScreenTarget(root.windowId, "clock.app", false)
+        val sent = mutableListOf<Int>()
+        shadowOf(list).setOnPerformActionListener { id, _ -> sent.add(id) }
+        assertEquals(DispatchResult.STALE, region.perform(null, target, ScrollDirection.DOWN) { true })
+        assertEquals(DispatchResult.STALE, region.perform(root, target, ScrollDirection.DOWN) { false })
+        assertEquals(DispatchResult.STALE, region.perform(root, target.copy(window = 99), ScrollDirection.DOWN) { true })
+        assertEquals(DispatchResult.STALE, region.perform(root, target.copy(packageName = "other.app"), ScrollDirection.DOWN) { true })
+        assertEquals(DispatchResult.UNSUPPORTED, region.perform(root, target, ScrollDirection.UP) { true })
+        assertEquals(DispatchResult.DISPATCHED, region.perform(root, target, ScrollDirection.DOWN) { true })
+        val replacement = node(bounds = bounds).apply { packageName = "clock.app" }
+        val other = tree(node(bounds = bounds).apply { packageName = "clock.app" }, listOf(replacement))
+        assertEquals(DispatchResult.STALE, region.perform(other, target, ScrollDirection.DOWN) { true })
+        assertEquals(listOf(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_DOWN.id), sent)
+    }
+
+    @Test fun aScrollEventMustBelongToThisWindowAndDirectionAfterTheGesture() {
+        val target = ScreenTarget(12, "example.reader",false)
+        val event = ScrollEvent(12, "example.reader", 51, 180)
+        assertTrue(event.confirms(target,50,ScrollDirection.DOWN))
+        assertFalse(event.confirms(target,51,ScrollDirection.DOWN))
+        assertFalse(event.confirms(target.copy(window = 15),50,ScrollDirection.DOWN))
+        assertFalse(event.confirms(target.copy(packageName = "overlay"),50,ScrollDirection.DOWN))
+        assertFalse(event.confirms(target,50,ScrollDirection.UP))
+        assertFalse(event.copy(deltaY = 0).confirms(target,50,ScrollDirection.DOWN))
+    }
+
     @Test
     fun `窗口任务编辑框和屏幕尺寸都绑定到原观察`() {
         val before = clockPage()

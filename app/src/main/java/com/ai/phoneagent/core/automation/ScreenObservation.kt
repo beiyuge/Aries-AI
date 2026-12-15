@@ -38,7 +38,24 @@ internal data class ScreenObservation(
         )
     }
 
+    // A vertical browse is bound to a particular list or to the semantic
+    // tree. Drags, taps and gestures on an opaque surface keep the exact frame.
+    fun canBindScroll(action: DeviceAction): Boolean {
+        val plan = action.swipe ?: return false
+        return action.name == "swipe" && plan.scroll != null && plan.fits(width, height) &&
+            snapshot?.actionIdentity != null && !snapshot.protectedContent &&
+            (snapshot.scrollRegion(plan) != null || hasControls)
+    }
+
     fun matchesTree(fresh: ScreenSnapshot?, action: DeviceAction): Boolean {
+        if (canBindScroll(action)) {
+            if (fresh == null || fresh.protectedContent) return false
+            val plan = checkNotNull(action.swipe)
+            val container = snapshot?.scrollRegion(plan)
+            val candidate = fresh.scrollRegion(plan)
+            return if (container != null || candidate != null) container == candidate
+                else snapshot?.actionIdentity == fresh.actionIdentity
+        }
         if (snapshot?.actionIdentity != fresh?.actionIdentity || snapshot?.protectedContent != fresh?.protectedContent) {
             return false
         }
@@ -50,15 +67,16 @@ internal data class ScreenObservation(
 
     /** Called for both the confirmation re-read and the last observation before injection. */
     fun matchesAction(fresh: ScreenObservation, action: DeviceAction): Boolean {
-        if (target == null || snapshot?.protectedContent == true || bindingKey != fresh.bindingKey ||
-            !matchesTree(fresh.snapshot, action)
+        if (target == null || target != fresh.target || width != fresh.width || height != fresh.height ||
+            snapshot?.protectedContent == true || !matchesTree(fresh.snapshot, action)
         ) return false
+        if (canBindScroll(action)) return fresh.canBindScroll(action)
+        if (bindingKey != fresh.bindingKey) return false
         return (hasActionAnchor(action) && fresh.hasActionAnchor(action)) || image == fresh.image
     }
 
     fun hasActionAnchor(action: DeviceAction): Boolean {
-        // A coordinate has no semantic identity. Never transfer an approval for a raw
-        // gesture to a changed image, even if unrelated controls remain on the page.
+        // Coordinate taps and precise drags cannot inherit approval across changed images.
         if (!hasControls || target == null) return false
         return when (action.name) {
             "tap" -> action.fields["id"]?.toIntOrNull()?.let { id -> snapshot?.element(id)?.actionAnchor } == true

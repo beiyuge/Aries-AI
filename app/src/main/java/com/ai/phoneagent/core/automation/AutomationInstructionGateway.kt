@@ -14,6 +14,7 @@ data class AutomationInstructionRequest(
     val autoStart: Boolean = true,
     val forceTopOnEntry: Boolean = false,
     val keepMainOnTop: Boolean = false,
+    val background: Boolean? = null,
 ) {
     enum class Source(val wireValue: String) {
         MANUAL_AGENT_MODE("manual_agent_mode"),
@@ -81,12 +82,13 @@ class ActivityAutomationInstructionGateway(
     }
 
     // 预留给高级 AI 的自动调度入口（当前先和手动路径复用同一链路）
-    fun dispatchFromAdvancedAi(context: Context, instruction: String): AutomationDispatchResult {
+    fun dispatchFromAdvancedAi(context: Context, instruction: String, background: Boolean? = null): AutomationDispatchResult {
         return dispatch(
             context,
             AutomationInstructionRequest(
                 instruction = instruction,
                 source = AutomationInstructionRequest.Source.ADVANCED_AI,
+                background = background,
                 autoStart = true,
                 keepMainOnTop = true,
             )
@@ -100,6 +102,7 @@ class ActivityAutomationInstructionGateway(
                 addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION)
             }
             putExtra(AutomationViewModel.EXTRA_AUTOMATION_TASK, request.instruction.trim())
+            request.background?.let { putExtra(AutomationViewModel.EXTRA_AUTOMATION_BACKGROUND, it) }
             putExtra(AutomationViewModel.EXTRA_AUTOMATION_SOURCE, request.source.wireValue)
             putExtra(AutomationViewModel.EXTRA_AUTOMATION_AUTO_START, request.autoStart)
             putExtra(

@@ -97,3 +97,48 @@ fn waits_have_defined_units_and_overflow_checks() {
     assert_eq!(wait_ms("18446744073709551615s"), None);
     assert_eq!(wait_ms("-1"), None);
 }
+
+#[test]
+fn scroll_direction_describes_the_content_and_never_overrides_coordinates() {
+    for (direction, start, end) in [("down", "500,760", "500,260"), ("up", "500,260", "500,760")] {
+        let a = parse(&format!("do(action=Scroll,direction={direction})"), false).unwrap();
+        assert_eq!(a.name, "swipe");
+        assert_eq!(a.field("start"), start);
+        assert_eq!(a.field("end"), end);
+        assert!(!a.fields.contains_key("direction"));
+    }
+    for invalid in [
+        "do(action=Scroll,direction=sideways)",
+        "do(action=Scroll,direction=down,start=[20,300])",
+        "do(action=Scroll,direction=up,end=[40,500])",
+    ] {
+        assert!(parse(invalid, false).is_err());
+    }
+}
+
+#[test]
+fn routing_only_launches_a_named_app_via_launch_on_either_display() {
+    use aries_model::route::parse_route;
+    for background in [true, false] {
+        let start = parse_route(&format!("do(action=Start,background={background})")).unwrap();
+        assert_eq!(start.background, background);
+        assert!(start.app.is_none());
+        let launch = parse_route(&format!(
+            "do(action=Launch,package=example.reader,background={background})"
+        ))
+        .unwrap();
+        assert_eq!(launch.background, background);
+        assert_eq!(launch.app.as_deref(), Some("example.reader"));
+    }
+    for reply in [
+        "do(action=Start,app=clock,background=false)",
+        "do(action=Launch,app=clock,package=other,background=true)",
+        "do(action=Start,background=false,background=true)",
+        "do(action=Start,background=true,level=FULL)",
+        "do(action=Launch,background=false)",
+        "do(action=Launch,app=clock)",
+        "do(action=Tap,element=[0,0],background=false)",
+    ] {
+        assert!(parse_route(reply).is_err(), "{reply}");
+    }
+}

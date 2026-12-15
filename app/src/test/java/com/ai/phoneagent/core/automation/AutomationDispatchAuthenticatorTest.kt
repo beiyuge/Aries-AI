@@ -20,6 +20,7 @@ package com.ai.phoneagent.core.automation
 import android.app.Application
 import android.content.Intent
 import com.ai.phoneagent.viewmodel.AutomationViewModel
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -44,6 +45,17 @@ import org.robolectric.annotation.Config
 class AutomationDispatchAuthenticatorTest {
 
     private val authenticator = AutomationDispatchAuthenticator()
+
+    @Test fun backgroundExtraRequiresAnAuthenticatedSourceAndPreservesFalse() {
+        for (value in listOf(false, true)) {
+            val intent = Intent().putExtra(AutomationViewModel.EXTRA_AUTOMATION_BACKGROUND, value)
+            assertFalse(authenticator.isAuthorized(intent))
+            intent.putExtra(AutomationViewModel.EXTRA_AUTOMATION_TASK, "测试")
+                .putExtra(AutomationViewModel.EXTRA_AUTOMATION_DISPATCH_TOKEN, authenticator.token())
+            assertTrue(authenticator.isAuthorized(intent))
+            assertEquals(value, AutomationViewModel.extractLaunchArgsFromIntent(intent)?.background)
+        }
+    }
 
     @Test
     fun `null intent 视为无需鉴权_应通过`() {

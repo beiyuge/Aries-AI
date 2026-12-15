@@ -1,67 +1,112 @@
-//! Opaque handles, not raw addresses. The locked section never calls platform or model code.
-use aries_agent::Agent;
-use aries_core::{Config, Event};
+//! One JNI invocation owns one Rust task. Local references and the model host
+//! stay on the calling worker thread. There are no global handles or locks.
+use aries_agent::runtime::{self, Host, Task, Turn};
+use aries_core::Event;
 use jni::{
     JNIEnv,
-    objects::{JObject, JString},
-    sys::{jboolean, jlong, jstring},
+    objects::{JObject, JString, JValue},
+    sys::{jboolean, jstring},
 };
 use serde::Deserialize;
 use std::{
-    collections::HashMap,
     panic::{AssertUnwindSafe, catch_unwind},
     ptr,
-    sync::{
-        LazyLock, Mutex,
-        atomic::{AtomicI64, Ordering},
-    },
+    time::Instant,
 };
-
-static NEXT: AtomicI64 = AtomicI64::new(1);
-static RUNS: LazyLock<Mutex<HashMap<i64, (Agent, u64)>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Input {
+struct Reply {
     run_id: String,
     sequence: u64,
     event: Event,
 }
 
-fn open(json: &str) -> Option<i64> {
-    let config: Config = serde_json::from_str(json).ok()?;
-    if config.run_id.is_empty() {
-        return None;
+fn decode(raw: &str, id: &str, sequence: u64) -> Result<Event, ()> {
+    let reply: Reply = serde_json::from_str(raw).map_err(|_| ())?;
+    if reply.run_id != id || reply.sequence != sequence || matches!(reply.event, Event::Start) {
+        return Err(());
     }
-    let handle = NEXT.fetch_add(1, Ordering::Relaxed);
-    RUNS.lock().ok()?.insert(handle, (Agent::new(config), 0));
-    Some(handle)
+    Ok(reply.event)
 }
 
-fn step(handle: i64, input: &str) -> Option<String> {
-    let Input {
-        run_id,
-        sequence,
-        event,
-    } = serde_json::from_str(input).ok()?;
-    let mut runs = RUNS.lock().ok()?;
-    let (agent, counter) = runs.get_mut(&handle)?;
-    if run_id != agent.run_id() || sequence != counter.checked_add(1)? {
-        return None;
-    }
-    let effect = agent.advance(event);
-    *counter = sequence;
-    Some(
-        serde_json::json!({"runId":run_id,"sequence":sequence,"steps":agent.steps,"effect":effect})
-            .to_string(),
-    )
+struct Android<'a, 'local> {
+    env: &'a mut JNIEnv<'local>,
+    port: JObject<'local>,
+    start: Instant,
 }
 
-fn close(handle: i64) {
-    if let Ok(mut runs) = RUNS.lock() {
-        runs.remove(&handle);
+impl Host for Android<'_, '_> {
+    type Error = ();
+
+    fn now_ms(&self) -> u64 {
+        self.start.elapsed().as_millis() as u64
     }
+
+    fn exchange(&mut self, turn: &Turn) -> Result<Event, ()> {
+        let payload = serde_json::to_string(turn).map_err(|_| ())?;
+        // Release Java strings on every turn, including long-running tasks.
+        let reply: String = self
+            .env
+            .with_local_frame(8, |env| -> jni::errors::Result<String> {
+                let input = env.new_string(payload)?;
+                let output = env
+                    .call_method(
+                        &self.port,
+                        "exchange",
+                        "(Ljava/lang/String;)Ljava/lang/String;",
+                        &[JValue::Object(&input)],
+                    )?
+                    .l()?;
+                Ok(env.get_string(&JString::from(output))?.into())
+            })
+            .map_err(|_| ())?;
+        decode(&reply, &turn.run_id, turn.sequence)
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_ai_phoneagent_automation_NativeAgent_run<'local>(
+    mut env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    json: JString<'local>,
+    port: JObject<'local>,
+) -> jstring {
+    catch_unwind(AssertUnwindSafe(|| {
+        let s: String = env.get_string(&json).ok()?.into();
+        let task: Task = serde_json::from_str(&s).ok()?;
+        let terminal = runtime::run(
+            task,
+            &mut Android {
+                env: &mut env,
+                port,
+                start: Instant::now(),
+            },
+        )
+        .ok()?;
+        let result = serde_json::to_string(&terminal).ok()?;
+        Some(env.new_string(result).ok()?.into_raw())
+    }))
+    .ok()
+    .flatten()
+    .unwrap_or(ptr::null_mut())
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_ai_phoneagent_automation_NativeAgent_chatHandoff(
+    mut env: JNIEnv,
+    _object: JObject,
+    answer: JString,
+) -> jstring {
+    catch_unwind(AssertUnwindSafe(|| {
+        let raw: String = env.get_string(&answer).ok()?.into();
+        let handoff = aries_agent::handoff::parse(&raw)?;
+        let json = serde_json::to_string(&handoff).ok()?;
+        Some(env.new_string(json).ok()?.into_raw())
+    }))
+    .ok()
+    .flatten()
+    .unwrap_or(ptr::null_mut())
 }
 
 #[unsafe(no_mangle)]
@@ -79,81 +124,20 @@ pub extern "system" fn Java_com_ai_phoneagent_automation_NativeAgent_canUseCount
     .unwrap_or(0)
 }
 
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_ai_phoneagent_automation_NativeAgent_open(
-    mut env: JNIEnv,
-    _object: JObject,
-    json: JString,
-) -> jlong {
-    catch_unwind(AssertUnwindSafe(|| {
-        let s: String = env.get_string(&json).ok()?.into();
-        open(&s)
-    }))
-    .ok()
-    .flatten()
-    .unwrap_or(0)
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_ai_phoneagent_automation_NativeAgent_step(
-    mut env: JNIEnv,
-    _object: JObject,
-    handle: jlong,
-    json: JString,
-) -> jstring {
-    catch_unwind(AssertUnwindSafe(|| {
-        let s: String = env.get_string(&json).ok()?.into();
-        let reply = step(handle, &s)?;
-        Some(env.new_string(reply).ok()?.into_raw())
-    }))
-    .ok()
-    .flatten()
-    .unwrap_or(ptr::null_mut())
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_ai_phoneagent_automation_NativeAgent_close(
-    _env: JNIEnv,
-    _object: JObject,
-    handle: jlong,
-) {
-    let _ = catch_unwind(|| close(handle));
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn host_only_describes_isolation_not_an_input_driver() {
-        for isolated in [true, false] {
-            let h = open(&format!(
-                r#"{{"runId":"surface","goal":"demo","isolated":{isolated}}}"#
-            ))
-            .unwrap();
-            step(
-                h,
-                r#"{"runId":"surface","sequence":1,"event":{"type":"start"}}"#,
-            )
-            .unwrap();
-            let output = step(h, r#"{"runId":"surface","sequence":2,"event":{"type":"observed","observation":{"key":"A","package":"app","text":"ready"}}}"#).unwrap();
-            let result: serde_json::Value = serde_json::from_str(&output).unwrap();
-            assert_eq!(
-                result["effect"]["type"],
-                if isolated { "observe" } else { "request" }
-            );
-            assert_eq!(result["effect"]["image"], isolated);
-            close(h);
-        }
-    }
 
     #[test]
-    fn guard_against_replay_and_misrouted_input() {
-        let h = open(r#"{"runId":"run-a","goal":"demo"}"#).unwrap();
-        let start = r#"{"runId":"run-a","sequence":1,"event":{"type":"start"}}"#;
-        assert!(step(h, &start.replace("run-a", "run-b")).is_none());
-        assert!(step(h, start).unwrap().contains("observe"));
-        assert!(step(h, start).is_none());
-        close(h);
-        assert!(step(h, start).is_none());
+    fn replies_are_valid_only_for_the_current_exchange() {
+        let input = r#"{"runId":"task","sequence":3,"event":{"type":"prepared","ready":true}}"#;
+        assert!(matches!(
+            decode(input, "task", 3),
+            Ok(Event::Prepared { ready: true })
+        ));
+        assert!(decode(input, "task", 4).is_err());
+        assert!(decode(input, "other", 3).is_err());
+        assert!(decode(&input.replace("prepared", "start"), "task", 3).is_err());
+        assert!(decode("invalid", "task", 3).is_err());
     }
 }

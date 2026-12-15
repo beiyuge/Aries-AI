@@ -26,17 +26,16 @@ class CoreModuleTest {
         assertEquals(1600L, config.getAwaitWindowTimeoutMs("swipe"))
     }
 
-    @Test fun gestureCoordinatesAndEditorChecksUseTheSameVisiblePixels() {
-        assertEquals(ScreenPoint(150f, 400f), ScreenPoint.parse("500, 500", 300, 800))
-        assertEquals(ScreenPoint(500.5f, 35f), ScreenPoint.parse("[500.5, 35]", 1000, 1000))
-        assertEquals(ScreenPoint(1079f, 2339f), ScreenPoint.parse("1000,1000", 1080, 2340))
-        assertEquals(ScreenPoint(0f, 0f), ScreenPoint.parse("0,0", 1080, 2340))
+    @Test fun gestureAndEditorPixelsStayWithinTheObservedDisplay() {
+        assertTrue(ScreenPoint(0, 0).fits(1080, 2340))
+        assertTrue(ScreenPoint(1079, 2339).fits(1080, 2340))
+        assertFalse(ScreenPoint(1080, 2340).fits(1080, 2340))
+        assertFalse(ScreenPoint(0, 0).fits(0, 0))
     }
 
     @Test fun invalidCoordinatesNeverBecomeARealTap() {
-        for (text in listOf(null, "1", "2,3,4", "1001,5", "NaN,200", "200,-1", "500%,300")) {
-            assertNull(text, ScreenPoint.parse(text, 1080, 2340))
+        for (point in listOf(ScreenPoint(-1, 20), ScreenPoint(200, -1), ScreenPoint(1080, 100), ScreenPoint(1, 2340))) {
+            assertFalse(point.fits(1080, 2340))
         }
-        assertNull(ScreenPoint.parse("1,2", 0, 0))
     }
 }

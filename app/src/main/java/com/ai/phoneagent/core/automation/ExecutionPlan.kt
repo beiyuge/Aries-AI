@@ -53,26 +53,23 @@ internal sealed interface ExecutionPlan {
     data class Unavailable(@StringRes val reason: Int) : ExecutionPlan
 
     companion object {
-        // The user may require isolation, but never has to select an injection driver.
-        private val isolatedRequest = Regex(
-            """(?:在|通过|用|切到|切换到)(?:后台|虚拟屏(?:幕)?)(?!管理|设置|服务|权限)|(?:后台|虚拟屏)(?:运行|执行|操作|打开|启动|帮我|搜索|查找)|(?:不要|别|不)(?:打扰|占用|影响)(?:我|前台|主屏)|\bin (?:the )?background\b""",
-            RegexOption.IGNORE_CASE,
-        )
-
-        fun resolve(goal: String, capabilities: () -> DeviceCapabilities): ExecutionPlan {
-            AlarmRequest.parse(goal)?.let { return Alarm(it) }
+        // Only explicit structured data can select a screen. A null selection
+        // remains undecided until Rust receives the model's routing response.
+        fun resolve(
+            goal: String,
+            background: Boolean? = null,
+            capabilities: () -> DeviceCapabilities,
+        ): ExecutionPlan {
+            if (background != true) AlarmRequest.parse(goal)?.let { return Alarm(it) }
             val device = capabilities()
-            val isolated = isolatedRequest.containsMatchIn(goal)
-            if (isolated && !device.shizukuReady) return Unavailable(R.string.automation_isolation_unavailable)
+            if (background == true && !device.shizukuReady) {
+                return Unavailable(R.string.automation_isolation_unavailable)
+            }
             if (!device.accessibilityConnected && !device.accessibilityEnabled) {
                 return Unavailable(R.string.automation_engine_service_error)
             }
-            val driver = when {
-                isolated -> ScreenMode.VIRTUAL
-                device.shizukuReady -> ScreenMode.SHIZUKU
-                else -> ScreenMode.ACCESSIBILITY
-            }
-            return Screen(AgentConfiguration(screenMode = driver))
+            val foreground = if (device.shizukuReady) ScreenMode.SHIZUKU else ScreenMode.ACCESSIBILITY
+            return Screen(AgentConfiguration(screenMode = foreground))
         }
     }
 }

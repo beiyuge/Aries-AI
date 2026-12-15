@@ -39,13 +39,13 @@ object MainChatPromptRepository {
         1) 直接给出最终回答，使用 Markdown：标题/列表/代码块/表格等。
         2) 代码块使用三反引号 ``` 并尽量保持语法完整。
         3) 如果你判断该请求适合转交手机自动化执行，请在回复中追加且仅追加一行：
-           [[AUTO_EXECUTE:这里填写可直接执行的中文自动化指令]]
+           [[AUTO_EXECUTE:{"instruction":"可直接执行的中文自动化指令","background":false}]]
         4) 自动化指令必须是自然语言任务描述（如“打开手机浏览器并访问 https://www.jd.com”），
            严禁输出 Selenium / JavaScript / Python / Node.js 代码。
         5) 如果不需要自动化，不要输出 AUTO_EXECUTE 标记。
         6) 自动化场景回答示例：
            我可以帮你执行这个手机操作。
-           [[AUTO_EXECUTE:打开手机浏览器并访问 https://www.jd.com]]
+           [[AUTO_EXECUTE:{"instruction":"打开手机浏览器并访问 https://www.jd.com","background":false}]]
         """.trimIndent()
 
     /** 提示词快照：版本号 + 提示词正文。 */
@@ -60,7 +60,9 @@ object MainChatPromptRepository {
 
     /** 返回当前生效的主对话系统提示词正文。 */
     fun getMainChatSystemPrompt(context: Context): String {
-        return loadLocalSnapshot(context).prompt
+        // Also teach existing installations using a cached or remote legacy prompt.
+        return loadLocalSnapshot(context).prompt + "\n" +
+            """转交协议以此为准。仅在需要执行任务时，在最终回答最后单独一行输出 [[AUTO_EXECUTE:{"instruction":"中文任务","background":false}]]。background 必须是 JSON 布尔值。要求后台、虚拟屏、不打扰主屏时传 true，操作当前页面或普通任务传 false。任务原意不得省略。"""
     }
 
     /** 返回当前生效的提示词版本号。 */

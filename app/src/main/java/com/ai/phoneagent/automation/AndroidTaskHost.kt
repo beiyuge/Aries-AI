@@ -1,10 +1,10 @@
 package com.ai.phoneagent.automation
 
 import android.content.res.Resources
-import android.os.SystemClock
 import com.ai.phoneagent.R
 import com.ai.phoneagent.core.automation.AutomationModel
 import com.ai.phoneagent.core.automation.AutomationRequestFailure
+import com.ai.phoneagent.core.automation.ScreenMode
 import com.ai.phoneagent.core.automation.TaskSnapshot
 import com.ai.phoneagent.core.automation.TaskStatus
 import com.ai.phoneagent.data.model.ChatContent
@@ -13,22 +13,30 @@ import com.ai.phoneagent.data.model.ImageUrl
 import com.ai.phoneagent.net.ChatRequestMessage
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.job
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
+import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 
-internal class TaskDeviceUnavailable : Exception()
+internal class TaskDeviceUnavailable(val mode: ScreenMode) : Exception()
 
 internal fun dispatchEvent(code: String) = buildJsonObject {
     put("type", "executed")
@@ -43,90 +51,84 @@ internal data class ControlEvent(val type: String, val text: String = "", val to
     } else signal(type)
 }
 
-/** The Rust reducer chooses each effect. The host performs I/O, owns time and serializes cancellation. */
-internal class TaskRunner(
+/** Android adapter for a single Rust-owned task. Only the JNI worker blocks.
+ * Each callback publishes a projection then performs exactly one cancellable I/O operation.
+ */
+internal class AndroidTaskHost(
     private val strings: Resources,
     private val spec: RunSpec,
     private val device: TaskDevice,
     private val model: AutomationModel,
     private val controls: ReceiveChannel<ControlEvent>,
-    private val now: () -> Long = SystemClock::elapsedRealtime,
 ) {
-    private var lastActivity = now()
-    private var modelDeadline = 0L
-
-    suspend fun run(initial: TaskSnapshot, publish: suspend (TaskSnapshot) -> Unit): TaskSnapshot {
-        if (!device.prepare()) throw TaskDeviceUnavailable()
-        val target = LAUNCH.find(spec.goal.trim())?.groupValues?.get(1)?.let(device::resolve).orEmpty()
-        var task = initial
-        RustSession(spec, target).use { session ->
-            var event = signal("start")
-            while (true) {
-                val effect = session.next(event)
-                val type = effect.string("type")
-                val status = when (type) {
-                    "done" -> TaskStatus.valueOf(effect.string("status"))
-                    "paused" -> TaskStatus.PAUSED
-                    "ask" -> when (effect.string("kind")) {
-                        "INPUT" -> TaskStatus.WAITING_INPUT
-                        "CONFIRM" -> TaskStatus.WAITING_CONFIRM
-                        "TAKE_OVER" -> TaskStatus.TAKE_OVER
-                        "VERIFY" -> TaskStatus.VERIFY
-                        else -> error("Unknown prompt")
+    suspend fun run(initial: TaskSnapshot, publish: suspend (TaskSnapshot) -> Unit): TaskSnapshot =
+        withContext(Dispatchers.IO) {
+            val parent = currentCoroutineContext().job
+            var task = initial
+            val port = NativePort { payload ->
+                runBlocking(parent) {
+                    val turn = Json.parseToJsonElement(payload).jsonObject
+                    task = project(task, turn)
+                    check(!task.status.isTerminal)
+                    publish(task)
+                    val effect = turn.getValue("effect").jsonObject
+                    val timeout = turn["timeoutMs"]?.jsonPrimitive?.longOrNull
+                    suspend fun performTurn(): JsonObject = when (effect.string("type")) {
+                        "paused", "ask" -> receive(task)
+                        else -> performOrControl(effect, turn.getValue("settleMs").jsonPrimitive.long)
                     }
-                    else -> TaskStatus.RUNNING
-                }
-                val label = progressLabel(type, event, effect)
-                // User inputs, raw model output and UI trees must never enter progress logs.
-                val line = if (session.steps == 0) label else strings.getString(R.string.automation_engine_log_line, session.steps, label)
-                task = task.copy(
-                    status = status, steps = session.steps, sequence = session.sequence,
-                    promptId = if (type == "ask") session.sequence else 0,
-                    message = effect["message"]?.jsonPrimitive?.content?.let(::displayText) ?: label,
-                    log = (task.log + "\n" + line).trimStart().takeLast(8192),
-                )
-                if (status.isTerminal) return task
-                publish(task)
-                event = when (type) {
-                    "paused" -> receive(task)
-                    "ask" -> withTimeoutOrNull(USER_WAIT_MS) { receive(task) } ?: signal("timeout")
-                    else -> {
-                        val idle = spec.config.idleTimeoutMs
-                        val remaining = if (idle <= 0) Long.MAX_VALUE else idle - (now() - lastActivity)
-                        withTimeoutOrNull(remaining) { performOrControl(effect) } ?: signal("timeout")
+                    val event = if (timeout == null) performTurn() else {
+                        withTimeoutOrNull(timeout) { performTurn() } ?: signal("timeout")
                     }
+                    buildJsonObject {
+                        put("runId", task.runId)
+                        put("sequence", task.sequence)
+                        put("event", event)
+                    }.toString()
                 }
-                if (event.string("type") in setOf("answer", "resume") &&
-                    event["accepted"]?.jsonPrimitive?.boolean != false &&
-                    !spec.config.isolated
-                ) delay(400) // Allow Android to restore the target window after leaving the task page.
-                if (event.string("type") in setOf("answer", "resume") ||
-                    event["result"]?.jsonPrimitive?.content == "DISPATCHED"
-                ) lastActivity = now()
-                if (type != "request") modelDeadline = 0L
             }
+            val result = checkNotNull(NativeAgent.run(spec.configJson().toString(), port))
+            project(task, Json.parseToJsonElement(result).jsonObject).also { check(it.status.isTerminal) }
         }
+
+    private fun project(task: TaskSnapshot, turn: JsonObject): TaskSnapshot {
+        val sequence = turn.getValue("sequence").jsonPrimitive.long
+        check(turn.string("runId") == task.runId && sequence == task.sequence + 1)
+        val effect = turn.getValue("effect").jsonObject
+        val label = progressLabel(turn.string("progress"))
+        val steps = turn.getValue("steps").jsonPrimitive.int
+        val line = if (steps == 0) label else strings.getString(R.string.automation_engine_log_line, steps, label)
+        return task.copy(
+            status = TaskStatus.valueOf(turn.string("status")), steps = steps, sequence = sequence,
+            promptId = turn.getValue("promptId").jsonPrimitive.long,
+            isolated = turn["background"]?.jsonPrimitive?.content == "true",
+            message = effect["message"]?.jsonPrimitive?.content?.let(::displayText) ?: label,
+            log = (task.log + "\n" + line).trimStart().takeLast(8192),
+        )
     }
 
-    private fun progressLabel(type: String, event: JsonObject, effect: JsonObject): String {
-        val label = when (type) {
-            "observe" -> when (event["result"]?.jsonPrimitive?.content) {
-                "STALE" -> R.string.automation_engine_log_stale
-                "OUTCOME_UNKNOWN" -> R.string.automation_engine_log_unknown
-                "TARGET_NOT_FOUND", "INVALID_ARGUMENT", "UNSUPPORTED", "FOCUS_REQUIRED" -> R.string.automation_engine_log_repair
-                else -> if (effect.getValue("image").jsonPrimitive.boolean) R.string.automation_engine_log_image else R.string.automation_engine_log_read
-            }
-            "request" -> if (event.string("type") == "request_failed") R.string.automation_engine_log_retry else R.string.automation_engine_log_model
-            "resolve" -> R.string.automation_engine_log_resolve
-            "dispatch" -> R.string.automation_engine_log_dispatch
-            "paused" -> R.string.automation_engine_log_paused
-            "ask" -> R.string.automation_engine_log_ask
-            "wait" -> R.string.automation_engine_log_wait
-            "done" -> R.string.automation_engine_log_end
-            else -> error("Unknown effect")
-        }
-        return strings.getString(label)
-    }
+    private fun progressLabel(code: String) = strings.getString(when (code) {
+        "route" -> R.string.automation_engine_log_route
+        "foreground" -> R.string.automation_engine_log_foreground
+        "background" -> R.string.automation_engine_log_background
+        "swipe" -> R.string.automation_engine_log_swipe
+        "verify" -> R.string.automation_engine_log_verify
+        "scrolled" -> R.string.automation_engine_log_scrolled
+        "stale" -> R.string.automation_engine_log_stale
+        "unknown" -> R.string.automation_engine_log_unknown
+        "repair" -> R.string.automation_engine_log_repair
+        "image" -> R.string.automation_engine_log_image
+        "read" -> R.string.automation_engine_log_read
+        "retry" -> R.string.automation_engine_log_retry
+        "model" -> R.string.automation_engine_log_model
+        "resolve" -> R.string.automation_engine_log_resolve
+        "dispatch" -> R.string.automation_engine_log_dispatch
+        "paused" -> R.string.automation_engine_log_paused
+        "ask" -> R.string.automation_engine_log_ask
+        "wait" -> R.string.automation_engine_log_wait
+        "end" -> R.string.automation_engine_log_end
+        else -> error("Unknown progress code")
+    })
 
     private suspend fun receive(task: TaskSnapshot): JsonObject {
         while (true) {
@@ -137,12 +139,15 @@ internal class TaskRunner(
         }
     }
 
-    private suspend fun performOrControl(effect: JsonObject): JsonObject = coroutineScope {
+    private suspend fun performOrControl(effect: JsonObject, settleMs: Long): JsonObject = coroutineScope {
         while (true) {
             val queued = controls.tryReceive().getOrNull() ?: break
             if (queued.type == "cancel" || queued.type == "pause") return@coroutineScope queued.asJson()
         }
-        val work = async { perform(effect) }
+        val work = async(Dispatchers.IO) {
+            if (settleMs > 0) delay(settleMs)
+            perform(effect)
+        }
         try {
             while (true) {
                 val result = select<JsonObject?> {
@@ -161,6 +166,10 @@ internal class TaskRunner(
     }
 
     private suspend fun perform(effect: JsonObject): JsonObject = when (effect.string("type")) {
+        "prepare" -> buildJsonObject {
+            put("type", "prepared")
+            put("ready", device.prepare(effect.getValue("background").jsonPrimitive.boolean))
+        }
         "observe" -> {
             val image = effect.getValue("image").jsonPrimitive.boolean
             device.observe(image)
@@ -189,7 +198,6 @@ internal class TaskRunner(
     }
 
     private suspend fun request(effect: JsonObject): JsonObject {
-        if (modelDeadline == 0L) modelDeadline = now() + MODEL_DECISION_MS
         val data = effect.getValue("messages").jsonArray
         val image = if (effect.getValue("image").jsonPrimitive.boolean) checkNotNull(device.image()) else null
         val messages = data.mapIndexed { index, raw ->
@@ -204,10 +212,8 @@ internal class TaskRunner(
             ChatRequestMessage(message.string("role"), content)
         }
         return try {
-            val response = withTimeoutOrNull(modelDeadline - now()) {
-                delay(effect.getValue("delayMs").jsonPrimitive.long)
-                model.request(messages)
-            } ?: return signal("timeout")
+            delay(effect.getValue("delayMs").jsonPrimitive.long)
+            val response = model.request(messages)
             buildJsonObject { put("type", "reply"); put("text", response) }
         } catch (e: IOException) {
             val failure = e as? AutomationRequestFailure
@@ -220,9 +226,6 @@ internal class TaskRunner(
     }
 
     private companion object {
-        const val MODEL_DECISION_MS = 45_000L
-        const val USER_WAIT_MS = 300_000L
-        val LAUNCH = Regex("^(?:(?:请)?(?:帮我)?(?:打开|启动|进入)|(?:open|launch|start)\\s+)\\s*([^\\s，。；,;]+)", RegexOption.IGNORE_CASE)
         val PRIVATE = Regex("(?i)(?:bearer\\s+|sk-|data:image/)[^\\s]+|\\b[0-9]{6,}\\b")
         fun displayText(value: String) = PRIVATE.replace(value.take(1024), "••••")
     }

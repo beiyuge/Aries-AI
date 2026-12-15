@@ -67,7 +67,14 @@ class AutomationChannelDeviceTest {
         val expectedLabel = if (change == Change.CLOCK_ONLY) "Received 1" else "Changed target"
         var sawOutcome = false
         var calls = 0
+        var routed = false
         val model = AutomationModel { messages ->
+            if (!routed) {
+                routed = true
+                assertTrue(messages.last().content is ChatContent.Text)
+                return@AutomationModel if (virtual) "do(action=Launch,package=$fixture,background=true)"
+                    else "do(action=Start,background=false)"
+            }
             val content = messages.last().content
             val text = when (content) {
                 is ChatContent.Text -> content.text
@@ -119,8 +126,9 @@ class AutomationChannelDeviceTest {
                 }
 
                 val fixtureDevice = object : TaskDevice by device {
-                    override suspend fun prepare(): Boolean {
-                        if (!device.prepare()) return false
+                    override suspend fun prepare(background: Boolean): Boolean {
+                        assertEquals(virtual, background)
+                        if (!device.prepare(background)) return false
                         if (virtual) {
                             display = checkNotNull(VirtualDisplayController.getDisplayId())
                             assertTrue(display > 0)
@@ -168,7 +176,7 @@ class AutomationChannelDeviceTest {
                 }
                 val result = try {
                     withTimeout(180_000) {
-                        TaskRunner(context.resources, spec, fixtureDevice, model, controls).run(initial) { frame ->
+                        AndroidTaskHost(context.resources, spec, fixtureDevice, model, controls).run(initial) { frame ->
                             withContext(Dispatchers.Main) { overlay.render(frame, "test") }
                             if (frame.status == TaskStatus.WAITING_CONFIRM) {
                                 assertTrue(frame.message.contains("Fixture button"))
