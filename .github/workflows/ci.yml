@@ -21,7 +21,50 @@ env:
   ANDROID_NDK: ndk;28.2.13676358
 
 jobs:
+  reference:
+    name: Verify installed preview certificate
+    if: github.repository == 'beiyuge/Aries-AI' && github.event_name == 'push' && github.ref == 'refs/heads/xuanyu/flutter-rust-preview'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions:
+      actions: read
+    outputs:
+      digest: ${{ steps.reference.outputs.digest }}
+    steps:
+      - name: Read the verified signing certificate of preview build 13
+        id: reference
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          curl --fail --silent --show-error --location --retry 3 --proto '=https' \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H 'Accept: application/vnd.github+json' \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/artifacts/16846478259/zip" \
+            --output artifact
+          if unzip -Z1 artifact | grep -x 'app-debug.apk' >/dev/null; then
+            unzip -p artifact app-debug.apk > previous.apk
+          else
+            mv artifact previous.apk
+          fi
+          echo 'f8506ba665987976000f0f42eaa5b9220ffcd8ddd406de7d16f376e3bf0c25b2  previous.apk' | sha256sum --check
+          signer=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)
+          "$signer" verify --print-certs-pem previous.apk > verified.txt
+          digest=$(awk '/certificate SHA-256 digest:/ {print $NF}' verified.txt)
+          [[ "$digest" =~ ^[0-9a-f]{64}$ ]]
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          openssl x509 -in verified.txt -noout -dates -fingerprint -sha256 -subject | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "Preview 13 signing certificate SHA-256 $digest"
+          for store in "$HOME/.android/debug.keystore" "$HOME/.config/.android/debug.keystore" "$HOME/.config/android/debug.keystore"; do
+            if [[ -s "$store" ]]; then
+              keytool -exportcert -keystore "$store" -alias AndroidDebugKey -storepass android | openssl x509 -inform der -noout -fingerprint -sha256
+            fi
+          done
+
   build:
+    needs: reference
+    if: "!cancelled() && needs.reference.result != 'failure'"
     name: Build APK
     runs-on: ubuntu-24.04
     # Build the Flutter module and Rust libraries before the Android app.
@@ -105,18 +148,32 @@ jobs:
           python3 scripts/build_android.py --verify-apk app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/release/app-release-unsigned.apk
           "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --verbose app/build/outputs/apk/debug/app-debug.apk
 
-      - name: Sign the precompiled preview with the runner's debug identity
+      - name: Require the original preview signer
+        if: github.repository == 'beiyuge/Aries-AI' && github.event_name == 'push' && github.ref == 'refs/heads/xuanyu/flutter-rust-preview'
+        env:
+          ORIGINAL_CERT: ${{ needs.reference.outputs.digest }}
         run: |
+          set -euo pipefail
           signer="$ANDROID_HOME/build-tools/37.0.0/apksigner"
+          cert_digest() {
+            "$signer" verify --print-certs "$1" | awk '/certificate SHA-256 digest:/ {print $NF}'
+          }
+          current=$(cert_digest app/build/outputs/apk/debug/app-debug.apk)
+          echo "Current debug signing certificate SHA-256 $current"
+          if [[ ! "$ORIGINAL_CERT" =~ ^[0-9a-f]{64}$ || "$ORIGINAL_CERT" != "$current" ]]; then
+            echo '::error::Debug signer does not match build 13. The original private keystore is required.'
+            exit 1
+          fi
           keystore="${ANDROID_USER_HOME:-$HOME/.android}/debug.keystore"
           test -s "$keystore"
           "$signer" sign --ks "$keystore" --ks-key-alias androiddebugkey \
             --ks-pass pass:android --key-pass pass:android \
             --out Aries-AI-preview.apk app/build/outputs/apk/release/app-release-unsigned.apk
-          "$signer" verify --verbose --print-certs Aries-AI-preview.apk
+          test "$(cert_digest Aries-AI-preview.apk)" = "$ORIGINAL_CERT"
           python3 scripts/build_android.py --verify-apk Aries-AI-preview.apk
 
       - name: Verify precompiled Flutter and native speech libraries
+        if: github.repository == 'beiyuge/Aries-AI' && github.event_name == 'push' && github.ref == 'refs/heads/xuanyu/flutter-rust-preview'
         run: |
           python3 - <<'PY'
           from zipfile import ZipFile
@@ -134,7 +191,7 @@ jobs:
 
       - name: Upload APK
         id: apk
-        if: ${{ success() }}
+        if: github.repository == 'beiyuge/Aries-AI' && github.event_name == 'push' && github.ref == 'refs/heads/xuanyu/flutter-rust-preview'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           archive: false
@@ -143,6 +200,7 @@ jobs:
           retention-days: 7
 
       - name: Show APK download and checksum
+        if: github.repository == 'beiyuge/Aries-AI' && github.event_name == 'push' && github.ref == 'refs/heads/xuanyu/flutter-rust-preview'
         env:
           APK_URL: ${{ steps.apk.outputs.artifact-url }}
         run: |
