@@ -1,0 +1,21 @@
+name: Aries dedicated build
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_branch:
+        description: Source branch in beiyuge/Aries-AI
+        type: string
+        required: true
+        default: xuanyu/flutter-rust-preview
+      check_only:
+        description: Verify the build entry without compiling or signing
+        type: boolean
+        default: false
+
+permissions: {}
+jobs:
+  direct:
+    runs-on: ubuntu-24.04
+    steps:
+      - run: echo 'Select ci/build in the Run workflow branch menu.'
