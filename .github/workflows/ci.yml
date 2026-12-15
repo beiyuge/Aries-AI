@@ -128,7 +128,7 @@ jobs:
           PY
 
       - name: Check whether the preview signer is configured
-        if: github.repository == 'beiyuge/Aries-AI' && github.event_name == 'push' && github.ref == 'refs/heads/xuanyu/flutter-rust-preview'
+        if: ${{ false }} # Signed APKs are produced only from ci/build.
         id: preview
         env:
           CERT: ${{ vars.ARIES_PREVIEW_CERT_SHA256 }}
@@ -178,9 +178,7 @@ jobs:
   publish:
     name: Sign and publish preview
     needs: build
-    if: >-
-      github.repository == 'beiyuge/Aries-AI' && github.event_name == 'push' &&
-      github.ref == 'refs/heads/xuanyu/flutter-rust-preview' && needs.build.outputs.input_id != ''
+    if: ${{ false }} # Signed APKs are produced only from ci/build.
     environment: flutter-rust-preview
     permissions: {}
     runs-on: ubuntu-24.04
