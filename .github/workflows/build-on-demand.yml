@@ -50,13 +50,27 @@ jobs:
     runs-on: ubuntu-24.04
     # Build the Flutter module and Rust libraries before the Android app.
     timeout-minutes: 60
+    env:
+      FLUTTER_REVISION: 559ffa3f75e7402d65a8def9c28389a9b2e6fe42
+      CARGO_NDK_VERSION: 4.1.2
 
     steps:
       - name: Checkout
+        id: source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
           ref: refs/heads/${{ inputs.source_branch }}
+
+      # Every dispatch runs on ci/build. Separate caches by the actual source
+      # branch and caller, including branch names unsafe in a raw cache key.
+      - name: Scope build caches
+        id: scope
+        env:
+          SOURCE_BRANCH: ${{ inputs.source_branch }}
+        run: |
+          scope=$(printf '%s\n' "$SOURCE_BRANCH" "$GITHUB_ACTOR_ID" "$GITHUB_TRIGGERING_ACTOR" | sha256sum | cut -d' ' -f1)
+          echo "prefix=aries-v1-$RUNNER_OS-$RUNNER_ARCH-$scope" >> "$GITHUB_OUTPUT"
 
       - name: Test signing configuration without credentials
         run: python3 -B -m unittest discover -s scripts -p 'test_*.py'
@@ -72,7 +86,28 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@3f5f9adaf7d9fecd50b5935e54106014257a94e6 # v6
         with:
-          cache-provider: basic
+          # Use the scoped read/write caches below even on a non-default branch.
+          cache-provider: external
+
+      - name: Cache Gradle dependencies and wrappers
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/wrapper/dists
+            ~/.gradle/caches/modules-2
+            ~/.gradle/caches/*/generated-gradle-jars
+            ~/.gradle/caches/*/kotlin-dsl
+          key: ${{ steps.scope.outputs.prefix }}-gradle-deps-${{ hashFiles('**/*.gradle*', 'gradle/**/*.properties', 'gradle/*.toml', 'gradle.properties', 'flutter_module/pubspec.lock') }}
+          restore-keys: ${{ steps.scope.outputs.prefix }}-gradle-deps-
+
+      # Gradle validates each task's inputs. Seed new commits with the last
+      # successful build without re-uploading the dependencies on every change.
+      - name: Cache Gradle task outputs
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.gradle/caches/build-cache-*
+          key: ${{ steps.scope.outputs.prefix }}-gradle-tasks-${{ steps.source.outputs.commit }}
+          restore-keys: ${{ steps.scope.outputs.prefix }}-gradle-tasks-
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4
@@ -108,10 +143,31 @@ jobs:
           rm -rf "$EXTRACT_DIR" "$MODEL_TARBALL"
           ls -la "$MODEL_DIR"
 
-      - name: Prepare Flutter 3.44.0 and Rust targets
+      - name: Check out Flutter 3.44.0
         run: |
           git clone --depth 1 --branch 3.44.0 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
-          test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = "559ffa3f75e7402d65a8def9c28389a9b2e6fe42"
+          test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = "$FLUTTER_REVISION"
+
+      - name: Cache Flutter SDK artifacts
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/flutter/bin/cache
+          key: ${{ steps.scope.outputs.prefix }}-flutter-${{ env.FLUTTER_REVISION }}
+
+      - name: Cache pub and Cargo dependencies and cargo-ndk
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.pub-cache/hosted
+            ~/.pub-cache/hosted-hashes
+            ~/.cargo/registry/cache
+            ~/.cargo/registry/index
+            ~/.cargo/bin/cargo-ndk*
+          key: ${{ steps.scope.outputs.prefix }}-packages-${{ env.CARGO_NDK_VERSION }}-${{ hashFiles('flutter_module/pubspec.lock', 'rust/Cargo.lock', 'rust/rust-toolchain.toml') }}
+          restore-keys: ${{ steps.scope.outputs.prefix }}-packages-${{ env.CARGO_NDK_VERSION }}-
+
+      - name: Prepare Flutter and Rust targets
+        run: |
           export PATH="$RUNNER_TEMP/flutter/bin:$HOME/.cargo/bin:$PATH"
           echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
@@ -119,9 +175,14 @@ jobs:
           flutter precache --android
           cd rust
           rustup show active-toolchain
-          cargo install cargo-ndk --version 4.1.2 --locked
+          if [[ "$(cargo ndk --version 2>/dev/null)" != "cargo-ndk $CARGO_NDK_VERSION" ]]; then
+            cargo install cargo-ndk --version "$CARGO_NDK_VERSION" --locked --force
+          fi
 
       - name: Check Rust and Flutter, generate bridge, build both ABIs
+        env:
+          # Flutter invokes its own Gradle wrapper for the debug and release AARs.
+          GRADLE_OPTS: -Dorg.gradle.caching=true
         run: |
           export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
           bash .github/scripts/retry-gradle.sh python3 scripts/build_android.py --check
@@ -129,7 +190,7 @@ jobs:
 
       - name: Run unit tests and lint, build and verify APKs
         run: |
-          bash .github/scripts/retry-gradle.sh ./gradlew testDebugUnitTest assembleDebug :app:assembleDebugAndroidTest :app:assembleRelease lintDebug --no-daemon --max-workers=2 '-Dorg.gradle.jvmargs=-Xmx4g -Dfile.encoding=UTF-8' --stacktrace
+          bash .github/scripts/retry-gradle.sh ./gradlew testDebugUnitTest assembleDebug :app:assembleDebugAndroidTest :app:assembleRelease lintDebug --build-cache --no-daemon --max-workers=2 '-Dorg.gradle.jvmargs=-Xmx4g -Dfile.encoding=UTF-8' --stacktrace
           python3 scripts/build_android.py --verify-apk app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/release/app-release-unsigned.apk
           "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --verbose app/build/outputs/apk/debug/app-debug.apk
 
