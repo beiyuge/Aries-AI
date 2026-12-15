@@ -57,8 +57,19 @@ pub fn point(s: &str) -> Option<(f32, f32)> {
 }
 
 fn duration(s: &str) -> Option<u64> {
-    let raw = s.trim();
-    let ms = if let Some(seconds) = raw.strip_suffix('s').filter(|_| !raw.ends_with("ms")) {
+    let raw = s.trim().to_ascii_lowercase();
+    let raw = raw.as_str();
+    // Unitless integers are milliseconds. Some models express subsecond
+    // durations as bare fractions such as 0.4 or .4.
+    let fraction = raw
+        .strip_prefix("0.")
+        .or_else(|| raw.strip_prefix('.'))
+        .is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|c| c.is_ascii_digit()));
+    let seconds = raw
+        .strip_suffix('s')
+        .filter(|_| !raw.ends_with("ms"))
+        .or(fraction.then_some(raw));
+    let ms = if let Some(seconds) = seconds {
         let n = seconds.trim().parse::<f64>().ok()?;
         if !n.is_finite() || !(0.001..=5.0).contains(&n) {
             return None;
@@ -70,35 +81,84 @@ fn duration(s: &str) -> Option<u64> {
     (1..=5000).contains(&ms).then_some(ms)
 }
 
-impl Swipe {
-    pub fn plan(action: &Action, width: u32, height: u32) -> Result<Self, &'static str> {
-        let (sx, sy) = point(action.field("start")).ok_or("滑动起点或终点无效")?;
-        let (ex, ey) = point(action.field("end")).ok_or("滑动起点或终点无效")?;
+/// Use the same geometry for the protocol's browsing description and the
+/// device plan. Authorization still checks the projected, actual display.
+pub struct SwipeIntent {
+    start: (f32, f32),
+    end: (f32, f32),
+    duration_ms: u64,
+}
+
+pub enum FingerDirection {
+    Up,
+    Down,
+    Left,
+    Right,
+}
+
+impl SwipeIntent {
+    pub fn parse(action: &Action) -> Result<Self, &'static str> {
+        let start =
+            point(action.field("start")).ok_or("滑动起点无效，请用 start=[x,y]，范围 0 到 1000")?;
+        let end =
+            point(action.field("end")).ok_or("滑动终点无效，请用 end=[x,y]，范围 0 到 1000")?;
         let duration_ms = match action.fields.get("duration") {
             None => 400,
-            Some(raw) => duration(raw).ok_or("滑动时长无效")?,
+            Some(raw) => duration(raw).ok_or("滑动时长应为 1 到 5000 毫秒")?,
         };
+        Ok(Self {
+            start,
+            end,
+            duration_ms,
+        })
+    }
+
+    pub fn direction(&self) -> Option<FingerDirection> {
+        if !(80..=800).contains(&self.duration_ms) {
+            return None;
+        }
+        let (sx, sy) = self.start;
+        let (ex, ey) = self.end;
+        let (dx, dy) = (ex - sx, ey - sy);
+        if dy.abs() >= 80.0 && dx.abs() < dy.abs() / 2.0 {
+            Some(if dy < 0.0 {
+                FingerDirection::Up
+            } else {
+                FingerDirection::Down
+            })
+        } else if dx.abs() >= 80.0 && dy.abs() < dx.abs() / 2.0 {
+            Some(if dx < 0.0 {
+                FingerDirection::Left
+            } else {
+                FingerDirection::Right
+            })
+        } else {
+            None
+        }
+    }
+}
+
+impl Swipe {
+    pub fn plan(action: &Action, width: u32, height: u32) -> Result<Self, &'static str> {
+        let intent = SwipeIntent::parse(action)?;
         let Pixel {
             x: start_x,
             y: start_y,
-        } = Pixel::project((sx, sy), width, height)?;
-        let Pixel { x: end_x, y: end_y } = Pixel::project((ex, ey), width, height)?;
-        let dy = sy - ey;
-        let scroll = if dy.abs() >= 80.0
-            && (sx - ex).abs() < dy.abs() / 2.0
-            && (80..=800).contains(&duration_ms)
-            && start_y != end_y
-        {
-            Some(if dy > 0.0 { Scroll::Down } else { Scroll::Up })
-        } else {
-            None
+        } = Pixel::project(intent.start, width, height)?;
+        let Pixel { x: end_x, y: end_y } = Pixel::project(intent.end, width, height)?;
+        // Horizontal swipes can change or delete items. They never receive
+        // the vertical list optimization or the browsing approval policy.
+        let scroll = match intent.direction() {
+            Some(FingerDirection::Up) if start_y != end_y => Some(Scroll::Down),
+            Some(FingerDirection::Down) if start_y != end_y => Some(Scroll::Up),
+            _ => None,
         };
         Ok(Self {
             start_x,
             start_y,
             end_x,
             end_y,
-            duration_ms,
+            duration_ms: intent.duration_ms,
             scroll,
         })
     }

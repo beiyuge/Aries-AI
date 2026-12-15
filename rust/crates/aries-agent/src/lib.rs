@@ -404,10 +404,11 @@ impl Agent {
             Ok(a) => a,
             Err(e) => {
                 if self.parse_repairs >= self.config.max_parse_repairs {
-                    return failed("动作格式修正次数已用完");
+                    return failed(format!("动作格式修正次数已用完，本次操作未执行。{e}"));
                 }
                 self.parse_repairs += 1;
-                self.feedback = format!("{e}，请按规定格式只返回一条有效动作");
+                self.feedback =
+                    format!("本次操作未执行。{e}。请只返回一个完整的 do 或 finish，不要附加解释");
                 return self.request(0);
             }
         };
@@ -736,7 +737,11 @@ fn validate(a: &Action, o: &Observation) -> Result<(), &'static str> {
         .keys()
         .any(|k| !matches!(k.as_str(), "desc" | "description") && !fields.contains(&k.as_str()))
     {
-        return Err("参数冲突或不受支持，请只使用提示中的参数");
+        return Err(if a.name == "swipe" {
+            "滑动参数冲突或不受支持。请使用 Scroll 的 direction，或 Swipe 的 start、end 和可选的 duration"
+        } else {
+            "参数冲突或不受支持，请只使用提示中的参数"
+        });
     }
     if let Some(id) = a.fields.get("id")
         && !o.targets.contains_key(id)

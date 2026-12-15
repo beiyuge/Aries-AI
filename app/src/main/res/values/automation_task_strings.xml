@@ -61,6 +61,7 @@
     <string name="automation_engine_log_unknown">上一步结果不明，正在重新读取界面以便核实</string>
     <string name="automation_engine_log_stale">目标已变化，正在重新定位</string>
     <string name="automation_engine_log_repair">操作未派发，正在根据新界面重新规划</string>
+    <string name="automation_engine_log_format">操作未执行，正在让模型修正动作格式</string>
     <string name="automation_engine_log_line">第 %1$d 步　%2$s</string>
     <string name="automation_engine_log_cancel">已停止</string>
     <string name="automation_engine_log_error">异常：%1$s</string>

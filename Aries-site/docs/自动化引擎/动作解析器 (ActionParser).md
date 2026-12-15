@@ -21,7 +21,7 @@ finish(message="已看到闹钟列表")
 每轮输出可使用 `<answer>…</answer>` 或 `【回答开始】…【回答结束】` 包裹。解析器忽略 `</think>` 之前的推理文本。未闭合标签、重复参数、在同一轮输出多个动作以及超过 64 KiB 的回答都会触发修正。
 
 - 参数名统一转为小写。字符串可以用单引号或双引号，含有换行、引号或逗号的文本建议使用 JSON 字符串。
-- `do` 必须包含 `action`。启用说明检查时还需 `desc` 或 `description`。
+- `do` 必须包含 `action`。启用说明检查时还需 `desc` 或 `description`。方向明确的常规滑动缺少说明时，Rust 根据轨迹补上方向。水平滑动仍按原策略确认，点击、长按、慢速拖动等仍需提供说明。
 - `finish` 仅允许 `message`。执行器会将它标为「模型报告已完成」，便于用户区分模型结论和系统回执。
 
 ## 设备动作
@@ -32,12 +32,24 @@ finish(message="已看到闹钟列表")
 | `Tap` | 优先使用当前界面提供的 `id`。也可用 `element=[x,y]`，不能同时指定两者。 |
 | `LongPress`、`DoubleTap` | 使用 `element=[x,y]`。双击第二次输入前会复查目标。 |
 | `Scroll` | `direction="down"` 浏览下方内容，手指向上滑。`direction="up"` 相反。方向不能与坐标混用。 |
-| `Swipe` | 提供 `start=[x,y]` 和 `end=[x,y]`，可选 `duration="400ms"` 或 `duration="0.4s"`，有效范围 1 至 5000 毫秒。 |
+| `Swipe` | 提供 `start=[x,y]` 和 `end=[x,y]`，或仅提供手指移动的 `direction`（`up`、`down`、`left`、`right`）。可选 `duration="400ms"` 或 `duration="0.4s"`，有效范围 1 至 5000 毫秒。 |
 | `Type` | 提供 `text`。先点击目标输入框，确保实际焦点与预期相符。 |
 | `Back`、`Home` | 在当前驱动绑定的显示屏上返回或回到桌面。 |
 | `Wait` | 可用 `duration="1s"` 或 `duration="500ms"` 指明单位。等待可取消。 |
 
 坐标两个分量都必须在 0 至 1000 之间。`click`、`start_app`、`input` 等兼容名称会在解析时转换为标准动作。解析器不会执行模型返回的代码。
+
+### 滑动方向与参数兼容
+
+查看列表下方时，手指向上移动。下面三行表达相同的滑动，每轮只返回其中一条。
+
+```text
+do(action="Scroll",direction="down",desc="查看下方内容")
+do(action="Swipe",start=[500,760],end=[500,260],duration=400,desc="手指上滑")
+do(action="Swipe",start_x=500,start_y=760,end_x=500,end_y=260,desc="手指上滑")
+```
+
+解析器也接受单独的 `Swipe(...)` 或 `Scroll(...)`、完整的驼峰坐标字段、括号坐标点和显式百分比。时长可用整数毫秒 `duration_ms`。无单位的 `duration=0.4` 按 0.4 秒处理。混用方向和坐标、缺少部分坐标、重复时长或坐标越界都会要求模型修正。不同写法在执行前统一为同一条轨迹，无法通过改写字段重复执行未经核实的滑动。
 
 ## 观察和交互
 

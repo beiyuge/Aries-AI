@@ -75,15 +75,19 @@ fn status(effect: &Effect) -> Status {
 enum Trigger {
     User,
     Retry,
+    Reply { prior_repairs: u32 },
     Executed(Dispatch),
     Other,
 }
 
-impl From<&Event> for Trigger {
-    fn from(event: &Event) -> Self {
+impl Trigger {
+    fn from_event(event: &Event, agent: &Agent) -> Self {
         match event {
             Event::Answer { accepted: true, .. } | Event::Resume => Self::User,
             Event::RequestFailed { .. } => Self::Retry,
+            Event::Reply { .. } => Self::Reply {
+                prior_repairs: agent.repairs,
+            },
             Event::Executed { result } => Self::Executed(*result),
             _ => Self::Other,
         }
@@ -92,10 +96,15 @@ impl From<&Event> for Trigger {
 
 /// These identifiers map to Android resources. They never contain screen text,
 /// model output, user input, coordinates or application identifiers.
-fn progress(effect: &Effect, trigger: Trigger, routing: bool) -> &'static str {
+fn progress(effect: &Effect, trigger: Trigger, session: &Session) -> &'static str {
     match effect {
         Effect::Request { .. } if matches!(trigger, Trigger::Retry) => "retry",
-        Effect::Request { .. } if routing => "route",
+        Effect::Request { .. } if matches!(session.phase, Phase::Select) => "route",
+        Effect::Request { .. }
+            if matches!(trigger, Trigger::Reply { .. }) && session.agent.parse_repairs > 0 =>
+        {
+            "format"
+        }
         Effect::Request { .. } => "model",
         Effect::Prepare { background: true } => "background",
         Effect::Prepare { background: false } => "foreground",
@@ -105,6 +114,7 @@ fn progress(effect: &Effect, trigger: Trigger, routing: bool) -> &'static str {
             Trigger::Executed(Dispatch::Scrolled) => "scrolled",
             Trigger::Executed(Dispatch::Dispatched) => "verify",
             Trigger::Executed(_) => "repair",
+            Trigger::Reply { prior_repairs } if session.agent.repairs > prior_repairs => "repair",
             _ if *image => "image",
             _ => "read",
         },
@@ -308,7 +318,7 @@ pub fn run<H: Host>(task: Task, host: &mut H) -> Result<Turn, H::Error> {
         sequence += 1;
         // Drop the observation, model text or private user input as soon as
         // the reducer consumes it. Scheduling only needs the type of event.
-        let trigger = Trigger::from(&event);
+        let trigger = Trigger::from_event(&event, &session.agent);
         let mut effect = session.advance(event);
         let background = session.route.as_ref().map(|r| r.background);
         let mut timeout_ms = deadlines.budget(host.now_ms(), trigger, &effect);
@@ -328,7 +338,7 @@ pub fn run<H: Host>(task: Task, host: &mut H) -> Result<Turn, H::Error> {
             } else {
                 0
             },
-            progress: progress(&effect, trigger, matches!(session.phase, Phase::Select)),
+            progress: progress(&effect, trigger, &session),
             settle_ms: if settling { 400 } else { 0 },
             timeout_ms,
             effect,

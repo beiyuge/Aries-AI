@@ -295,6 +295,44 @@ class AndroidTaskHostDeviceTest {
         assertEquals(3, base.reads)
     }
 
+    @Test fun aBadSwipeIsCorrectedBeforeDispatchOnTheOriginalDisplay(): Unit = runBlocking {
+        for (background in listOf(false, true)) {
+            val base = Device()
+            val spec = RunSpec(
+                "jni-fixture", "向上滑动", AgentConfiguration(screenMode = ScreenMode.SHIZUKU),
+                AutomationLevel.BALANCED, "", "", "fixture", local = false,
+                enforceDescription = true, mirrorToChat = false, background = background,
+            )
+            val device = object : TaskDevice by base {
+                override suspend fun dispatch(effect: JsonObject): JsonObject {
+                    assertEquals(background, base.surface)
+                    assertEquals(1, ++base.sent)
+                    assertEquals(SwipePlan(540, 1824, 540, 624, 400, ScrollDirection.DOWN),
+                        Json.decodeFromJsonElement(SwipePlan.serializer(), effect.getValue("swipe")))
+                    return dispatchEvent("SCROLLED")
+                }
+            }
+            var calls = 0
+            val model = AutomationModel {
+                when (++calls) {
+                    1 -> "do(action=Swipe,start=[500,760],end=[500,260],direction=up)"
+                    2 -> "do(action=Swipe,start_x=500,start_y=760,end_x=500,end_y=260)"
+                    else -> "finish(message=done)"
+                }
+            }
+            val result = withTimeout(15_000) {
+                AndroidTaskHost(strings, spec, device, model, Channel(4)).run(initial) {
+                    assertEquals(TaskStatus.RUNNING, it.status)
+                }
+            }
+            assertEquals(TaskStatus.MODEL_REPORTED_COMPLETE, result.status)
+            assertEquals(3, calls)
+            assertEquals(1, base.sent)
+            assertEquals(1, result.steps)
+            assertTrue(result.log.contains(strings.getString(R.string.automation_engine_log_format)))
+        }
+    }
+
     @Test fun chatAndDirectEntryAgreeOnTheBackgroundFlag(): Unit = runBlocking {
         val handoff = checkNotNull(chatHandoff("""好的。
 [[AUTO_EXECUTE:{"instruction":"打开地图","background":true}]]"""))

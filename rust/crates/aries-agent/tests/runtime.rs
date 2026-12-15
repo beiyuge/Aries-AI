@@ -244,6 +244,98 @@ fn broken_host_aborts_without_replaying_a_dispatched_effect() {
 }
 
 #[test]
+fn swipe_variants_dispatch_once_without_a_model_repair() {
+    for raw in [
+        "do(action=Swipe,start_x=500,start_y=760,end_x=500,end_y=260,desc=浏览)",
+        "do(action=Swipe,start=[500,760],end=[500,260])",
+        "do(action=Scroll,direction=down)",
+        "do(action=Swipe,direction=up)",
+        "Swipe(direction=向上)",
+        "Scroll(direction=DOWN)",
+        "do(action=Swipe,startX=500,startY=760,endX=500,endY=260,durationMs=400)",
+        "do(action=Swipe,start=(500,760),end=(500,260),duration=0.4)",
+        "do(action=Swipe,start=[50%,76%],end=[50%,26%],duration=400MS)",
+        "```python\ndo(action=Scroll,direction=down)\n```",
+        r#"do(action="Swipe",start="[500,760]",end="[500,260]",duration_ms=400)"#,
+    ] {
+        let mut task = request(Some(false), false);
+        task.config.goal = "向上滑动一下".into();
+        task.config.require_description = true;
+        task.config.level = aries_core::Level::Balanced;
+        let (turns, end) = script(
+            task,
+            vec![
+                ready(),
+                frame(false),
+                reply(raw),
+                Event::Executed {
+                    result: Dispatch::Scrolled,
+                },
+                frame(false),
+                reply("finish(message=done)"),
+            ],
+        );
+        assert_eq!(turns[3]["progress"], "swipe", "{raw} {turns:?}");
+        assert_eq!(
+            turns[3]["effect"]["swipe"],
+            json!({"startX":540,"startY":1824,"endX":540,"endY":624,"durationMs":400,"scroll":"down"})
+        );
+        assert_eq!(turns[4]["progress"], "scrolled");
+        assert_eq!(end.steps, 1);
+        assert_eq!(end.status, Status::End(Terminal::ModelReportedComplete));
+    }
+}
+
+#[test]
+fn malformed_swipes_explain_what_failed_without_leaking_the_reply_or_injecting_input() {
+    let mut task = request(Some(false), false);
+    task.config.max_parse_repairs = 1;
+    let invalid =
+        || reply("do(action=Swipe,start=[500,760],end=[500,260],direction=up,desc=private)");
+    let (turns, end) = script(task, vec![ready(), frame(false), invalid(), invalid()]);
+    assert_eq!(turns[3]["progress"], "format");
+    assert_eq!(turns.len(), 4);
+    assert_eq!(end.steps, 0);
+    assert_eq!(end.status, Status::End(Terminal::Failed));
+    assert!(
+        matches!(end.effect, Effect::Done {message, ..} if message.contains("方向与坐标") && !message.contains("private"))
+    );
+}
+
+#[test]
+fn unsupported_swipe_fields_are_repaired_once_before_dispatch() {
+    let (turns, end) = script(
+        request(Some(false), false),
+        vec![
+            ready(),
+            frame(false),
+            reply("do(action=Swipe,direction=up,extra=4)"),
+            frame(false),
+            reply("do(action=Scroll,direction=down)"),
+            Event::Executed {
+                result: Dispatch::Scrolled,
+            },
+            frame(false),
+            reply("finish(message=done)"),
+        ],
+    );
+    assert_eq!(turns[3]["progress"], "repair");
+    assert_eq!(turns[4]["progress"], "model");
+    assert!(
+        turns[4]["effect"]["messages"]
+            .as_array()
+            .unwrap()
+            .last()
+            .unwrap()["content"]
+            .as_str()
+            .unwrap()
+            .contains("滑动参数冲突")
+    );
+    assert_eq!(turns[5]["progress"], "swipe");
+    assert_eq!(end.steps, 1);
+}
+
+#[test]
 fn recycled_rows_need_verified_movement_to_allow_the_same_scroll() {
     let down = || reply("do(action=Scroll,direction=down)");
     let (turns, end) = script(

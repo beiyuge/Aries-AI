@@ -142,7 +142,7 @@ fn unsupported_controls_and_conflicting_selectors_are_repaired() {
         "tap,element=[1,2],x=950",
         "type,text=test,id=7",
         "type,text=x,extra=y",
-        "swipe,start=[1,2],end=[1,3],start_y=44",
+        "swipe,start=[1,2],end=[1,3],extra=44",
         "swipe,start=[1,2],end=[1,3],duration=-1",
         "back,text=x",
         "clipboard,set=test",
@@ -154,6 +154,20 @@ fn unsupported_controls_and_conflicting_selectors_are_repaired() {
         reobserve(a.advance(reply(&format!("do(action={candidate})"))));
         assert_eq!(a.steps, 0);
     }
+}
+#[test]
+fn conflicting_swipe_coordinates_require_a_new_reply_before_any_device_io() {
+    let mut a = ready();
+    let feedback = messages(
+        a.advance(reply("do(action=swipe,start=[1,2],end=[1,3],start_y=44)")),
+        false,
+    );
+    assert!(feedback.contains("start 和 end"));
+    assert_eq!(a.steps, 0);
+    dispatched(
+        a.advance(reply("do(action=Scroll,direction=down)")),
+        "swipe",
+    );
 }
 #[test]
 fn device_refusals_before_dispatch_have_separate_repair_budget() {
@@ -237,6 +251,23 @@ fn no_effect_cannot_be_silently_replayed() {
     reobserve(a.advance(executed(Dispatch::Dispatched)));
     assert!(messages(a.advance(observed(screen("A"))), false).contains("未变化"));
     prompt(a.advance(reply(TAP)), Prompt::TakeOver);
+}
+#[test]
+fn aliases_cannot_replay_a_swipe_that_did_not_move() {
+    let mut a = ready();
+    dispatched(
+        a.advance(reply("do(action=Scroll,direction=down)")),
+        "swipe",
+    );
+    reobserve(a.advance(executed(Dispatch::Dispatched)));
+    assert!(messages(a.advance(observed(screen("A"))), false).contains("未变化"));
+    prompt(
+        a.advance(reply(
+            "Swipe(start_x=50%,start_y=76%,end_x=50%,end_y=26%,duration=300)",
+        )),
+        Prompt::TakeOver,
+    );
+    assert_eq!(a.steps, 1);
 }
 #[test]
 fn text_only_followup_is_not_evidence_that_an_image_based_action_worked() {
@@ -634,6 +665,35 @@ fn ordinary_settings_and_help_lists_scroll() {
         };
         let mut a = requested(config(), o);
         dispatched(a.advance(reply(SCROLL)), "swipe");
+    }
+}
+#[test]
+fn horizontal_swipes_without_descriptions_keep_their_approval_policy() {
+    for raw in [
+        "Swipe(direction=left)",
+        "do(action=Swipe,start=[240,500],end=[760,500])",
+    ] {
+        let mut a = requested(
+            Config {
+                require_description: true,
+                ..config()
+            },
+            screen("A"),
+        );
+        let text = prompt(a.advance(reply(raw)), Prompt::Confirm);
+        assert!(text.contains("滑到"));
+        assert_eq!(a.steps, 0);
+        reobserve(a.advance(answer("")));
+        let effect = a.advance(observed(screen("A")));
+        let Effect::Dispatch {
+            swipe: Some(plan), ..
+        } = effect
+        else {
+            panic!("expected a confirmed gesture");
+        };
+        assert!(plan.scroll.is_none());
+        assert_eq!(plan.start_y, plan.end_y);
+        assert_ne!(plan.start_x, plan.end_x);
     }
 }
 #[test]

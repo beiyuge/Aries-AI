@@ -117,6 +117,7 @@ internal class AndroidTaskHost(
         "stale" -> R.string.automation_engine_log_stale
         "unknown" -> R.string.automation_engine_log_unknown
         "repair" -> R.string.automation_engine_log_repair
+        "format" -> R.string.automation_engine_log_format
         "image" -> R.string.automation_engine_log_image
         "read" -> R.string.automation_engine_log_read
         "retry" -> R.string.automation_engine_log_retry

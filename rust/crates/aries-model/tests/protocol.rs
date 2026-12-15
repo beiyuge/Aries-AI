@@ -99,6 +99,70 @@ fn waits_have_defined_units_and_overflow_checks() {
 }
 
 #[test]
+fn normalizes_complete_legacy_swipe_coordinates() {
+    let a = parse(
+        "do(action=Swipe,start_x=500,start_y=760,end_x=500,end_y=260,desc=浏览)",
+        true,
+    )
+    .unwrap();
+    assert_eq!(a.field("start"), "500,760");
+    assert_eq!(a.field("end"), "500,260");
+    assert_eq!(a.field("desc"), "浏览");
+    assert_eq!(a.fields.len(), 3);
+}
+
+#[test]
+fn never_disambiguates_mixed_or_invalid_swipes_by_guessing() {
+    for invalid in [
+        "Swipe(direction=up,start_x=500)",
+        "Swipe(start=[1,2],end=[3,4],start_y=5)",
+        "Swipe(startX=1,start_x=2,start_y=3,end_x=4,end_y=5)",
+        "Swipe(start_x=10,start_y=50,end_y=60)",
+        "Swipe(start_x=-1,start_y=30,end_x=20,end_y=30)",
+        "Swipe(start=[101%,20%],end=[50%,10%])",
+        "Swipe(start=[50%,NaN%],end=[500,260])",
+        "Swipe(start=(1,2],end=(3,4))",
+        "Swipe(direction=up,duration=200,durationMs=400)",
+        "Swipe(direction=up,duration_ms=0.4)",
+        "Scroll(direction=down,action=Tap)",
+        "Swipe(direction=down) Scroll(direction=up)",
+        "```python\nSwipe(direction=down)\nfinish()\n```",
+        "```python\nSwipe(direction=down)\n```\nmore",
+        "请执行 Swipe(direction=down)",
+    ] {
+        assert!(parse(invalid, false).is_err(), "{invalid}");
+    }
+}
+
+#[test]
+fn swipe_direction_describes_the_finger() {
+    for (direction, start, end) in [
+        ("up", "500,760", "500,260"),
+        ("向下", "500,260", "500,760"),
+        ("left", "760,500", "260,500"),
+        ("RIGHT", "260,500", "760,500"),
+    ] {
+        let a = parse(&format!("Swipe(direction={direction},desc=翻页)"), true).unwrap();
+        assert_eq!(a.field("start"), start);
+        assert_eq!(a.field("end"), end);
+        assert_eq!(a.field("desc"), "翻页");
+    }
+}
+
+#[test]
+fn supplies_a_description_for_clear_directions_only() {
+    let a = parse("do(action=Swipe,start=[500,760],end=[500,260])", true).unwrap();
+    assert!(!a.field("desc").is_empty());
+    for non_scroll in [
+        "do(action=Tap,element=[500,760])",
+        "do(action=Swipe,start=[500,760],end=[500,760])",
+        "do(action=Swipe,start=[500,760],end=[500,260],duration=2s)",
+    ] {
+        assert!(parse(non_scroll, true).is_err());
+    }
+}
+
+#[test]
 fn scroll_direction_describes_the_content_and_never_overrides_coordinates() {
     for (direction, start, end) in [("down", "500,760", "500,260"), ("up", "500,260", "500,760")] {
         let a = parse(&format!("do(action=Scroll,direction={direction})"), false).unwrap();
