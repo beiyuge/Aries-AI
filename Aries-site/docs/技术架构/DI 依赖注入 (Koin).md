@@ -19,9 +19,9 @@
 
 `AppPreferencesRepository` 持有 `ProviderVault`。聊天和自动化在发起请求时读取同一来源的配置，并按精确版本获取已选密钥。`SettingsViewModel` 持有当前目录请求，避免多个页面共享旧的模型列表。
 
-`NativeAgent.run` 的每次调用拥有独立的 Rust 会话。每轮交换都核对 `runId` 和序号。`AutomationToolClient` 只为当前任务保留协议协商与模型续传状态。重复打开控制台不会新建任务，也不会复用上一个任务的工具对话。
+`NativeAgent.run` 的每次调用拥有独立的 Rust 会话。每轮交换都核对 `runId` 和序号。`AutomationToolClient` 只为当前任务保留协议协商与模型续传状态。点开任务通知只会显示当前任务的详情，切换页面不会重启任务。
 
-自动化设置和控制中心从同一个 Activity 作用域获取 `AutomationViewModel`。Flutter 通过 Pigeon 订阅状态，发送编辑命令时携带页面版本。用于任务确认的标识与页面版本属于不同协议，不能互换。详见[设置界面](../UI%20组件与设计系统/设置界面体系.md)。
+`SettingsRoute` 从 `AutomationRuntime` 读取自动化偏好，连同当前可编辑状态发送给 Flutter。保存设置时同时校验页面版本、偏好值和任务状态。用于任务确认的标识与页面版本属于不同协议，不能互换。详见[设置界面](../UI%20组件与设计系统/设置界面体系.md)。
 
 ## 修改绑定
 

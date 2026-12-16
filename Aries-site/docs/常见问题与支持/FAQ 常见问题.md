@@ -21,7 +21,7 @@
 
 ## 系统架构概览
 
-Rust 主循环负责任务与工具决策，Flutter 展示任务和自动化面板，Android 负责设备交互和系统能力。参见[技术总览](../TECHNICAL_OVERVIEW.md)。
+Rust 主循环负责任务与工具决策，Flutter 展示任务详情、结果和自动化偏好，Android 负责设备交互和系统能力。参见[技术总览](../TECHNICAL_OVERVIEW.md)。
 
 ## 自动化执行流程
 
