@@ -5,9 +5,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.provider.AlarmClock
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.runtime.mutableStateOf
-import androidx.fragment.app.FragmentActivity
 import com.ai.phoneagent.automation.HomeCommand
 import com.ai.phoneagent.ui.automation.AutomationDialogs
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -18,19 +16,16 @@ import java.time.LocalDateTime
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
-import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
 /** All clock launches are intercepted in-process. Never create an actual alarm on the test device. */
 @RunWith(AndroidJUnit4::class)
 class AlarmDialogDeviceTest {
-    @get:Rule val compose = createAndroidComposeRule<FragmentActivity>()
-
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
 
     @Test
-    fun bareCommandRequiresATimeAndOneConfirmationThenSendsOnlyClockExtras() {
+    fun bareCommandRequiresATimeAndOneConfirmationThenSendsOnlyClockExtras() = withAlarmEditor { editor ->
         assertEquals(
             PackageManager.PERMISSION_GRANTED,
             context.checkSelfPermission("com.android.alarm.permission.SET_ALARM"),
@@ -40,7 +35,7 @@ class AlarmDialogDeviceTest {
         val captured = mutableListOf<Intent>()
         var result: AlarmHandoff? = null
         val shown = mutableStateOf<AlarmPrompt?>(prompt)
-        compose.setContent {
+        editor.setContent {
             AriesMaterialTheme {
                 AutomationDialogs(shown.value)
                 LaunchedEffect(prompt) {
@@ -51,7 +46,6 @@ class AlarmDialogDeviceTest {
                 }
             }
         }
-        val editor = FlutterAlarmDriver(compose.activity)
         val initial = editor.painted("")
         assertEquals(context.getString(R.string.alarm_ask_time), initial.alarm!!.title)
         assertFalse(initial.alarm.valid)
@@ -62,11 +56,11 @@ class AlarmDialogDeviceTest {
         assertTrue(editor.submit(invalid, HomeCommand.ALARM_TIME, "0730"))
         val valid = editor.painted("0730")
         assertTrue(valid.alarm!!.valid && valid.alarm.description.contains("07:30"))
-        compose.runOnIdle { assertTrue(captured.isEmpty()) }
+        editor.onMain { assertTrue(captured.isEmpty()) }
         assertTrue(editor.submit(valid, HomeCommand.CONFIRM_ALARM))
         assertFalse(editor.submit(valid, HomeCommand.CONFIRM_ALARM))
-        compose.waitUntil(30_000) { result != null }
-        compose.runOnIdle {
+        editor.await { result != null }
+        editor.onMain {
             val intent = captured.single()
             assertEquals(AlarmClock.ACTION_SET_ALARM, intent.action)
             assertEquals(
@@ -82,21 +76,20 @@ class AlarmDialogDeviceTest {
     }
 
     @Test
-    fun cancellingAPrefilledAlarmDoesNotDispatch() {
+    fun cancellingAPrefilledAlarmDoesNotDispatch() = withAlarmEditor { editor ->
         val request = checkNotNull(AlarmRequest.parse("帮我定个晚上七点半的闹钟"))
         val prompt = AlarmPrompt(request)
         var dismissed = false
-        compose.setContent {
+        editor.setContent {
             AriesMaterialTheme {
                 AutomationDialogs(prompt)
                 LaunchedEffect(prompt) { dismissed = prompt.await() == null }
             }
         }
-        val editor = FlutterAlarmDriver(compose.activity)
         val frame = editor.painted()
         assertTrue(frame.alarm!!.description.contains("19:30"))
         assertTrue(editor.submit(frame, HomeCommand.DISMISS_ALARM))
-        compose.runOnIdle { assertTrue(dismissed) }
+        editor.await { dismissed }
     }
 
     @Test

@@ -9,10 +9,7 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.EditText
 import android.widget.TextView
-import androidx.fragment.app.FragmentActivity
 import com.ai.phoneagent.automation.HomeCommand
-import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
-import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.ai.phoneagent.AutomationOverlay
@@ -31,7 +28,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
-import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.koin.androidx.viewmodel.ext.android.viewModel
@@ -43,19 +39,16 @@ import org.koin.core.context.GlobalContext
  */
 @RunWith(AndroidJUnit4::class)
 class AlarmEntryDeviceTest {
-    @get:Rule val compose = createAndroidComposeRule<FragmentActivity>()
-
     @Test
-    fun fullOnlySkipsReviewWhenAnExplicitTimeIsAvailable() {
-        val host = compose.activity
-        val editor = FlutterAlarmDriver(host)
-        val vm = compose.runOnUiThread { host.viewModel<AutomationViewModel>().value }
+    fun fullOnlySkipsReviewWhenAnExplicitTimeIsAvailable() = withAlarmEditor { editor ->
+        val host = editor.activity
+        val vm = editor.onMain { host.viewModel<AutomationViewModel>().value }
         val runtime = vm.runtime
         val previousTask = runBlocking { withTimeout(30_000) { runtime.restoredTask() } }
         check(!runtime.busy)
         val settings = checkNotNull(runtime.options.value)
         val launches = mutableListOf<Intent>()
-        val recorder = compose.runOnUiThread {
+        val recorder = editor.onMain {
             object : Activity() {
                 init { attachBaseContext(host) }
                 override fun startActivity(intent: Intent) { launches.add(intent) }
@@ -71,26 +64,26 @@ class AlarmEntryDeviceTest {
             "FULL" to "定个闹钟",
             "FULL" to "帮我定个晚上七点半的闹钟",
         ).associateBy { UUID.randomUUID().toString() }
-        compose.setContent { AriesMaterialTheme { AutomationDialogs(vm.prompt) } }
+        editor.setContent { AriesMaterialTheme { AutomationDialogs(vm.prompt) } }
         try {
             for ((id, case) in runs) {
                 val (level, goal) = case
                 runBlocking { assertTrue(runtime.changeOptions(settings.copy(level = level))) }
                 assertTrue(ExecutionPlan.resolve(goal) { error("Alarm should not read device permissions") } is ExecutionPlan.Alarm)
-                compose.runOnIdle {
+                editor.onMain {
                     vm.consumeLaunchArgs(AutomationViewModel.LaunchArgs(
                         automationTask = goal,
                         automationAutoStart = true,
                         runId = id,
                     ))
                 }
-                compose.waitUntil(30_000) { runtime.task.value?.runId == id }
+                editor.await { runtime.task.value?.runId == id }
                 val waiting = checkNotNull(runtime.task.value)
                 assertEquals(goal, waiting.goal)
                 assertEquals(level, waiting.level)
                 if (level == "FULL" && goal != "定个闹钟") {
-                    compose.waitUntil(30_000) { !runtime.busy }
-                    compose.runOnIdle {
+                    editor.await { !runtime.busy }
+                    editor.onMain {
                         assertNull(vm.prompt)
                         assertNull(overlay.view)
                     }
@@ -105,15 +98,16 @@ class AlarmEntryDeviceTest {
                 assertEquals(TaskStatus.WAITING_INPUT, waiting.status)
                 assertTrue(runtime.busy)
                 assertFalse(runtime.submit(id, waiting.sequence, com.ai.phoneagent.automation.ControlEvent("resume")))
-                val panel = compose.runOnIdle { overlay.view }
+                editor.await { vm.prompt != null || overlay.view != null }
+                val panel = editor.onMain { overlay.view }
                 if (requirePanel) {
                     checkNotNull(panel) {
                         "No floating alarm editor, service connected = ${com.ai.phoneagent.PhoneAgentAccessibilityService.instance != null}"
                     }
                 }
                 if (panel != null) {
-                    compose.waitUntil(30_000) { panel.isAttachedToWindow && panel.isLaidOut }
-                    compose.runOnIdle {
+                    editor.await { panel.isAttachedToWindow && panel.isLaidOut }
+                    editor.onMain {
                         assertTrue(panel.isShown)
                         if (goal != "定个闹钟" && InstrumentationRegistry.getArguments().getString("captureUi") == "true") {
                             val bitmap = Bitmap.createBitmap(panel.width, panel.height, Bitmap.Config.ARGB_8888)
@@ -149,13 +143,13 @@ class AlarmEntryDeviceTest {
                         } else cancel.performClick()
                     }
                     if (level == "BALANCED" && goal == "定个闹钟") {
-                        compose.waitUntil(30_000) { vm.prompt != null }
-                        compose.runOnIdle { assertEquals("0730", vm.prompt?.review?.input) }
+                        editor.await { vm.prompt != null }
+                        editor.onMain { assertEquals("0730", vm.prompt?.review?.input) }
                         assertTrue(launches.isEmpty())
                         assertTrue(editor.submit(editor.painted("0730"), HomeCommand.DISMISS_ALARM))
                     }
                 } else {
-                    compose.runOnIdle { assertTrue(vm.prompt != null) }
+                    editor.onMain { assertTrue(vm.prompt != null) }
                     val rendered = editor.painted()
                     val alarm = checkNotNull(rendered.alarm)
                     if (goal == "定个闹钟") {
@@ -167,8 +161,8 @@ class AlarmEntryDeviceTest {
                     }
                     assertTrue(editor.submit(rendered, HomeCommand.DISMISS_ALARM))
                 }
-                compose.waitUntil(30_000) { !runtime.busy }
-                compose.runOnIdle {
+                editor.await { !runtime.busy }
+                editor.onMain {
                     assertNull(vm.prompt)
                     assertNull(overlay.view)
                 }
@@ -191,11 +185,11 @@ class AlarmEntryDeviceTest {
             }
         } finally {
             if (runtime.task.value?.runId in runs.keys) {
-                compose.runOnUiThread {
+                editor.onMain {
                     vm.prompt?.dismiss()
                     overlay.view?.findViewById<View>(R.id.automation_panel_negative)?.performClick()
                 }
-                compose.waitUntil(30_000) { !runtime.busy }
+                editor.await { !runtime.busy }
                 if (results.getLastResultBlocking().runId in runs.keys) {
                     runBlocking {
                         with(previousResult) {
@@ -207,7 +201,7 @@ class AlarmEntryDeviceTest {
                 }
                 if (runtime.task.value?.runId in runs.keys) runtime.mutableTask.value = previousTask
             }
-            compose.runOnUiThread {
+            editor.onMain {
                 // Keep a strong reference until the last handoff, then release the host.
                 assertFalse(recorder.isFinishing)
                 vm.attachHostActivity(null)
