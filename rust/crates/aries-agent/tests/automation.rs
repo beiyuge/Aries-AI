@@ -36,7 +36,9 @@ fn screen(key: &str) -> Observation {
 }
 
 fn observed(observation: Observation) -> Event {
-    Event::Observed { observation }
+    Event::Observed {
+        observation: Box::new(observation),
+    }
 }
 
 fn tap(id: u32) -> Event {
@@ -1406,4 +1408,22 @@ fn full_never_invents_missing_input_or_approves_a_protected_window() {
         Prompt::TakeOver,
     );
     assert_eq!(a.steps, 0);
+}
+
+#[test]
+fn a_resolver_cannot_substitute_another_app_for_a_label_or_package() {
+    for app in ["微信", "com.tencent.mm"] {
+        let mut agent = requested(config(), screen("A"));
+        assert!(matches!(
+            agent.advance(call("launch", json!({"app":app}))),
+            Effect::Resolve { .. }
+        ));
+        rejected(
+            agent.advance(Event::Resolved {
+                package: "com.example.lookalike".into(),
+            }),
+            "app_not_found",
+        );
+        assert_eq!(agent.steps, 0);
+    }
 }

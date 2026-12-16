@@ -5,9 +5,9 @@ use aries_core::Event;
 use jni::{
     JNIEnv,
     objects::{JObject, JString, JValue},
-    sys::{jboolean, jstring},
+    sys::{jboolean, jobjectArray, jstring},
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::{
     panic::{AssertUnwindSafe, catch_unwind},
     ptr,
@@ -92,21 +92,51 @@ pub extern "system" fn Java_com_ai_phoneagent_automation_NativeAgent_run<'local>
     .unwrap_or(ptr::null_mut())
 }
 
+fn json_reply<T: Serialize>(
+    env: &mut JNIEnv,
+    input: JString,
+    handler: impl FnOnce(&str) -> Option<T>,
+) -> jstring {
+    catch_unwind(AssertUnwindSafe(|| {
+        let raw: String = env.get_string(&input).ok()?.into();
+        let json = serde_json::to_string(&handler(&raw)?).ok()?;
+        Some(env.new_string(json).ok()?.into_raw())
+    }))
+    .ok()
+    .flatten()
+    .unwrap_or(ptr::null_mut())
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_ai_phoneagent_automation_NativeAgent_pickerLayout(
+    mut env: JNIEnv,
+    _object: JObject,
+    snapshot: JString,
+) -> jstring {
+    json_reply(&mut env, snapshot, |s| {
+        aries_agent::picker::read(serde_json::from_str(s).ok()?)
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_ai_phoneagent_automation_NativeAgent_parseAlarm(
+    mut env: JNIEnv,
+    _object: JObject,
+    goal: JString,
+    editor: jboolean,
+) -> jstring {
+    json_reply(&mut env, goal, |s| {
+        aries_agent::alarm::parse(s, editor != 0)
+    })
+}
+
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_ai_phoneagent_automation_NativeAgent_chatHandoff(
     mut env: JNIEnv,
     _object: JObject,
     answer: JString,
 ) -> jstring {
-    catch_unwind(AssertUnwindSafe(|| {
-        let raw: String = env.get_string(&answer).ok()?.into();
-        let handoff = aries_agent::handoff::parse(&raw)?;
-        let json = serde_json::to_string(&handoff).ok()?;
-        Some(env.new_string(json).ok()?.into_raw())
-    }))
-    .ok()
-    .flatten()
-    .unwrap_or(ptr::null_mut())
+    json_reply(&mut env, answer, aries_agent::handoff::parse)
 }
 
 #[unsafe(no_mangle)]
@@ -122,6 +152,55 @@ pub extern "system" fn Java_com_ai_phoneagent_automation_NativeAgent_canUseCount
     .ok()
     .flatten()
     .unwrap_or(0)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_ai_phoneagent_automation_NativeAgent_providerPlan(
+    mut env: JNIEnv,
+    _object: JObject,
+    profile: JString,
+) -> jstring {
+    json_reply(&mut env, profile, |raw| {
+        let config: aries_model::provider::Profile = serde_json::from_str(raw).ok()?;
+        config.plan()
+    })
+}
+
+/// No JSON round-trip per token. Null skips an event, an empty array ends
+/// the stream and a pair is the two independent display channels.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_ai_phoneagent_automation_NativeAgent_chatDelta(
+    mut env: JNIEnv,
+    _object: JObject,
+    line: JString,
+) -> jobjectArray {
+    use aries_model::stream::{self, Event};
+    catch_unwind(AssertUnwindSafe(|| {
+        let raw: String = env.get_string(&line).ok()?.into();
+        let pair = match stream::decode(&raw) {
+            Event::Skip => return None,
+            Event::Done => None,
+            Event::Delta { reasoning, content } => Some([reasoning, content]),
+        };
+        let values = env
+            .new_object_array(
+                if pair.is_some() { 2 } else { 0 },
+                "java/lang/String",
+                JObject::null(),
+            )
+            .ok()?;
+        if let Some(items) = pair {
+            for (i, item) in items.iter().enumerate() {
+                let value = env.new_string(item).ok()?;
+                env.set_object_array_element(&values, i as i32, value)
+                    .ok()?;
+            }
+        }
+        Some(values.into_raw())
+    }))
+    .ok()
+    .flatten()
+    .unwrap_or(ptr::null_mut())
 }
 
 #[cfg(test)]

@@ -2,7 +2,7 @@
 use crate::Action;
 use serde::Deserialize;
 
-#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Deserialize, serde::Serialize, PartialEq, Eq)]
 pub struct Time {
     pub hour: u8,
     pub minute: u8,
@@ -38,10 +38,22 @@ pub struct ClockGoal {
     pub time: Time,
 }
 
-/// Local facts for an exact one-off alarm request. Android derives these only from
-/// the bound system clock. No model-provided value can authorize a save.
+/// A visible, non-password cell from the bound clock's accessibility tree.
 #[derive(Debug, Default, Clone, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
+#[serde(default)]
+pub struct AlarmCell {
+    pub id: u32,
+    pub path: Vec<u32>,
+    pub text: String,
+    pub resource: String,
+    pub anchor: bool,
+    pub clickable: bool,
+    pub selected: bool,
+    pub checkable: bool,
+    pub checked: bool,
+}
+
+#[derive(Debug, Default, Clone)]
 pub struct AlarmScene {
     pub editor: bool,
     pub list: bool,

@@ -59,6 +59,8 @@ def build(check, offline):
             "lib/features", "lib/design_system", "test", "pigeons")
         run(UI, "flutter", "analyze", "--no-pub")
         run(UI, "flutter", "test", "--no-pub")
+    # Host JVM tests exercise the same JNI contract as the Android application.
+    run(RUST, "cargo", "build", "--frozen", "-p", "aries-android")
     targets = [arg for abi in ELF_MACHINES for arg in ("-t", abi)]
     run(RUST, "cargo", "ndk", "--platform", "30", *targets,
         "-o", "target/android", "build", "--frozen", "--release", "-p", "aries-android",

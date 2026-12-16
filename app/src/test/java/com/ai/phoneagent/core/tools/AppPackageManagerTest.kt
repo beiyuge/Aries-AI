@@ -5,7 +5,6 @@ import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.util.Log
 import com.ai.phoneagent.core.cache.MillisClock
-import com.ai.phoneagent.core.tools.extended.ExtendedAppMapping
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkStatic
@@ -31,7 +30,6 @@ class AppPackageManagerTest {
 
     private lateinit var context: Context
     private lateinit var packageManager: PackageManager
-    private lateinit var mapping: ExtendedAppMapping
     private lateinit var clock: TestClock
 
     @Before
@@ -43,8 +41,6 @@ class AppPackageManagerTest {
         context = mockk()
         every { context.applicationContext } returns context
         every { context.packageManager } returns packageManager
-        mapping = mockk()
-        every { mapping.getAllMappings() } returns mapOf("extended app" to "com.example.extended")
         every { packageManager.getApplicationLabel(any()) } answers {
             "Label ${firstArg<ApplicationInfo>().packageName.substringAfterLast('.')}"
         }
@@ -55,55 +51,57 @@ class AppPackageManagerTest {
     fun tearDown() = unmockkStatic(Log::class)
 
     @Test
-    fun `snapshot retains more than 256 applications and all indexes`() {
-        every { packageManager.getInstalledApplications(PackageManager.GET_META_DATA) } returns
+    fun `snapshot retains more than 256 applications and supports exact labels only`() {
+        every { packageManager.getInstalledApplications(0) } returns
             applications(320, "com.example.app")
-        val manager = AppPackageManager(mapping, clock)
+        val manager = AppPackageManager(clock)
 
-        manager.initializeCache(context)
+        manager.refresh(context)
 
-        assertEquals(320, manager.getAllInstalledApps().size)
-        assertEquals("com.example.app319", manager.resolvePackageName("Label app319"))
-        assertEquals("Label app319", manager.getAppName("com.example.app319"))
-        assertEquals("com.example.extended", manager.resolvePackageName("extended app"))
-        assertEquals(clock.nowMillis(), manager.getStats()["lastUpdateTime"])
+        assertEquals(320, manager.labels.packages.size)
+        assertEquals("com.example.app319", manager.labels.exact("Label app319"))
+        assertEquals("com.example.app319", manager.labels.exact(" LABEL APP319 "))
+        assertEquals(null, manager.labels.exact("app319"))
+        assertEquals(null, manager.labels.exact(""))
+        assertEquals("com.trusted.app", manager.labels.exact("Label app319", "com.trusted.app"))
+        assertEquals(clock.nowMillis(), manager.labels.updated)
     }
 
     @Test
     fun `snapshot refreshes only after validity boundary`() {
-        every { packageManager.getInstalledApplications(PackageManager.GET_META_DATA) } returns
+        every { packageManager.getInstalledApplications(0) } returns
             applications(1, "com.example.first") andThen applications(1, "com.example.second")
-        val manager = AppPackageManager(mapping, clock)
+        val manager = AppPackageManager(clock)
 
-        manager.initializeCache(context)
+        manager.refresh(context)
         clock.advanceBy(299_999L)
-        manager.initializeCache(context)
-        verify(exactly = 1) { packageManager.getInstalledApplications(PackageManager.GET_META_DATA) }
+        manager.refresh(context)
+        verify(exactly = 1) { packageManager.getInstalledApplications(0) }
 
         clock.advanceBy(1L)
-        manager.initializeCache(context)
+        manager.refresh(context)
 
-        verify(exactly = 2) { packageManager.getInstalledApplications(PackageManager.GET_META_DATA) }
-        assertEquals("com.example.second0", manager.getAllInstalledApps().single().first)
-        assertEquals(clock.nowMillis(), manager.getStats()["lastUpdateTime"])
+        verify(exactly = 2) { packageManager.getInstalledApplications(0) }
+        assertEquals("com.example.second0", manager.labels.packages.values.single())
+        assertEquals(clock.nowMillis(), manager.labels.updated)
     }
 
     @Test
     fun `resolved package cache does not cross snapshot generations`() {
         val first = applications(1, "com.example.first")
         val second = applications(1, "com.example.second")
-        every { packageManager.getInstalledApplications(PackageManager.GET_META_DATA) } returns
+        every { packageManager.getInstalledApplications(0) } returns
             first andThen second
         every { packageManager.getApplicationLabel(any()) } returns "Shared Label"
-        val manager = AppPackageManager(mapping, clock)
+        val manager = AppPackageManager(clock)
 
-        manager.initializeCache(context)
-        assertEquals("com.example.first0", manager.resolvePackageName("Shared Label"))
+        manager.refresh(context)
+        assertEquals("com.example.first0", manager.labels.exact("Shared Label"))
 
         clock.advanceBy(300_000L)
-        manager.initializeCache(context)
+        manager.refresh(context)
 
-        assertEquals("com.example.second0", manager.resolvePackageName("Shared Label"))
+        assertEquals("com.example.second0", manager.labels.exact("Shared Label"))
     }
 
     @Test
@@ -111,7 +109,7 @@ class AppPackageManagerTest {
         val refreshEntered = CountDownLatch(1)
         val allowRefresh = CountDownLatch(1)
         val invocation = AtomicInteger()
-        every { packageManager.getInstalledApplications(PackageManager.GET_META_DATA) } answers {
+        every { packageManager.getInstalledApplications(0) } answers {
             if (invocation.incrementAndGet() == 1) {
                 applications(2, "com.example.old")
             } else {
@@ -120,44 +118,66 @@ class AppPackageManagerTest {
                 applications(3, "com.example.new")
             }
         }
-        val manager = AppPackageManager(mapping, clock)
-        manager.initializeCache(context)
+        val manager = AppPackageManager(clock)
+        manager.refresh(context)
         clock.advanceBy(300_000L)
 
         val executor = Executors.newSingleThreadExecutor()
-        val refresh = executor.submit { manager.initializeCache(context) }
+        val refresh = executor.submit { manager.refresh(context) }
         assertTrue(refreshEntered.await(10, TimeUnit.SECONDS))
 
         assertEquals(
             listOf("com.example.old0", "com.example.old1"),
-            manager.getAllInstalledApps().map { it.first },
+            manager.labels.packages.values.toList(),
         )
-        assertEquals("com.example.old1", manager.resolvePackageName("Label old1"))
+        assertEquals("com.example.old1", manager.labels.exact("Label old1"))
 
         allowRefresh.countDown()
         refresh.get(10, TimeUnit.SECONDS)
         executor.shutdownNow()
-        assertEquals(3, manager.getAllInstalledApps().size)
-        assertEquals("com.example.new2", manager.resolvePackageName("Label new2"))
+        assertEquals(3, manager.labels.packages.size)
+        assertEquals("com.example.new2", manager.labels.exact("Label new2"))
     }
 
     @Test
     fun `failed refresh preserves previous snapshot and timestamp`() {
-        every { packageManager.getInstalledApplications(PackageManager.GET_META_DATA) } returns
+        every { packageManager.getInstalledApplications(0) } returns
             applications(2, "com.example.stable") andThenThrows IllegalStateException("query failed")
-        val manager = AppPackageManager(mapping, clock)
-        manager.initializeCache(context)
-        val originalTimestamp = manager.getStats()["lastUpdateTime"]
+        val manager = AppPackageManager(clock)
+        manager.refresh(context)
+        val originalTimestamp = manager.labels.updated
         clock.advanceBy(300_000L)
 
-        manager.initializeCache(context)
+        assertEquals(false, manager.refresh(context))
+        assertEquals("", manager.resolve(context, "label", "Label stable1", null))
 
         assertEquals(
             listOf("com.example.stable0", "com.example.stable1"),
-            manager.getAllInstalledApps().map { it.first },
+            manager.labels.packages.values.toList(),
         )
-        assertEquals(originalTimestamp, manager.getStats()["lastUpdateTime"])
-        assertEquals("com.example.stable1", manager.resolvePackageName("Label stable1"))
+        assertEquals(originalTimestamp, manager.labels.updated)
+        assertEquals("com.example.stable1", manager.labels.exact("Label stable1"))
+    }
+
+    @Test
+    fun `a duplicate label is ambiguous even with a pinned alias`() {
+        every { packageManager.getInstalledApplications(0) } returns applications(2, "org.app")
+        every { packageManager.getApplicationLabel(any()) } returns "Chat" andThen " CHAT "
+        val manager = AppPackageManager(clock)
+        assertTrue(manager.refresh(context))
+        assertEquals(null, manager.labels.exact("chat"))
+        assertEquals(null, manager.labels.exact("CHAT", "org.app0"))
+    }
+
+    @Test
+    fun `unknown selectors and unlaunchable packages never fall back to a label`() {
+        every { context.packageName } returns "org.self"
+        every { packageManager.getLaunchIntentForPackage("org.absent") } returns null
+        val manager = AppPackageManager(clock)
+        assertEquals("", manager.resolve(context, "other", "Chat", null))
+        assertEquals("", manager.resolve(context, "package", "org.self", null))
+        assertEquals("", manager.resolve(context, "package", "org.absent", null))
+        verify(exactly = 0) { packageManager.getInstalledApplications(any<Int>()) }
     }
 
     private fun applications(count: Int, prefix: String): List<ApplicationInfo> =

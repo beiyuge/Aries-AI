@@ -36,11 +36,13 @@ class DependencyInjectionContractTest {
             "single { AutomationLiveNotification(androidContext()) }",
             "single { AutomationOverlay(get()) }",
             "single { ScreenshotOverlayGuard(get()) }",
-            "ToolRegistration(",
+            "single { AppPackageManager() }",
+            "single { AutomationRuntime(",
         ).forEach { binding ->
             assertTrue("Missing production singleton binding: $binding", module.contains(binding))
         }
 
+        assertFalse("Only the Rust catalog registers actions", module.contains("ToolRegistration("))
         val mainSourceRoot = sourceFile("com/ai/phoneagent/AriesAgentApp.kt").parentFile
         checkNotNull(mainSourceRoot)
         val fallbackFiles = mainSourceRoot.walkTopDown()

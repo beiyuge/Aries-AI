@@ -47,7 +47,7 @@ fn start(reviewed: Option<Time>, level: Level) -> Agent {
 }
 fn observe(agent: &mut Agent, frame: &Observation) -> Effect {
     agent.advance(Event::Observed {
-        observation: frame.clone(),
+        observation: Box::new(frame.clone()),
     })
 }
 fn wake(agent: &mut Agent, frame: &Observation) -> Effect {

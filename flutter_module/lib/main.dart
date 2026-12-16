@@ -3,8 +3,12 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'core/task_api.g.dart';
 import 'design_system/aries_theme.dart';
 import 'features/automation/task_page.dart';
+import 'features/automation/panel.dart';
 
 void main() => runApp(const AriesTasks());
+
+@pragma('vm:entry-point')
+void automationPanelMain() => runApp(const AutomationPanel());
 
 class AriesTasks extends StatefulWidget {
   const AriesTasks({super.key, this.host});

@@ -4,6 +4,7 @@ import android.accessibilityservice.AccessibilityService
 import android.content.Context
 import android.content.Intent
 import com.ai.phoneagent.PhoneAgentAccessibilityService
+import com.ai.phoneagent.automationInputValue
 import com.ai.phoneagent.core.automation.DeviceAction
 import com.ai.phoneagent.core.automation.DispatchResult
 import com.ai.phoneagent.core.automation.ListPlan
@@ -32,6 +33,13 @@ class ActionExecutorTest {
         1, null, null, 360, 800, ScreenTarget(1, "test.clock", inputFocused = true),
     )
     private val tap = DeviceAction("tap", mapOf("element" to "500,250"), point = ScreenPoint(180, 200))
+
+    @Test fun singleKeyInputUsesOnlyTextSuppliedByTheBoundEditor() {
+        assertEquals("5", automationInputValue(null, "5"))
+        assertEquals("5", automationInputValue("", "5"))
+        assertEquals("75", automationInputValue("7", "5"))
+        assertEquals("07:50", automationInputValue("7", "07:50"))
+    }
 
     @Test fun staleApprovalAndWrongDisplayNeverReachAndroid() = runBlocking {
         assertEquals(DispatchResult.STALE, executor.execute(tap, screen, 0) { false })

@@ -7,7 +7,7 @@ import com.ai.phoneagent.ShizukuBridge
 import com.ai.phoneagent.core.automation.AndroidScreenDriver
 import com.ai.phoneagent.core.automation.DeviceAction
 import com.ai.phoneagent.core.automation.alarm.PickerInfo
-import com.ai.phoneagent.core.automation.alarm.alarmScene
+import com.ai.phoneagent.core.automation.alarm.alarmCells
 import com.ai.phoneagent.core.automation.ListInfo
 import com.ai.phoneagent.core.automation.ListPlan
 import com.ai.phoneagent.core.automation.DispatchResult
@@ -30,7 +30,7 @@ import kotlinx.serialization.json.put
 
 internal interface TaskDevice : AutoCloseable {
     suspend fun prepare(background: Boolean): Boolean
-    fun resolve(target: String): String
+    fun resolve(target: String, kind: String, pin: String?): String
     suspend fun observe(image: Boolean): JsonObject
     suspend fun dispatch(effect: JsonObject): JsonObject
     fun image(): PhoneAgentAccessibilityService.ScreenshotData?
@@ -70,16 +70,12 @@ internal class AndroidTaskDevice(
             context, service, spec.config.copy(screenMode = mode), ScreenshotManager(guard),
             overlay, spec.runId, started, {},
         )
-        if (spec.reviewedAlarm == null) apps.initializeCache(context)
         prepared = driver.prepare()
         return prepared
     }
 
-    override fun resolve(target: String): String {
-        val name = target.trim()
-        val pkg = if (name.matches(PACKAGE)) name else apps.resolveExactPackage(name)
-        return pkg?.takeIf { it != context.packageName && context.packageManager.getLaunchIntentForPackage(it)?.component?.packageName == it }.orEmpty()
-    }
+    override fun resolve(target: String, kind: String, pin: String?) =
+        apps.resolve(context, kind, target, pin)
 
     override fun image() = current?.image
 
@@ -108,8 +104,8 @@ internal class AndroidTaskDevice(
                 put("width", o.width)
                 put("height", o.height)
                 if (!host && !sensitive && o.target != null && screen != null) {
-                    spec.clockGoal?.takeIf { it.verifyList && it.packageName == o.target.packageName }?.let { goal ->
-                        put("alarm", screen.alarmScene(goal))
+                    if (spec.clockGoal?.let { it.verifyList && it.packageName == o.target.packageName } == true) {
+                        put("alarmCells", screen.alarmCells())
                     }
                     screen.alarmPicker?.let { put("picker", Json.encodeToJsonElement(PickerInfo.serializer(), it.info)) }
                     put("lists", buildJsonArray {
@@ -200,9 +196,5 @@ internal class AndroidTaskDevice(
         decision = null
         if (::driver.isInitialized) driver.close()
         prepared = false
-    }
-
-    private companion object {
-        val PACKAGE = Regex("[a-zA-Z][a-zA-Z0-9_]*(?:\\.[a-zA-Z0-9_]+)+")
     }
 }

@@ -136,7 +136,7 @@ class AutomationChannelDeviceTest {
                             assertTrue(display > 0)
                             mainWindow = checkNotNull(service.targetRoot(0)).windowId
                             // Let the Rust launch shortcut and the production display driver open the fixture.
-                            assertEquals(fixture, device.resolve(fixture))
+                            assertEquals(fixture, device.resolve(fixture, "package", null))
                             return true
                         }
                         val intent = Intent().setClassName(fixture, ChannelFixtureActivity::class.java.name)

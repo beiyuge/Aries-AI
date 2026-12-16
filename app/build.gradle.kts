@@ -57,6 +57,14 @@ check(listOf("arm64-v8a", "x86_64").all { rustArtifacts.resolve("$it/libaries_an
     "Run python3 scripts/build_android.py first to prepare both Rust ABIs and the Flutter AARs."
 }
 
+// Use the native host library in JVM tests. Never package it into the APK.
+val hostRust = rootProject.file("rust/target/debug")
+tasks.withType<Test>().configureEach {
+    inputs.file(hostRust.resolve(System.mapLibraryName("aries_android")))
+        .withPathSensitivity(PathSensitivity.NONE)
+    systemProperty("java.library.path", hostRust.absolutePath + File.pathSeparator + System.getProperty("java.library.path"))
+}
+
 android {
     sourceSets["main"].jniLibs.directories.add(rustArtifacts.absolutePath)
     namespace = "com.ai.phoneagent"

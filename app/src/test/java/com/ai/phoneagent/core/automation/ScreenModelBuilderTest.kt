@@ -28,7 +28,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.robolectric.RobolectricTestRunner
+import com.ai.phoneagent.automation.NativeRuntimeRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
@@ -38,7 +38,7 @@ import org.robolectric.annotation.Config
  * 注意：真实 [AccessibilityNodeInfo.addChild] 只接受 View；Robolectric 的 shadow
  * 提供 `addChild(AccessibilityNodeInfo)`，这里用它构造测试树。
  */
-@RunWith(RobolectricTestRunner::class)
+@RunWith(NativeRuntimeRunner::class)
 @Config(sdk = [35], application = Application::class)
 class ScreenModelBuilderTest {
 

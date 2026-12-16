@@ -223,7 +223,9 @@ impl Session {
         if let Phase::Resolve = self.phase
             && let Some(app) = &route.app
         {
-            return Effect::Resolve { app: app.clone() };
+            return Effect::Resolve {
+                app: app.as_str().into(),
+            };
         }
         Effect::Prepare {
             background: route.background,
@@ -309,7 +311,15 @@ impl Session {
                 }
             }
             Event::Resolved { package } if matches!(self.phase, Phase::Resolve) => {
-                if package.is_empty() {
+                let requested = self.route.as_ref().and_then(|route| route.app.as_deref());
+                if !requested
+                    .is_some_and(|app| aries_core::apps::LaunchTarget::from(app).accepts(&package))
+                {
+                    // An absent app is recoverable. An unexpected non-empty reply
+                    // violates the launch binding. Do not observe an unrelated app.
+                    if !package.is_empty() {
+                        return done(Terminal::Stop, "返回的应用与目标不匹配，未启动应用");
+                    }
                     self.agent.planner.record(Receipt::error(
                         "app_not_found",
                         "未找到指定应用，请核实名称并重新选择",
@@ -329,7 +339,7 @@ pub fn run<H: Host>(task: Task, host: &mut H) -> Result<Turn, H::Error> {
         last_activity: host.now_ms(),
         idle: task.idle_timeout_ms,
         decision: None,
-        model_ms: task.config.model_timeout_ms.clamp(1000, 300_000),
+        model_ms: task.config.reasoning_effort.timeout_ms(),
     };
     // An exact local clock procedure is already bound to a system app. A
     // caller-specified display still takes precedence, including background.

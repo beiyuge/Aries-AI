@@ -67,7 +67,35 @@ fn schema_and_validator_share_one_allowlist_per_phase() {
             assert_eq!(f["parameters"]["additionalProperties"], false);
             assert!(f["parameters"]["properties"].is_object());
         }
-        for name in ["save_alarm", "adjust_time", "call_api", "shell", "fetch"] {
+        for name in [
+            "save_alarm",
+            "adjust_time",
+            "call_api",
+            "shell",
+            "fetch",
+            "http_get",
+            "http_post",
+            "download",
+            "ping",
+            "get_ip",
+            "dns_lookup",
+            "read_file",
+            "write_file",
+            "delete",
+            "list_dir",
+            "create_dir",
+            "exists",
+            "copy",
+            "move",
+            "file_info",
+            "compress",
+            "get_installed_apps",
+            "launch_app",
+            "press_key",
+            "click_element",
+            "get_ui_tree",
+            "screenshot",
+        ] {
             assert!(!names.contains(name));
             assert!(scope.action(&decode(name, json!({}))).is_err());
         }

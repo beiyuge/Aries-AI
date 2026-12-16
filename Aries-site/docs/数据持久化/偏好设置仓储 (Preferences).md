@@ -458,7 +458,6 @@ val dataModule = module {
     single { AppPreferencesRepository(androidContext()) }
     single { FloatingChatPreferencesRepository(androidContext()) }
     single { VirtualDisplayConfigRepository(androidContext()) }
-    single { ToolPermissionsRepository(androidContext()) }
     single { AutomationResultsRepository(androidContext()) }
 }
 ```

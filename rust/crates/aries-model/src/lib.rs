@@ -2,7 +2,9 @@
 //! reasoning block or screen label is interpreted as a device command.
 mod catalog;
 mod conversation;
+pub mod provider;
 pub mod route;
+pub mod stream;
 mod swipe;
 
 pub use catalog::Scope;

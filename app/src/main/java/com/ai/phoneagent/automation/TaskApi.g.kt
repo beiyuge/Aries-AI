@@ -211,6 +211,37 @@ enum class TaskCommand(val raw: Int) {
   }
 }
 
+enum class PanelPage(val raw: Int) {
+  PREFERENCES(0),
+  CONSOLE(1);
+
+  companion object {
+    fun ofRaw(raw: Int): PanelPage? {
+      return values().firstOrNull { it.raw == raw }
+    }
+  }
+}
+
+enum class PanelCommand(val raw: Int) {
+  BACK(0),
+  SHOW_CONSOLE(1),
+  OPEN_TASK(2),
+  REFRESH(3),
+  ACCESSIBILITY(4),
+  SHIZUKU(5),
+  COPY_LOG(6),
+  LEVEL(7),
+  CONFIRM_FULL(8),
+  REASONING(9),
+  COUNTDOWN(10);
+
+  companion object {
+    fun ofRaw(raw: Int): PanelCommand? {
+      return values().firstOrNull { it.raw == raw }
+    }
+  }
+}
+
 /** Generated class from Pigeon that represents data sent in messages. */
 data class TaskFrame (
   val runId: String,
@@ -346,6 +377,101 @@ data class TaskPalette (
     return result
   }
 }
+
+/**
+ * The panel never receives a model key, a device snapshot, or a task log
+ * while the user is on the preferences page.
+ *
+ * Generated class from Pigeon that represents data sent in messages.
+ */
+data class PanelFrame (
+  val revision: Long,
+  val page: PanelPage,
+  val palette: TaskPalette,
+  val summary: String,
+  val badge: String,
+  val editable: Boolean,
+  val level: String? = null,
+  val reasoning: String? = null,
+  val countdown: Boolean? = null,
+  val local: Boolean? = null,
+  val accessibility: String? = null,
+  val shizuku: String? = null,
+  val permissionAction: String? = null,
+  val runId: String? = null,
+  val log: String? = null
+)
+ {
+  companion object {
+    fun fromList(pigeonVar_list: List<Any?>): PanelFrame {
+      val revision = pigeonVar_list[0] as Long
+      val page = pigeonVar_list[1] as PanelPage
+      val palette = pigeonVar_list[2] as TaskPalette
+      val summary = pigeonVar_list[3] as String
+      val badge = pigeonVar_list[4] as String
+      val editable = pigeonVar_list[5] as Boolean
+      val level = pigeonVar_list[6] as String?
+      val reasoning = pigeonVar_list[7] as String?
+      val countdown = pigeonVar_list[8] as Boolean?
+      val local = pigeonVar_list[9] as Boolean?
+      val accessibility = pigeonVar_list[10] as String?
+      val shizuku = pigeonVar_list[11] as String?
+      val permissionAction = pigeonVar_list[12] as String?
+      val runId = pigeonVar_list[13] as String?
+      val log = pigeonVar_list[14] as String?
+      return PanelFrame(revision, page, palette, summary, badge, editable, level, reasoning, countdown, local, accessibility, shizuku, permissionAction, runId, log)
+    }
+  }
+  fun toList(): List<Any?> {
+    return listOf(
+      revision,
+      page,
+      palette,
+      summary,
+      badge,
+      editable,
+      level,
+      reasoning,
+      countdown,
+      local,
+      accessibility,
+      shizuku,
+      permissionAction,
+      runId,
+      log,
+    )
+  }
+  override fun equals(other: Any?): Boolean {
+    if (other == null || other.javaClass != javaClass) {
+      return false
+    }
+    if (this === other) {
+      return true
+    }
+    val other = other as PanelFrame
+    return TaskApiPigeonUtils.deepEquals(this.revision, other.revision) && TaskApiPigeonUtils.deepEquals(this.page, other.page) && TaskApiPigeonUtils.deepEquals(this.palette, other.palette) && TaskApiPigeonUtils.deepEquals(this.summary, other.summary) && TaskApiPigeonUtils.deepEquals(this.badge, other.badge) && TaskApiPigeonUtils.deepEquals(this.editable, other.editable) && TaskApiPigeonUtils.deepEquals(this.level, other.level) && TaskApiPigeonUtils.deepEquals(this.reasoning, other.reasoning) && TaskApiPigeonUtils.deepEquals(this.countdown, other.countdown) && TaskApiPigeonUtils.deepEquals(this.local, other.local) && TaskApiPigeonUtils.deepEquals(this.accessibility, other.accessibility) && TaskApiPigeonUtils.deepEquals(this.shizuku, other.shizuku) && TaskApiPigeonUtils.deepEquals(this.permissionAction, other.permissionAction) && TaskApiPigeonUtils.deepEquals(this.runId, other.runId) && TaskApiPigeonUtils.deepEquals(this.log, other.log)
+  }
+
+  override fun hashCode(): Int {
+    var result = javaClass.hashCode()
+    result = 31 * result + TaskApiPigeonUtils.deepHash(this.revision)
+    result = 31 * result + TaskApiPigeonUtils.deepHash(this.page)
+    result = 31 * result + TaskApiPigeonUtils.deepHash(this.palette)
+    result = 31 * result + TaskApiPigeonUtils.deepHash(this.summary)
+    result = 31 * result + TaskApiPigeonUtils.deepHash(this.badge)
+    result = 31 * result + TaskApiPigeonUtils.deepHash(this.editable)
+    result = 31 * result + TaskApiPigeonUtils.deepHash(this.level)
+    result = 31 * result + TaskApiPigeonUtils.deepHash(this.reasoning)
+    result = 31 * result + TaskApiPigeonUtils.deepHash(this.countdown)
+    result = 31 * result + TaskApiPigeonUtils.deepHash(this.local)
+    result = 31 * result + TaskApiPigeonUtils.deepHash(this.accessibility)
+    result = 31 * result + TaskApiPigeonUtils.deepHash(this.shizuku)
+    result = 31 * result + TaskApiPigeonUtils.deepHash(this.permissionAction)
+    result = 31 * result + TaskApiPigeonUtils.deepHash(this.runId)
+    result = 31 * result + TaskApiPigeonUtils.deepHash(this.log)
+    return result
+  }
+}
 private open class TaskApiPigeonCodec : StandardMessageCodec() {
   override fun readValueOfType(type: Byte, buffer: ByteBuffer): Any? {
     return when (type) {
@@ -355,13 +481,28 @@ private open class TaskApiPigeonCodec : StandardMessageCodec() {
         }
       }
       130.toByte() -> {
+        return (readValue(buffer) as Long?)?.let {
+          PanelPage.ofRaw(it.toInt())
+        }
+      }
+      131.toByte() -> {
+        return (readValue(buffer) as Long?)?.let {
+          PanelCommand.ofRaw(it.toInt())
+        }
+      }
+      132.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
           TaskFrame.fromList(it)
         }
       }
-      131.toByte() -> {
+      133.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
           TaskPalette.fromList(it)
+        }
+      }
+      134.toByte() -> {
+        return (readValue(buffer) as? List<Any?>)?.let {
+          PanelFrame.fromList(it)
         }
       }
       else -> super.readValueOfType(type, buffer)
@@ -373,18 +514,31 @@ private open class TaskApiPigeonCodec : StandardMessageCodec() {
         stream.write(129)
         writeValue(stream, value.raw.toLong())
       }
-      is TaskFrame -> {
+      is PanelPage -> {
         stream.write(130)
+        writeValue(stream, value.raw.toLong())
+      }
+      is PanelCommand -> {
+        stream.write(131)
+        writeValue(stream, value.raw.toLong())
+      }
+      is TaskFrame -> {
+        stream.write(132)
         writeValue(stream, value.toList())
       }
       is TaskPalette -> {
-        stream.write(131)
+        stream.write(133)
+        writeValue(stream, value.toList())
+      }
+      is PanelFrame -> {
+        stream.write(134)
         writeValue(stream, value.toList())
       }
       else -> super.writeValue(stream, value)
     }
   }
 }
+
 
 /** Generated interface from Pigeon that represents a handler of messages from Flutter. */
 interface TaskHost {
@@ -506,6 +660,108 @@ class TaskListener(private val binaryMessenger: BinaryMessenger, private val mes
     val channelName = "dev.flutter.pigeon.aries_ui.TaskListener.appearance$separatedMessageChannelSuffix"
     val channel = BasicMessageChannel<Any?>(binaryMessenger, channelName, codec)
     channel.send(listOf(paletteArg)) {
+      if (it is List<*>) {
+        if (it.size > 1) {
+          callback(Result.failure(FlutterError(it[0] as String, it[1] as String, it[2] as String?)))
+        } else {
+          callback(Result.success(Unit))
+        }
+      } else {
+        callback(Result.failure(TaskApiPigeonUtils.createConnectionError(channelName)))
+      }
+    }
+  }
+}
+/** Generated interface from Pigeon that represents a handler of messages from Flutter. */
+interface PanelHost {
+  fun attach(callback: (Result<PanelFrame>) -> Unit)
+  fun displayed(revision: Long)
+  fun submit(revision: Long, command: PanelCommand, value: String, callback: (Result<Boolean>) -> Unit)
+
+  companion object {
+    /** The codec used by PanelHost. */
+    val codec: MessageCodec<Any?> by lazy {
+      TaskApiPigeonCodec()
+    }
+    /** Sets up an instance of `PanelHost` to handle messages through the `binaryMessenger`. */
+    @JvmOverloads
+    fun setUp(binaryMessenger: BinaryMessenger, api: PanelHost?, messageChannelSuffix: String = "") {
+      val separatedMessageChannelSuffix = if (messageChannelSuffix.isNotEmpty()) ".$messageChannelSuffix" else ""
+      run {
+        val channel = BasicMessageChannel<Any?>(binaryMessenger, "dev.flutter.pigeon.aries_ui.PanelHost.attach$separatedMessageChannelSuffix", codec)
+        if (api != null) {
+          channel.setMessageHandler { _, reply ->
+            api.attach{ result: Result<PanelFrame> ->
+              val error = result.exceptionOrNull()
+              if (error != null) {
+                reply.reply(TaskApiPigeonUtils.wrapError(error))
+              } else {
+                val data = result.getOrNull()
+                reply.reply(TaskApiPigeonUtils.wrapResult(data))
+              }
+            }
+          }
+        } else {
+          channel.setMessageHandler(null)
+        }
+      }
+      run {
+        val channel = BasicMessageChannel<Any?>(binaryMessenger, "dev.flutter.pigeon.aries_ui.PanelHost.displayed$separatedMessageChannelSuffix", codec)
+        if (api != null) {
+          channel.setMessageHandler { message, reply ->
+            val args = message as List<Any?>
+            val revisionArg = args[0] as Long
+            val wrapped: List<Any?> = try {
+              api.displayed(revisionArg)
+              listOf(null)
+            } catch (exception: Throwable) {
+              TaskApiPigeonUtils.wrapError(exception)
+            }
+            reply.reply(wrapped)
+          }
+        } else {
+          channel.setMessageHandler(null)
+        }
+      }
+      run {
+        val channel = BasicMessageChannel<Any?>(binaryMessenger, "dev.flutter.pigeon.aries_ui.PanelHost.submit$separatedMessageChannelSuffix", codec)
+        if (api != null) {
+          channel.setMessageHandler { message, reply ->
+            val args = message as List<Any?>
+            val revisionArg = args[0] as Long
+            val commandArg = args[1] as PanelCommand
+            val valueArg = args[2] as String
+            api.submit(revisionArg, commandArg, valueArg) { result: Result<Boolean> ->
+              val error = result.exceptionOrNull()
+              if (error != null) {
+                reply.reply(TaskApiPigeonUtils.wrapError(error))
+              } else {
+                val data = result.getOrNull()
+                reply.reply(TaskApiPigeonUtils.wrapResult(data))
+              }
+            }
+          }
+        } else {
+          channel.setMessageHandler(null)
+        }
+      }
+    }
+  }
+}
+/** Generated class from Pigeon that represents Flutter messages that can be called from Kotlin. */
+class PanelListener(private val binaryMessenger: BinaryMessenger, private val messageChannelSuffix: String = "") {
+  companion object {
+    /** The codec used by PanelListener. */
+    val codec: MessageCodec<Any?> by lazy {
+      TaskApiPigeonCodec()
+    }
+  }
+  fun changed(frameArg: PanelFrame, callback: (Result<Unit>) -> Unit)
+{
+    val separatedMessageChannelSuffix = if (messageChannelSuffix.isNotEmpty()) ".$messageChannelSuffix" else ""
+    val channelName = "dev.flutter.pigeon.aries_ui.PanelListener.changed$separatedMessageChannelSuffix"
+    val channel = BasicMessageChannel<Any?>(binaryMessenger, channelName, codec)
+    channel.send(listOf(frameArg)) {
       if (it is List<*>) {
         if (it.size > 1) {
           callback(Result.failure(FlutterError(it[0] as String, it[1] as String, it[2] as String?)))

@@ -1,5 +1,6 @@
 //! Wire types shared by the portable state machine and its host.
 //! Images stay in a platform-owned buffer. An observation identifies a single usable frame.
+pub mod apps;
 pub mod clock;
 pub mod gesture;
 pub mod list;
@@ -18,6 +19,28 @@ pub enum Level {
     Full,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ReasoningEffort {
+    #[default]
+    Default,
+    None,
+    Low,
+    Medium,
+    High,
+}
+
+impl ReasoningEffort {
+    pub fn timeout_ms(self) -> u64 {
+        match self {
+            Self::Default | Self::None => 45_000,
+            Self::Low => 60_000,
+            Self::Medium => 90_000,
+            Self::High => 150_000,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Config {
@@ -34,7 +57,7 @@ pub struct Config {
     pub isolated: bool,
     pub cloud: bool,
     pub verify_alarm_list: bool,
-    pub model_timeout_ms: u64,
+    pub reasoning_effort: ReasoningEffort,
     pub max_steps: u32,
     pub max_model_retries: u32,
     pub retry_delay_ms: u64,
@@ -53,7 +76,7 @@ impl Default for Config {
             isolated: false,
             cloud: true,
             verify_alarm_list: false,
-            model_timeout_ms: 45_000,
+            reasoning_effort: ReasoningEffort::default(),
             max_steps: 100,
             max_model_retries: 3,
             retry_delay_ms: 700,
@@ -76,6 +99,8 @@ pub struct Observation {
     pub targets: BTreeMap<String, String>,
     pub lists: Vec<list::ListInfo>,
     pub picker: Option<clock::Picker>,
+    pub alarm_cells: Option<Vec<clock::AlarmCell>>,
+    #[serde(skip)]
     pub alarm: Option<clock::AlarmScene>,
     pub has_image: bool,
     pub poor_tree: bool,
@@ -146,7 +171,7 @@ pub enum Event {
         ready: bool,
     },
     Observed {
-        observation: Observation,
+        observation: Box<Observation>,
     },
     Model {
         message: Value,
@@ -233,7 +258,8 @@ pub enum Effect {
         delay_ms: u64,
     },
     Resolve {
-        app: String,
+        #[serde(flatten)]
+        app: apps::LaunchTarget,
     },
     Dispatch {
         action: Action,

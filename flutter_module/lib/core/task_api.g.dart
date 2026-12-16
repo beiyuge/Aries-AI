@@ -117,6 +117,25 @@ enum TaskCommand {
   next,
 }
 
+enum PanelPage {
+  preferences,
+  console,
+}
+
+enum PanelCommand {
+  back,
+  showConsole,
+  openTask,
+  refresh,
+  accessibility,
+  shizuku,
+  copyLog,
+  level,
+  confirmFull,
+  reasoning,
+  countdown,
+}
+
 class TaskFrame {
   TaskFrame({
     required this.runId,
@@ -282,6 +301,118 @@ class TaskPalette {
   int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
 }
 
+/// The panel never receives a model key, a device snapshot, or a task log
+/// while the user is on the preferences page.
+class PanelFrame {
+  PanelFrame({
+    required this.revision,
+    required this.page,
+    required this.palette,
+    required this.summary,
+    required this.badge,
+    required this.editable,
+    this.level,
+    this.reasoning,
+    this.countdown,
+    this.local,
+    this.accessibility,
+    this.shizuku,
+    this.permissionAction,
+    this.runId,
+    this.log,
+  });
+
+  int revision;
+
+  PanelPage page;
+
+  TaskPalette palette;
+
+  String summary;
+
+  String badge;
+
+  bool editable;
+
+  String? level;
+
+  String? reasoning;
+
+  bool? countdown;
+
+  bool? local;
+
+  String? accessibility;
+
+  String? shizuku;
+
+  String? permissionAction;
+
+  String? runId;
+
+  String? log;
+
+  List<Object?> _toList() {
+    return <Object?>[
+      revision,
+      page,
+      palette,
+      summary,
+      badge,
+      editable,
+      level,
+      reasoning,
+      countdown,
+      local,
+      accessibility,
+      shizuku,
+      permissionAction,
+      runId,
+      log,
+    ];
+  }
+
+  Object encode() {
+    return _toList();  }
+
+  static PanelFrame decode(Object result) {
+    result as List<Object?>;
+    return PanelFrame(
+      revision: result[0]! as int,
+      page: result[1]! as PanelPage,
+      palette: result[2]! as TaskPalette,
+      summary: result[3]! as String,
+      badge: result[4]! as String,
+      editable: result[5]! as bool,
+      level: result[6] as String?,
+      reasoning: result[7] as String?,
+      countdown: result[8] as bool?,
+      local: result[9] as bool?,
+      accessibility: result[10] as String?,
+      shizuku: result[11] as String?,
+      permissionAction: result[12] as String?,
+      runId: result[13] as String?,
+      log: result[14] as String?,
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! PanelFrame || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(revision, other.revision) && _deepEquals(page, other.page) && _deepEquals(palette, other.palette) && _deepEquals(summary, other.summary) && _deepEquals(badge, other.badge) && _deepEquals(editable, other.editable) && _deepEquals(level, other.level) && _deepEquals(reasoning, other.reasoning) && _deepEquals(countdown, other.countdown) && _deepEquals(local, other.local) && _deepEquals(accessibility, other.accessibility) && _deepEquals(shizuku, other.shizuku) && _deepEquals(permissionAction, other.permissionAction) && _deepEquals(runId, other.runId) && _deepEquals(log, other.log);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+}
+
 
 class _PigeonCodec extends StandardMessageCodec {
   const _PigeonCodec();
@@ -293,11 +424,20 @@ class _PigeonCodec extends StandardMessageCodec {
     }    else if (value is TaskCommand) {
       buffer.putUint8(129);
       writeValue(buffer, value.index);
-    }    else if (value is TaskFrame) {
+    }    else if (value is PanelPage) {
       buffer.putUint8(130);
+      writeValue(buffer, value.index);
+    }    else if (value is PanelCommand) {
+      buffer.putUint8(131);
+      writeValue(buffer, value.index);
+    }    else if (value is TaskFrame) {
+      buffer.putUint8(132);
       writeValue(buffer, value.encode());
     }    else if (value is TaskPalette) {
-      buffer.putUint8(131);
+      buffer.putUint8(133);
+      writeValue(buffer, value.encode());
+    }    else if (value is PanelFrame) {
+      buffer.putUint8(134);
       writeValue(buffer, value.encode());
     } else {
       super.writeValue(buffer, value);
@@ -311,9 +451,17 @@ class _PigeonCodec extends StandardMessageCodec {
         final value = readValue(buffer) as int?;
         return value == null ? null : TaskCommand.values[value];
       case 130:
-        return TaskFrame.decode(readValue(buffer)!);
+        final value = readValue(buffer) as int?;
+        return value == null ? null : PanelPage.values[value];
       case 131:
+        final value = readValue(buffer) as int?;
+        return value == null ? null : PanelCommand.values[value];
+      case 132:
+        return TaskFrame.decode(readValue(buffer)!);
+      case 133:
         return TaskPalette.decode(readValue(buffer)!);
+      case 134:
+        return PanelFrame.decode(readValue(buffer)!);
       default:
         return super.readValueOfType(type, buffer);
     }
@@ -451,6 +599,107 @@ abstract class TaskListener {
           final TaskPalette arg_palette = args[0]! as TaskPalette;
           try {
             api.appearance(arg_palette);
+            return wrapResponse(empty: true);
+          } on PlatformException catch (e) {
+            return wrapResponse(error: e);
+          }          catch (e) {
+            return wrapResponse(error: PlatformException(code: 'error', message: e.toString()));
+          }
+        });
+      }
+    }
+  }
+}
+
+class PanelHost {
+  /// Constructor for [PanelHost].  The [binaryMessenger] named argument is
+  /// available for dependency injection.  If it is left null, the default
+  /// BinaryMessenger will be used which routes to the host platform.
+  PanelHost({BinaryMessenger? binaryMessenger, String messageChannelSuffix = ''})
+      : pigeonVar_binaryMessenger = binaryMessenger,
+        pigeonVar_messageChannelSuffix = messageChannelSuffix.isNotEmpty ? '.$messageChannelSuffix' : '';
+  final BinaryMessenger? pigeonVar_binaryMessenger;
+
+  static const MessageCodec<Object?> pigeonChannelCodec = _PigeonCodec();
+
+  final String pigeonVar_messageChannelSuffix;
+
+  Future<PanelFrame> attach() async {
+    final pigeonVar_channelName = 'dev.flutter.pigeon.aries_ui.PanelHost.attach$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(null);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+        pigeonVar_replyList,
+        pigeonVar_channelName,
+        isNullValid: false,
+    )
+    ;
+    return pigeonVar_replyValue! as PanelFrame;
+  }
+
+  Future<void> displayed(int revision) async {
+    final pigeonVar_channelName = 'dev.flutter.pigeon.aries_ui.PanelHost.displayed$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(<Object?>[revision]);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+
+    _extractReplyValueOrThrow(
+        pigeonVar_replyList,
+        pigeonVar_channelName,
+        isNullValid: true,
+    )
+    ;
+  }
+
+  Future<bool> submit(int revision, PanelCommand command, String value) async {
+    final pigeonVar_channelName = 'dev.flutter.pigeon.aries_ui.PanelHost.submit$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(<Object?>[revision, command, value]);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+        pigeonVar_replyList,
+        pigeonVar_channelName,
+        isNullValid: false,
+    )
+    ;
+    return pigeonVar_replyValue! as bool;
+  }
+}
+
+abstract class PanelListener {
+  static const MessageCodec<Object?> pigeonChannelCodec = _PigeonCodec();
+
+  void changed(PanelFrame frame);
+
+  static void setUp(PanelListener? api, {BinaryMessenger? binaryMessenger, String messageChannelSuffix = '',}) {
+    messageChannelSuffix = messageChannelSuffix.isNotEmpty ? '.$messageChannelSuffix' : '';
+    {
+      final pigeonVar_channel = BasicMessageChannel<Object?>(
+          'dev.flutter.pigeon.aries_ui.PanelListener.changed$messageChannelSuffix', pigeonChannelCodec,
+          binaryMessenger: binaryMessenger);
+      if (api == null) {
+        pigeonVar_channel.setMessageHandler(null);
+      } else {
+        pigeonVar_channel.setMessageHandler((Object? message) async {
+          final List<Object?> args = message! as List<Object?>;
+          final PanelFrame arg_frame = args[0]! as PanelFrame;
+          try {
+            api.changed(arg_frame);
             return wrapResponse(empty: true);
           } on PlatformException catch (e) {
             return wrapResponse(error: e);

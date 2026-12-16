@@ -1,343 +1,81 @@
 package com.ai.phoneagent.net
 
-import com.ai.phoneagent.helper.StreamingJsonXmlConverter
-import com.google.gson.JsonParser
-import org.json.JSONArray
-import org.json.JSONObject
+import com.sun.net.httpserver.HttpServer
+import java.io.IOException
+import java.net.InetSocketAddress
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
+/** Exercise the actual OkHttp -> Rust -> Kotlin path rather than a test-only JSON parser. */
 class SseParsingTest {
+    private data class Stream(val reasoning: List<String>, val text: List<String>, val failure: Throwable?)
 
-    @Test
-    fun `openai parser parses single token stream`() {
-        val result =
-            parseOpenAiSse(
-                listOf(
-                    "data: {\"choices\":[{\"delta\":{\"content\":\"Hi\"},\"finish_reason\":null}]}",
-                    "data: [DONE]",
-                ),
-                enableToolCall = false,
+    private fun fixture(name: String) = checkNotNull(javaClass.classLoader?.getResourceAsStream("sse/$name"))
+        .bufferedReader().use { it.readText() }
+
+    private fun receive(sse: String, stop: () -> Boolean = { false }): Stream = runBlocking {
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/v1/chat/completions") { exchange ->
+            exchange.requestBody.use { it.readBytes() }
+            exchange.responseHeaders.set("Content-Type", "text/event-stream")
+            val bytes = sse.toByteArray()
+            exchange.sendResponseHeaders(200, bytes.size.toLong())
+            exchange.responseBody.use { it.write(bytes) }
+        }
+        server.start()
+        try {
+            val reasoning = mutableListOf<String>()
+            val text = mutableListOf<String>()
+            val response = AutoGlmClient.sendChatStreamResult(
+                apiKey = "test-key",
+                messages = listOf(ChatRequestMessage("user", "hello")),
+                baseUrl = "http://127.0.0.1:${server.address.port}/v1/",
+                onReasoningDelta = { reasoning += it },
+                onContentDelta = { text += it },
+                shouldStop = stop,
             )
-
-        assertEquals(listOf("Hi"), result.chunks)
-        assertTrue(result.doneSeen)
+            Stream(reasoning, text, response.exceptionOrNull())
+        } finally {
+            server.stop(0)
+        }
     }
 
-    @Test
-    fun `openai parser parses multi token fixture and stops at done`() {
-        val lines = readFixtureLines("normal-stream.txt")
-
-        val result = parseOpenAiSse(lines, enableToolCall = false)
-
-        assertEquals(listOf("Hello", " world"), result.chunks)
-        assertEquals("Hello world", result.chunks.joinToString(""))
-        assertTrue(result.doneSeen)
+    @Test fun `stream stops at done and preserves leading whitespace`() {
+        assertEquals(Stream(emptyList(), listOf("Hello", " world"), null), receive(fixture("normal-stream.txt")))
     }
 
-    @Test
-    fun `openai parser ignores empty lines and non data lines`() {
-        val result =
-            parseOpenAiSse(
-                listOf(
-                    "",
-                    "event: message",
-                    "data:    ",
-                    "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}",
-                    "data: [DONE]",
-                ),
-                enableToolCall = false,
-            )
-
-        assertEquals(listOf("ok"), result.chunks)
+    @Test fun `ignores malformed and empty events without losing valid content`() {
+        assertEquals(Stream(emptyList(), listOf("ok"), null), receive(fixture("error-stream.txt")))
     }
 
-    @Test
-    fun `openai parser requires data prefix with trailing space`() {
-        val result =
-            parseOpenAiSse(
-                listOf(
-                    "data:{\"choices\":[{\"delta\":{\"content\":\"ignored\"}}]}",
-                    "data: [DONE]",
-                ),
-                enableToolCall = false,
-            )
-
-        assertTrue(result.chunks.isEmpty())
-        assertTrue(result.doneSeen)
+    @Test fun `chat SSE never synthesizes executable XML from tool fragments`() {
+        assertEquals(Stream(emptyList(), listOf("result ready"), null), receive(fixture("tool-call-stream.txt")))
     }
 
-    @Test
-    fun `openai parser ignores malformed chunks and continues`() {
-        val lines = readFixtureLines("error-stream.txt")
-
-        val result = parseOpenAiSse(lines, enableToolCall = false)
-
-        assertEquals(listOf("ok"), result.chunks)
-        assertTrue(result.doneSeen)
-    }
-
-    @Test
-    fun `openai parser emits tool call xml then content`() {
-        val lines = readFixtureLines("tool-call-stream.txt")
-
-        val result = parseOpenAiSse(lines, enableToolCall = true)
-
-        assertEquals(
-            listOf(
-                "\n<tool name=\"search\">",
-                "<param name=\"query\">",
-                "kotlin",
-                "</param>",
-                "\n</tool>\n",
-                "result ready",
-            ),
-            result.chunks,
+    @Test fun `separates both reasoning fields from content and accepts message fallback`() {
+        val stream = receive(
+            """
+            event: message
+            data:{"choices":[{"delta":{"reasoning":"one"}}]}
+            data: {"choices":[{"delta":{"reasoning_content":"two","content":"答案🍏"}}]}
+            data: {"choices":[{"message":{"content":"fallback"}}]}
+            data: [DONE]
+            """.trimIndent(),
         )
+        assertEquals(Stream(listOf("one", "two"), listOf("答案🍏", "fallback"), null), stream)
     }
 
-    @Test
-    fun `openai parser flushes unterminated tool block on done`() {
-        val result =
-            parseOpenAiSse(
-                listOf(
-                    "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"function\":{\"name\":\"search\",\"arguments\":\"{\\\"query\\\":\\\"kotlin\\\"}\"}}]}}]}",
-                    "data: [DONE]",
-                ),
-                enableToolCall = true,
-            )
-
-        assertTrue(result.chunks.contains("\n<tool name=\"search\">"))
-        assertTrue(result.chunks.contains("<param name=\"query\">"))
-        assertTrue(result.chunks.contains("kotlin"))
-        assertTrue(result.chunks.contains("</param>"))
-        assertEquals("\n</tool>\n", result.chunks.last())
+    @Test fun `with no usable message the transport reports empty response`() {
+        val stream = receive("event: message\n\ndata: {\"choices\":[]}\ndata: [DONE]")
+        assertTrue(stream.text.isEmpty() && stream.reasoning.isEmpty())
+        assertTrue(stream.failure is IOException)
     }
 
-    @Test
-    fun `autoglm parser accepts data prefix without trailing space`() {
-        val result =
-            parseAutoGlmSse(
-                listOf(
-                    "data:{\"choices\":[{\"delta\":{\"content\":\"A\"}}]}",
-                    "data: [DONE]",
-                )
-            )
-
-        assertEquals(listOf("A"), result.contentDeltas)
-        assertTrue(result.receivedAnyDelta)
+    @Test fun `cancellation delivers no chunks after stop`() {
+        var checks = 0
+        val stream = receive(fixture("normal-stream.txt")) { ++checks > 1 }
+        assertEquals(listOf("Hello"), stream.text)
     }
-
-    @Test
-    fun `autoglm parser reads reasoning content and message fallback`() {
-        val result =
-            parseAutoGlmSse(
-                listOf(
-                    "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"think\",\"content\":\"answer\"}}]}",
-                    "data: {\"choices\":[{\"message\":{\"content\":\"fallback\"}}]}",
-                    "data: [DONE]",
-                )
-            )
-
-        assertEquals(listOf("think"), result.reasoningDeltas)
-        assertEquals(listOf("answer", "fallback"), result.contentDeltas)
-        assertTrue(result.receivedAnyDelta)
-    }
-
-    @Test
-    fun `autoglm parser ignores malformed empty and choice empty chunks`() {
-        val lines = readFixtureLines("error-stream.txt")
-
-        val result = parseAutoGlmSse(lines)
-
-        assertEquals(listOf("ok"), result.contentDeltas)
-        assertTrue(result.receivedAnyDelta)
-        assertTrue(result.doneSeen)
-    }
-
-    @Test
-    fun `autoglm parser marks stream as empty when no delta emitted`() {
-        val result =
-            parseAutoGlmSse(
-                listOf(
-                    "event: message",
-                    "",
-                    "data: {\"choices\":[]}",
-                    "data: [DONE]",
-                )
-            )
-
-        assertFalse(result.receivedAnyDelta)
-        assertTrue(result.contentDeltas.isEmpty())
-    }
-
-    private fun readFixtureLines(name: String): List<String> {
-        val stream = javaClass.classLoader?.getResourceAsStream("sse/$name")
-            ?: throw AssertionError("Missing test fixture: sse/$name")
-        return stream.bufferedReader().use { it.readLines() }
-    }
-
-    private fun parseOpenAiSse(lines: List<String>, enableToolCall: Boolean): OpenAiParseResult {
-        val chunks = mutableListOf<String>()
-        val converter = StreamingJsonXmlConverter()
-        var isInToolCall = false
-        var doneSeen = false
-
-        for (currentLine in lines) {
-            if (!currentLine.startsWith("data: ")) continue
-
-            val data = currentLine.substring(6).trim()
-            if (data == "[DONE]") {
-                doneSeen = true
-                break
-            }
-            if (data.isBlank()) continue
-
-            try {
-                val jsonResponse = JSONObject(data)
-                val choices = jsonResponse.optJSONArray("choices")
-                if (choices == null || choices.length() == 0) continue
-
-                val choice = choices.getJSONObject(0)
-                val delta = choice.optJSONObject("delta") ?: continue
-
-                val toolCalls = delta.optJSONArray("tool_calls")
-                if (toolCalls != null && toolCalls.length() > 0 && enableToolCall) {
-                    processToolCallsDelta(toolCalls, converter, chunks)
-                    isInToolCall = true
-                    continue
-                }
-
-                val content = delta.optString("content", "")
-                if (content.isNotEmpty()) {
-                    if (isInToolCall) {
-                        val events = converter.flush()
-                        events.forEach { event ->
-                            when (event) {
-                                is StreamingJsonXmlConverter.Event.Tag -> chunks += event.text
-                                is StreamingJsonXmlConverter.Event.Content -> chunks += event.text
-                            }
-                        }
-                        chunks += "\n</tool>\n"
-                        isInToolCall = false
-                    }
-                    chunks += content
-                }
-            } catch (_: Exception) {
-                // 固化当前行为：忽略解析错误
-            }
-        }
-
-        if (isInToolCall) {
-            val events = converter.flush()
-            events.forEach { event ->
-                when (event) {
-                    is StreamingJsonXmlConverter.Event.Tag -> chunks += event.text
-                    is StreamingJsonXmlConverter.Event.Content -> chunks += event.text
-                }
-            }
-            chunks += "\n</tool>\n"
-        }
-
-        return OpenAiParseResult(chunks = chunks, doneSeen = doneSeen)
-    }
-
-    private fun processToolCallsDelta(
-        toolCalls: JSONArray,
-        converter: StreamingJsonXmlConverter,
-        chunks: MutableList<String>,
-    ) {
-        for (i in 0 until toolCalls.length()) {
-            val toolCall = toolCalls.getJSONObject(i)
-            val function = toolCall.optJSONObject("function") ?: continue
-
-            val name = function.optString("name", "")
-            if (name.isNotEmpty()) {
-                chunks += "\n<tool name=\"$name\">"
-            }
-
-            val arguments = function.optString("arguments", "")
-            if (arguments.isNotEmpty()) {
-                val events = converter.feed(arguments)
-                events.forEach { event ->
-                    when (event) {
-                        is StreamingJsonXmlConverter.Event.Tag -> chunks += event.text
-                        is StreamingJsonXmlConverter.Event.Content -> chunks += event.text
-                    }
-                }
-            }
-        }
-    }
-
-    private fun parseAutoGlmSse(lines: List<String>): AutoGlmParseResult {
-        val reasoningDeltas = mutableListOf<String>()
-        val contentDeltas = mutableListOf<String>()
-        var receivedAnyDelta = false
-        var doneSeen = false
-
-        for (line in lines) {
-            if (line.isBlank()) continue
-            if (!line.startsWith("data:")) continue
-
-            val data = line.removePrefix("data:").trim()
-            if (data == "[DONE]") {
-                doneSeen = true
-                break
-            }
-
-            val obj = runCatching { JsonParser.parseString(data).asJsonObject }.getOrNull() ?: continue
-
-            val choices = obj.getAsJsonArray("choices") ?: continue
-            if (choices.size() == 0) continue
-
-            val choice0 = choices[0].asJsonObject
-
-            val deltaEl = choice0.get("delta")
-            val delta = if (deltaEl != null && deltaEl.isJsonObject) deltaEl.asJsonObject else null
-
-            if (delta != null) {
-                val reasoningEl = delta.get("reasoning_content") ?: delta.get("reasoning")
-                val contentEl = delta.get("content")
-                val reasoning =
-                    if (reasoningEl != null && !reasoningEl.isJsonNull) reasoningEl.asString else null
-                val content = if (contentEl != null && !contentEl.isJsonNull) contentEl.asString else null
-
-                if (!reasoning.isNullOrEmpty()) reasoningDeltas += reasoning
-                if (!content.isNullOrEmpty()) contentDeltas += content
-                if (!reasoning.isNullOrEmpty() || !content.isNullOrEmpty()) {
-                    receivedAnyDelta = true
-                }
-            } else {
-                val messageEl = choice0.get("message")
-                val message = if (messageEl != null && messageEl.isJsonObject) messageEl.asJsonObject else null
-                val contentEl = message?.get("content")
-                val content = if (contentEl != null && !contentEl.isJsonNull) contentEl.asString else null
-                if (!content.isNullOrEmpty()) contentDeltas += content
-                if (!content.isNullOrEmpty()) {
-                    receivedAnyDelta = true
-                }
-            }
-        }
-
-        return AutoGlmParseResult(
-            reasoningDeltas = reasoningDeltas,
-            contentDeltas = contentDeltas,
-            receivedAnyDelta = receivedAnyDelta,
-            doneSeen = doneSeen,
-        )
-    }
-
-    private data class OpenAiParseResult(
-        val chunks: List<String>,
-        val doneSeen: Boolean,
-    )
-
-    private data class AutoGlmParseResult(
-        val reasoningDeltas: List<String>,
-        val contentDeltas: List<String>,
-        val receivedAnyDelta: Boolean,
-        val doneSeen: Boolean,
-    )
 }

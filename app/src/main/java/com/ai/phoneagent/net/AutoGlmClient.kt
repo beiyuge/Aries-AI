@@ -45,8 +45,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
-import kotlinx.serialization.SerialName
-import kotlinx.serialization.Serializable
+import com.ai.phoneagent.automation.NativeAgent
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -145,33 +144,6 @@ object AutoGlmClient {
                 val ok: Boolean,
                 val statusCode: Int? = null,
                 val message: String? = null,
-        )
-
-        /** 流式响应中的单个 SSE 数据块。 */
-        @Serializable
-        private data class SseChunk(
-                val choices: List<SseChoice>? = null,
-        )
-
-        /** SSE 数据块中的单个候选结果。 */
-        @Serializable
-        private data class SseChoice(
-                val delta: SseDelta? = null,
-                val message: SseMessage? = null,
-        )
-
-        /** 增量内容，区分思维链与正文。 */
-        @Serializable
-        private data class SseDelta(
-                @SerialName("reasoning_content") val reasoningContent: String? = null,
-                val reasoning: String? = null,
-                val content: String? = null,
-        )
-
-        /** 非流式响应中的完整消息。 */
-        @Serializable
-        private data class SseMessage(
-                val content: String? = null,
         )
 
         const val DEFAULT_BASE_URL = "https://open.bigmodel.cn/api/paas/v4/"
@@ -315,50 +287,11 @@ object AutoGlmClient {
                                                         }
 
                                                         val line = source.readUtf8Line() ?: break
-                                                        if (line.isBlank()) continue
-                                                        if (!line.startsWith("data:")) continue
-
-                                                        val data = line.removePrefix("data:").trim()
-                                                        if (data == "[DONE]") break
-
-                                                        val chunk =
-                                                                runCatching {
-                                                                                AppJson.decodeFromString<SseChunk>(
-                                                                                        data
-                                                                                )
-                                                                        }
-                                                                        .getOrNull() ?: continue
-
-                                                        val choice0 =
-                                                                chunk.choices
-                                                                        ?.firstOrNull()
-                                                                        ?: continue
-
-                                                        val delta = choice0.delta
-
-                                                        if (delta != null) {
-                                                                val reasoning =
-                                                                        delta.reasoningContent
-                                                                                ?: delta.reasoning
-                                                                val content = delta.content
-
-                                                                if (!reasoning.isNullOrEmpty())
-                                                                        onReasoningDelta(reasoning)
-                                                                if (!content.isNullOrEmpty())
-                                                                        onContentDelta(content)
-                                                                if (!reasoning.isNullOrEmpty() ||
-                                                                                !content.isNullOrEmpty()
-                                                                ) {
-                                                                        receivedAnyDelta = true
-                                                                }
-                                                        } else {
-                                                                val content = choice0.message?.content
-                                                                if (!content.isNullOrEmpty())
-                                                                        onContentDelta(content)
-                                                                if (!content.isNullOrEmpty()) {
-                                                                        receivedAnyDelta = true
-                                                                }
-                                                        }
+                                                        val delta = NativeAgent.chatDelta(line) ?: continue
+                                                        if (delta.isEmpty()) break
+                                                        if (delta[0].isNotEmpty()) onReasoningDelta(delta[0])
+                                                        if (delta[1].isNotEmpty()) onContentDelta(delta[1])
+                                                        receivedAnyDelta = true
                                                 }
                                         }
                                 } finally {

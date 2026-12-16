@@ -15,7 +15,6 @@ import com.ai.phoneagent.core.automation.automationDisplaySize
 import com.ai.phoneagent.core.cache.ScreenshotOverlayGuard
 import com.ai.phoneagent.core.config.AgentConfiguration
 import com.ai.phoneagent.core.tools.AppPackageManager
-import com.ai.phoneagent.core.tools.extended.ExtendedAppMapping
 import java.time.Duration
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -63,7 +62,7 @@ class AndroidScrollDriverTest {
             "", "", "fixture", false, false, background = false,
         )
         val device = AndroidTaskDevice(
-            context, service, spec, AppPackageManager(ExtendedAppMapping()), overlay,
+            context, service, spec, AppPackageManager(), overlay,
             ScreenshotOverlayGuard(overlay), SystemClock.elapsedRealtime(),
         ) { false }
         val pkg = "com.example.reader"

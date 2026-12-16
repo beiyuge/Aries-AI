@@ -12,6 +12,8 @@
 
 [![License](https://img.shields.io/badge/License-AGPL--3.0-blue.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/Platform-Android%2011+-green.svg)](#-快速开始)
+[![Flutter](https://img.shields.io/badge/Flutter-3.44.0-02569B)](./flutter_module/pubspec.yaml)
+[![Rust](https://img.shields.io/badge/Rust-1.100.1-B34B22)](./rust/rust-toolchain.toml)
 [![Kotlin](https://img.shields.io/badge/Kotlin-2.4.10-purple.svg)](./gradle/libs.versions.toml)
 [![Stars](https://img.shields.io/github/stars/ZG0704666/Aries-AI?style=social)](https://github.com/ZG0704666/Aries-AI)
 
@@ -84,7 +86,7 @@ Aries AI 是一个开源的 Android UI 自动化引擎，通过接入大语言�
 
 **系统要求**为 Android 11（API 30）及以上，支持 `arm64-v8a` 与 `x86_64`。本地 MNN 推理仅支持 ARM64。
 
-1. **安装预览版** 登录 GitHub，打开[本分支的 Android CI](https://github.com/beiyuge/Aries-AI/actions/workflows/ci.yml?query=branch%3Axuanyu%2Fflutter-rust-preview)。签名作业通过后，可以在摘要下载 `Aries-AI-preview.apk`，产物保留 7 天。预览包使用预编译的 Flutter 模块。首次发布需由维护者[配置固定签名](Aries-site/docs/开发规范与工具/构建脚本与工具链.md#配置预览签名)。未配置时只构建和测试。第 13 次构建使用临时签名，只有相同证书才能覆盖安装，请保留旧版和重要数据。
+1. **安装预览版** 登录 GitHub，打开[专用打包工作流](https://github.com/beiyuge/Aries-AI/actions/workflows/build-on-demand.yml?query=branch%3Aci%2Fbuild)，选择源分支为 `xuanyu/flutter-rust-preview` 的成功构建。签名作业通过后，可以在摘要下载 `Aries-AI-preview.apk`，产物保留 7 天。预览包使用预编译的 Flutter 模块。首次发布需由维护者[配置固定签名](Aries-site/docs/开发规范与工具/构建脚本与工具链.md#配置预览签名)。未配置时只构建和测试。第 13 次构建使用临时签名，只有相同证书才能覆盖安装，请保留旧版和重要数据。
 2. **试用单次闹钟** 在首页直接输入「定个闹钟」，填入 `0730`，核对日期和时间后点「设置闹钟」。也可以先输入「定个早上七点半的闹钟」，再确认预填时间。有可用的悬浮窗时可在卡片上操作，否则使用应用内对话框。这个流程无需模型、无障碍或 Shizuku。系统时钟是否实际保存了闹钟，请在时钟应用中核实。
 3. **使用跨应用自动化** 在「设置 → 模型与 API」配置可用模型，再到「设置 → 自动化设置 → 自动化控制中心」检查无障碍连接。希望在后台完成任务时，还需要连接并授权 [Shizuku](https://shizuku.rikka.app/)。按需授予悬浮窗、麦克风或通知权限。
 
@@ -121,7 +123,7 @@ bash gradlew assembleDebug
 | 任务引擎和界面 | Flutter 3.44.0、Rust 1.100.1、cargo-ndk 4.1.2、NDK 28.2.13676358、SDK 36 和 Python 3 |
 | ABI / 应用 ID | `arm64-v8a`、`x86_64` / `com.ai.phoneagent` |
 
-本分支统一使用 Rust 引擎和 Flutter 任务页，不需要启用试用开关。详细步骤见[构建脚本与工具链](./Aries-site/docs/开发规范与工具/构建脚本与工具链.md)。
+本分支默认使用 Rust 引擎。Flutter 负责任务详情、任务结果、自动化设置和控制中心。Android 保留聊天主界面、其他设置、系统权限、悬浮窗和设备输入。详细步骤见[构建脚本与工具链](./Aries-site/docs/开发规范与工具/构建脚本与工具链.md)。
 
 配置 Android SDK 路径后构建，Debug APK 输出为 `app/build/outputs/apk/debug/app-debug.apk`。上述版本来自 [应用构建配置](./app/build.gradle.kts)、[依赖版本目录](./gradle/libs.versions.toml) 和 [CI 工作流](./.github/workflows/ci.yml)。
 
@@ -147,6 +149,16 @@ bash gradlew assembleDebug
 **遇到页面刷新** 界面任务会在窗口切换时短暂等候，再定位控件。能识别目标控件时，旁边时钟跳秒通常不会打断操作。若目标或焦点确实改变，原确认会失效。只有坐标或截图可用时，画面变化仍可能需要重新定位。
 
 **遇到操作失败** 尚未发送的动作可以重新规划。可能已经生效的动作不会因超时而自动重发。看到核实提示时先检查目标应用，避免重复提交。「普通任务倒计时启动」只影响首页的启动确认，不能代答后续提示。
+
+### 按提交核对迁移进度
+
+GitHub 首页的语言统计使用默认分支。要核对预览分支的实际变化，在有对应提交历史的仓库根目录运行以下命令。
+
+```bash
+python3 scripts/migration_stats.py 988748b HEAD
+```
+
+可将 `988748b` 换成任一基准提交。前三行按 Android 主源码、Flutter 的 `lib/` 和 Rust 各 crate 的 `src/` 统计字节数，排除 Pigeon 生成的接口。Rust 内联测试随源码统计。后三行列出包含测试与生成文件的全仓库扩展名总量。GitHub Linguist 另有分类规则。移植逻辑和清理废弃实现都会改变代码量，功能覆盖请结合测试结果判断。
 
 ### 开发集成
 
@@ -223,11 +235,11 @@ Aries-AI/
 
 ### 技术栈
 
-- **Android 宿主** 使用 Kotlin 2.4.10，任务页使用 Dart，执行策略使用 Rust
+- **Android 宿主** 使用 Kotlin 2.4.10，任务与自动化设置使用 Dart，执行策略使用 Rust
 - **构建**：Gradle Wrapper 9.4.1 + AGP 9.2.1
 - **异步**：Kotlin Coroutines
 - **权限管理**：Shizuku（系统级权限）
-- **界面** 使用 Jetpack Compose 和 Material 3，任务页使用 Flutter
+- **界面** 使用 Jetpack Compose 和 Material 3，任务页和自动化设置使用 Flutter
 - **图形处理**：OpenGL ES 3.0+
 - **虚拟屏**：VirtualDisplay + SurfaceTexture
 - **存储与依赖注入**：Room + DataStore + Koin

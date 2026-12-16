@@ -28,20 +28,16 @@ import androidx.compose.ui.res.dimensionResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.disabled
-import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import com.ai.phoneagent.R
 import com.ai.phoneagent.core.automation.ReasoningEffort
 import com.ai.phoneagent.core.designsystem.R as DesignR
-import com.ai.phoneagent.core.designsystem.theme.AriesSettingsValueItem
 
 @Composable
 internal fun AutomationReasoningControl(
     effort: ReasoningEffort,
     localModel: Boolean,
     enabled: Boolean,
-    compact: Boolean = false,
     onChange: (ReasoningEffort) -> Unit,
 ) {
     val editable = enabled && !localModel
@@ -51,28 +47,15 @@ internal fun AutomationReasoningControl(
     val title = stringResource(R.string.automation_reasoning_title)
     val label = stringResource(if (localModel) R.string.automation_reasoning_unavailable else effort.label())
     val note = stringResource(if (localModel) R.string.automation_reasoning_local else R.string.automation_reasoning_note)
-    if (compact) {
-        val description = if (localModel) note else stringResource(R.string.automation_reasoning_description, label)
-        TextButton(
-            onClick = { expanded = true },
-            enabled = editable,
-            colors = textColors,
-            modifier = Modifier.semantics { contentDescription = description },
-            contentPadding = PaddingValues(horizontal = dimensionResource(DesignR.dimen.m3t_spacing_xs)),
-        ) {
-            Text(stringResource(R.string.automation_reasoning_button, label), style = MaterialTheme.typography.labelSmall)
-        }
-    } else {
-        AriesSettingsValueItem(
-            headlineText = title,
-            supportingText = note,
-            value = label,
-            modifier = Modifier.semantics {
-                role = Role.Button
-                if (!editable) disabled()
-            },
-            onClick = if (editable) ({ expanded = true }) else null,
-        )
+    val description = if (localModel) note else stringResource(R.string.automation_reasoning_description, label)
+    TextButton(
+        onClick = { expanded = true },
+        enabled = editable,
+        colors = textColors,
+        modifier = Modifier.semantics { contentDescription = description },
+        contentPadding = PaddingValues(horizontal = dimensionResource(DesignR.dimen.m3t_spacing_xs)),
+    ) {
+        Text(stringResource(R.string.automation_reasoning_button, label), style = MaterialTheme.typography.labelSmall)
     }
     if (expanded && editable) {
         AlertDialog(

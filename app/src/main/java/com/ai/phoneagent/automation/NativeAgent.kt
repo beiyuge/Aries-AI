@@ -16,6 +16,10 @@ import kotlinx.serialization.json.put
 @Keep
 internal object NativeAgent {
     init { System.loadLibrary("aries_android") }
+    external fun pickerLayout(snapshot: String): String?
+    external fun parseAlarm(goal: String, editor: Boolean): String?
+    external fun providerPlan(profile: String): String?
+    external fun chatDelta(line: String): Array<String>?
     external fun chatHandoff(answer: String): String?
     external fun canUseCountdown(instruction: String): Boolean
     external fun run(config: String, port: NativePort): String?
@@ -86,12 +90,7 @@ internal class RunSpec(
         put("level", level.name)
         put("cloud", modelRequired && !local)
         put("verifyAlarmList", clockGoal?.verifyList == true)
-        put("modelTimeoutMs", when (reasoningEffort) {
-            ReasoningEffort.HIGH -> 150_000
-            ReasoningEffort.MEDIUM -> 90_000
-            ReasoningEffort.LOW -> 60_000
-            ReasoningEffort.NONE, ReasoningEffort.DEFAULT -> 45_000
-        })
+        put("reasoningEffort", reasoningEffort.wire)
         put("maxSteps", config.maxSteps)
         put("maxModelRetries", config.maxModelRetries)
         put("retryDelayMs", config.modelRetryBaseDelayMs)

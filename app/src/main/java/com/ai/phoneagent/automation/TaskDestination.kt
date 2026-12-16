@@ -30,6 +30,19 @@ import io.flutter.embedding.engine.FlutterEngine
 import org.koin.compose.koinInject
 
 @Composable
+internal fun automationPalette(): TaskPalette {
+    fun Color.argb() = toArgb().toLong() and 0xffffffffL
+    val colors = MaterialTheme.colorScheme
+    return TaskPalette(
+        colors.primary.argb(), colors.surface.argb(), colors.onSurface.argb(),
+        colors.surfaceContainer.argb(), colors.outlineVariant.argb(), colors.error.argb(),
+        dimensionResource(DesignR.dimen.aries_card_radius).value.toDouble(),
+        dimensionResource(DesignR.dimen.aries_page_padding).value.toDouble(),
+        dimensionResource(DesignR.dimen.aries_card_gap).value.toDouble(),
+    )
+}
+
+@Composable
 fun TaskDestination(navController: NavHostController, runId: String, resultPage: Boolean = false, onStartNextTask: () -> Unit) {
     val runtime = koinInject<AutomationRuntime>()
     val current by runtime.task.collectAsState()
@@ -49,15 +62,8 @@ fun TaskDestination(navController: NavHostController, runId: String, resultPage:
         return
     }
 
-    fun Color.argb() = toArgb().toLong() and 0xffffffffL
     val colors = MaterialTheme.colorScheme
-    val palette = TaskPalette(
-        colors.primary.argb(), colors.surface.argb(), colors.onSurface.argb(),
-        colors.surfaceContainer.argb(), colors.outlineVariant.argb(), colors.error.argb(),
-        dimensionResource(DesignR.dimen.aries_card_radius).value.toDouble(),
-        dimensionResource(DesignR.dimen.aries_page_padding).value.toDouble(),
-        dimensionResource(DesignR.dimen.aries_card_gap).value.toDouble(),
-    )
+    val palette = automationPalette()
     key(runId) {
         // AndroidFragment's onUpdate runs when attaching, not on each recomposition.
         // Keep a single engine for the run and publish every new frame and theme to it.
@@ -78,8 +84,18 @@ fun TaskDestination(navController: NavHostController, runId: String, resultPage:
     }
 }
 
+abstract class AriesFlutterFragment : FlutterFragment() {
+    override fun getRenderMode() = RenderMode.texture
+    override fun shouldDestroyEngineWithHost() = true
+
+    override fun onResume() {
+        super.onResume()
+        onPostResume()
+    }
+}
+
 /** Flutter only sees the task projection and theme tokens. No Android services or model keys cross Pigeon. */
-class TaskFlutterFragment : FlutterFragment(), TaskHost {
+class TaskFlutterFragment : AriesFlutterFragment(), TaskHost {
     private var runtime: AutomationRuntime? = null
     private var navigate: ((Boolean) -> Unit)? = null
     private var frame: TaskFrame? = null
@@ -88,9 +104,6 @@ class TaskFlutterFragment : FlutterFragment(), TaskHost {
     private var subscribed = false
     internal var displayedFrame by mutableStateOf<TaskFrame?>(null)
         private set
-
-    override fun getRenderMode() = RenderMode.texture
-    override fun shouldDestroyEngineWithHost() = true
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -109,11 +122,6 @@ class TaskFlutterFragment : FlutterFragment(), TaskHost {
         colors = null
         TaskHost.setUp(flutterEngine.dartExecutor.binaryMessenger, null)
         super.cleanUpFlutterEngine(flutterEngine)
-    }
-
-    override fun onResume() {
-        super.onResume()
-        onPostResume()
     }
 
     internal fun bind(host: AutomationRuntime, state: TaskSnapshot, palette: TaskPalette, exit: (Boolean) -> Unit) {

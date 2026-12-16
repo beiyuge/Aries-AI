@@ -24,7 +24,6 @@ import com.ai.phoneagent.data.preferences.AutomationResultsRepository
 import com.ai.phoneagent.data.preferences.FloatingChatPreferencesRepository
 import com.ai.phoneagent.data.preferences.MainUiPreferencesRepository
 import com.ai.phoneagent.data.preferences.TelemetryPreferencesRepository
-import com.ai.phoneagent.data.preferences.ToolPermissionsRepository
 import com.ai.phoneagent.data.preferences.VirtualDisplayConfigRepository
 import com.ai.phoneagent.data.security.AndroidKeyStoreSecretStore
 import com.ai.phoneagent.data.security.SecretStore
@@ -57,7 +56,6 @@ val dataModule = module {
     single { AppPreferencesRepository(androidContext(), get()) }
     single { FloatingChatPreferencesRepository(androidContext()) }
     single { VirtualDisplayConfigRepository(androidContext()) }
-    single { ToolPermissionsRepository(androidContext()) }
     single { AutomationResultsRepository(androidContext()) }
     single { TelemetryPreferencesRepository(androidContext()) }
 }

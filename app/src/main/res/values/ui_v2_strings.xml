@@ -27,11 +27,7 @@
 <string name="ui_v2_failed">任务未完成</string>
 <string name="ui_v2_cancelled">任务已取消</string>
 <string name="ui_v2_stopped">任务已自动终止</string>
-<string name="ui_v2_logs">执行日志</string>
-<string name="ui_v2_copy_logs">复制日志</string>
 <string name="ui_v2_details">查看详情</string>
-<string name="ui_v2_no_logs">暂无执行日志</string>
-<string name="ui_v2_auto_confirm_note">开启后，首页的普通任务会在倒计时结束时启动。执行中是否询问由上方档位决定。</string>
 <string-array name="ui_v2_suggestions">
 <item>打开大众点评搜附近好吃的餐馆</item>
 <item>截图并总结当前页面</item>

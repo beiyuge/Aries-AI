@@ -76,3 +76,71 @@ abstract class TaskListener {
   void changed(TaskFrame frame);
   void appearance(TaskPalette palette);
 }
+
+enum PanelPage { preferences, console }
+
+enum PanelCommand {
+  back,
+  showConsole,
+  openTask,
+  refresh,
+  accessibility,
+  shizuku,
+  copyLog,
+  level,
+  confirmFull,
+  reasoning,
+  countdown,
+}
+
+/// The panel never receives a model key, a device snapshot, or a task log
+/// while the user is on the preferences page.
+class PanelFrame {
+  PanelFrame({
+    required this.revision,
+    required this.page,
+    required this.palette,
+    required this.summary,
+    required this.badge,
+    required this.editable,
+    this.level,
+    this.reasoning,
+    this.countdown,
+    this.local,
+    this.accessibility,
+    this.shizuku,
+    this.permissionAction,
+    this.runId,
+    this.log,
+  });
+
+  int revision;
+  PanelPage page;
+  TaskPalette palette;
+  String summary;
+  String badge;
+  bool editable;
+  String? level;
+  String? reasoning;
+  bool? countdown;
+  bool? local;
+  String? accessibility;
+  String? shizuku;
+  String? permissionAction;
+  String? runId;
+  String? log;
+}
+
+@HostApi()
+abstract class PanelHost {
+  @async
+  PanelFrame attach();
+  void displayed(int revision);
+  @async
+  bool submit(int revision, PanelCommand command, String value);
+}
+
+@FlutterApi()
+abstract class PanelListener {
+  void changed(PanelFrame frame);
+}

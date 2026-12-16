@@ -192,7 +192,7 @@ internal class AndroidTaskHost(
         }
         "resolve" -> buildJsonObject {
             put("type", "resolved")
-            put("package", device.resolve(effect.string("app")))
+            put("package", device.resolve(effect.string("app"), effect.string("kind"), effect["pin"]?.jsonPrimitive?.content))
         }
         "wait" -> {
             delay(effect.getValue("millis").jsonPrimitive.long)

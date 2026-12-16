@@ -11,13 +11,13 @@ Android 11+ AI UI-automation app: Kotlin + Compose, a Flutter task UI, a Rust ex
 | Path | What lives there |
 |---|---|
 | `app/` | The only `com.android.application` module (`com.ai.phoneagent`). Key entrypoints/classes: `AriesAgentApp` (starts Koin), `MainActivity` (launcher), `PhoneAgentAccessibilityService`, `VirtualDisplayController`, `automation/AutomationRuntime`. |
-| `app/.../core/` | Android screen drivers, device actions, tools, screenshots and alarm handoff. Not the root `core/` modules. |
+| `app/.../core/` | Android screen drivers, device actions, package lookup, screenshots and alarm handoff. Not the root `core/` modules. |
 | `app/.../vdiso/` | Shizuku virtual display: `ShizukuVirtualDisplayEngine`, `VdGlFrameDispatcher`. Root-level `AutomationOverlay` hosts `VirtualScreenPanel` and the task controls. |
 | `app/.../data/`, `di/`, `net/`, `ui/`, `speech/` | Room/DataStore, Koin modules, API/SSE, Compose screens, sherpa-onnx. |
 | `core/common`, `core/designsystem`, `core/prompt`, `core/shizuku` | JSON/version utils; M3 theme + `m3t_*` tokens; prompt repository; Shizuku bridge. |
 | `feature/settings`, `feature/updates` | Settings UI; GitHub release/update checks. |
-| `rust/` | Portable task reducer, protocol, safety policy and Android JNI bridge. |
-| `flutter_module/` | Flutter add-to-app task and result pages. Regenerate both Pigeon outputs with `scripts/build_android.py`. |
+| `rust/` | Task loop, tool catalog, provider negotiation, app aliases, clock procedures, policy and Android JNI bridge. |
+| `flutter_module/` | Flutter add-to-app task, result, automation preferences and console pages. Regenerate both Pigeon outputs with `scripts/build_android.py`. |
 | `Aries-site/` | Astro site + VitePress docs; the only documentation tree. |
 | `telemetry-worker/` | Cloudflare Worker + D1; independent npm project. |
 
@@ -31,7 +31,7 @@ python scripts/build_android.py --check
 .\gradlew.bat lintDebug              # CI gate
 .\gradlew.bat installDebug           # requires a running emulator
 ```
-- POSIX shells can use `bash gradlew`. Run `python3 scripts/build_android.py --check` first and whenever Rust, Dart or Pigeon changes. All builds use the Rust engine and Flutter task UI.
+- POSIX shells can use `bash gradlew`. Run `python3 scripts/build_android.py --check` first and whenever Rust, Dart or Pigeon changes. The script prepares both Android ABIs and the host library for JVM tests. Use `NativeRuntimeRunner` in Robolectric tests that call JNI so the test class loaders share one library.
 - CI uses JDK 17 and 25, SDK platforms `platforms;android-37.0` and `platforms;android-36`, build-tools `37.0.0`, Flutter 3.44.0, the pinned Rust toolchain and cargo-ndk 4.1.2.
 - Docs mention `jacocoTestReport`; no Jacoco plugin is configured. There is also no ktlint/detekt/spotless plugin — only Android Lint.
 - `connectedAndroidTest` requires an emulator; see the emulator section.

@@ -21,12 +21,7 @@ import com.ai.phoneagent.AppState
 import com.ai.phoneagent.core.automation.ActivityAutomationInstructionGateway
 import com.ai.phoneagent.core.automation.AutomationDispatchAuthenticator
 import com.ai.phoneagent.core.automation.AutomationInstructionGateway
-import com.ai.phoneagent.core.tools.extended.ExtendedAppMapping
-import com.ai.phoneagent.core.tools.AIToolHandler
 import com.ai.phoneagent.core.tools.AppPackageManager
-import com.ai.phoneagent.core.tools.ToolRegistration
-import com.ai.phoneagent.core.tools.file.FileToolExecutor
-import com.ai.phoneagent.permissions.ToolPermissionSystem
 import com.ai.phoneagent.vdiso.ShizukuVirtualDisplayEngine
 import com.ai.phoneagent.input.InputHelper
 import com.ai.phoneagent.AutomationLiveNotification
@@ -42,17 +37,6 @@ import org.koin.android.ext.koin.androidApplication
 import org.koin.android.ext.koin.androidContext
 import org.koin.dsl.module
 
-/**
- * 应用层 Koin DI 模块。
- *
- * 绑定全局应用状态单例：
- * - [AppState] — 全局上下文持有者（Kotlin object；绑定后可注入或经 Koin 解析）
- *
- * 注意：ConversationManager 与 ConversationTranscriptState 的绑定已在此预留，
- * 待后续迁移任务（T3+）引入对应类后启用。
- *
- * 本模块仅为定义——在 T7 之前不改动既有调用点。
- */
 val appModule = module {
 
     // AppState 是 Kotlin object（单例）；绑定后 Koin 注入的代码即可解析它。
@@ -64,30 +48,18 @@ val appModule = module {
     // 构造参数（owner/repo）默认取 UpdateConfig.REPO_OWNER/REPO_NAME。
     single { ReleaseRepository() }
 
-    // 任务 19 第一阶段：object → class DI 迁移
-    single { ExtendedAppMapping() }
-    // Task 19 Phase 2: 工具执行器链迁移
-    single { FileToolExecutor(androidContext()) }
-    single { AIToolHandler(androidContext()) }
-    single { ToolPermissionSystem(androidContext(), get(), get()) }
-
-    // Task 19 Phase 3: 虚拟屏集群迁移
     single { ShizukuVirtualDisplayEngine() }
     single { InputHelper() }
 
-    // Task 19 Phase 4: object → class DI 迁移
-    single { AppPackageManager(get()) }
+    single { AppPackageManager() }
 
-    // Task 19 Phase 4: 本地推理引擎 object → class DI 迁移
     single { LocalMnnInferenceEngine(get()) }
 
-    // Task 19 Phase 4: ModelScope 模型下载器迁移
     single { ModelScopeModelDownloader() }
 
     // 用进程级 token 守护自动化分发入口。
     single { AutomationDispatchAuthenticator() }
 
-    // Task 19 Phase 4: 自动化指令网关 object → class DI 迁移
     single { ActivityAutomationInstructionGateway(get()) }
     single<AutomationInstructionGateway> { get<ActivityAutomationInstructionGateway>() }
 
@@ -95,21 +67,4 @@ val appModule = module {
     single { AutomationOverlay(get()) }
     single { ScreenshotOverlayGuard(get()) }
     single { AutomationRuntime(androidContext(), get(), get(), get(), get(), get(), get()) }
-
-    single {
-        ToolRegistration(
-            handler = get(),
-            context = androidContext(),
-            fileToolExecutor = get(),
-            networkToolExecutor = get(),
-            appPackageManager = get(),
-            extendedAppMapping = get(),
-        )
-    }
-
-    // TODO(T3)：待 ConversationManager 从 object/单例中抽离后取消注释：
-    // single { ConversationManager(get()) }
-
-    // TODO(T3)：待引入 ConversationTranscriptState 后取消注释：
-    // single { ConversationTranscriptState() }
 }

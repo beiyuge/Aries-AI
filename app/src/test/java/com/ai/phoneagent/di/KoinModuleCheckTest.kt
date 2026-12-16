@@ -26,7 +26,6 @@ import com.ai.phoneagent.data.preferences.AppPreferencesRepository
 import com.ai.phoneagent.data.preferences.AutomationResultsRepository
 import com.ai.phoneagent.data.preferences.FloatingChatPreferencesRepository
 import com.ai.phoneagent.data.preferences.MainUiPreferencesRepository
-import com.ai.phoneagent.data.preferences.ToolPermissionsRepository
 import com.ai.phoneagent.data.preferences.VirtualDisplayConfigRepository
 import com.ai.phoneagent.data.security.SecretStore
 import coil.ImageLoader
@@ -97,7 +96,6 @@ class KoinModuleCheckTest : KoinTest {
             single { MainUiPreferencesRepository(get()) }
             single { FloatingChatPreferencesRepository(get()) }
             single { VirtualDisplayConfigRepository(get()) }
-            single { ToolPermissionsRepository(get()) }
             single { AutomationResultsRepository(get()) }
             single<OkHttpClient> { mockk(relaxed = true) }
             single<ImageLoader> { mockk(relaxed = true) }

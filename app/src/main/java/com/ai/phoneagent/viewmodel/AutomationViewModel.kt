@@ -38,7 +38,7 @@ import com.ai.phoneagent.net.AriesApiClient
 import com.ai.phoneagent.net.AutoGlmClient
 import com.ai.phoneagent.net.ChatModelResolver
 import com.ai.phoneagent.net.ModelScopeModelDownloader
-import com.ai.phoneagent.ui.automation.AutomationStatusTone
+import com.ai.phoneagent.data.preferences.VirtualDisplayConfigRepository.AutomationSettings
 import java.lang.ref.WeakReference
 import java.time.LocalDateTime
 import java.util.UUID
@@ -116,7 +116,8 @@ class AutomationViewModel(
         private set
     var shizukuActionLabel by mutableStateOf<Int?>(null)
         private set
-    private var tone by mutableStateOf(AutomationStatusTone.Inactive)
+    var statusBadge by mutableStateOf("")
+        private set
 
     fun attachHostActivity(activity: Activity?) {
         hostActivityRef = activity?.let { WeakReference(it) }
@@ -147,7 +148,7 @@ class AutomationViewModel(
             val plan = ExecutionPlan.resolve(goal, args.background) { DeviceCapabilities.read(appContext) }
             val initial = TaskSnapshot(runId, goal, System.currentTimeMillis(), level = level.name)
             when (plan) {
-                is ExecutionPlan.Alarm -> runAlarm(initial, plan.request, level, mirror)
+                is ExecutionPlan.Alarm -> runAlarm(initial, plan.request, level, mirror, settings)
                 is ExecutionPlan.Unavailable -> {
                     toast(plan.reason)
                     onRefreshStatus()
@@ -168,7 +169,7 @@ class AutomationViewModel(
                     if (spec.modelRequired && spec.local && !modelScopeModelDownloader.isQwen35ModelReady(appContext)) {
                         return@launch toast(R.string.m3t_sidebar_local_model_not_ready)
                     }
-                    if (!runtime.reserve(initial.copy(isolated = args.background == true))) {
+                    if (!runtime.reserve(initial.copy(isolated = args.background == true), expected = settings)) {
                         return@launch toast(R.string.automation_engine_busy)
                     }
                     runtime.start(spec)
@@ -178,10 +179,10 @@ class AutomationViewModel(
     }
 
     // Android only acknowledges an intent handoff. Never retry a write or claim the clock saved it.
-    private suspend fun runAlarm(initial: TaskSnapshot, request: AlarmRequest, level: AutomationLevel, mirror: Boolean) {
+    private suspend fun runAlarm(initial: TaskSnapshot, request: AlarmRequest, level: AutomationLevel, mirror: Boolean, settings: AutomationSettings) {
         val direct = request.initialTime.takeIf { level == AutomationLevel.FULL }
         val frame = if (direct == null) initial.copy(status = TaskStatus.WAITING_INPUT, sequence = 1, promptId = 1) else initial
-        if (!runtime.reserve(frame, controls = null)) return toast(R.string.automation_engine_busy)
+        if (!runtime.reserve(frame, controls = null, expected = settings)) return toast(R.string.automation_engine_busy)
         val dialog = AlarmPrompt(request)
         var continuing = false
         try {
@@ -238,15 +239,13 @@ class AutomationViewModel(
         }
     }
 
-    fun statusTone() = tone
-
     fun onRefreshStatus() {
         val state = DeviceCapabilities.read(appContext)
-        tone = when {
-            state.accessibilityConnected -> AutomationStatusTone.Ready
-            state.accessibilityEnabled || state.shizukuReady -> AutomationStatusTone.Partial
-            else -> AutomationStatusTone.Inactive
-        }
+        statusBadge = appContext.getString(when {
+            state.accessibilityConnected -> R.string.perm_sheet_status_ready
+            state.accessibilityEnabled || state.shizukuReady -> R.string.ui_v2_setup_incomplete
+            else -> R.string.ui_v2_not_connected
+        })
         shizukuActionLabel = state.shizukuAction
         updateComposeStatusSnapshot(state)
     }

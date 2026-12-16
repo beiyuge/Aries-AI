@@ -68,7 +68,9 @@ class AndroidTaskHostDeviceTest {
             return ready
         }
 
-        override fun resolve(target: String): String {
+        override fun resolve(target: String, kind: String, pin: String?): String {
+            assertEquals(if (target == "地图") "label" else "package", kind)
+            assertEquals(null, pin)
             resolved += target
             return when (target) {
                 "地图", "example.maps" -> "example.maps"
@@ -641,7 +643,7 @@ class AndroidTaskHostDeviceTest {
             ReasoningEffort.HIGH to 150_000L,
         )) {
             val config = spec(background = null, effort = effort).configJson()
-            assertEquals(expected, config.getValue("modelTimeoutMs").jsonPrimitive.long)
+            assertEquals(effort.wire, config.string("reasoningEffort"))
             assertEquals(180_000L, config.getValue("idleTimeoutMs").jsonPrimitive.long)
             val terminal = NativeAgent.run(config.toString(), NativePort { payload ->
                 val turn = Json.parseToJsonElement(payload).jsonObject

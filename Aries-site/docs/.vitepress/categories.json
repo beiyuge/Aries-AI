@@ -45,9 +45,9 @@
       { "file": "自动化引擎/动作解析器 (ActionParser)", "title": "动作解析器 (ActionParser)" },
       { "file": "自动化引擎/动作执行器 (ActionExecutor)", "title": "动作执行器 (ActionExecutor)" },
       { "file": "虚拟屏隔离系统/虚拟屏完全隔离总览", "title": "虚拟屏完全隔离" },
-      { "file": "系统服务与权限/设备控制器 (DeviceController)", "title": "设备控制器 (DeviceController)" },
+      { "file": "系统服务与权限/设备控制器 (DeviceController)", "title": "Android 设备执行与回执" },
       { "file": "AI 工具框架/工具系统架构", "title": "工具系统架构" },
-      { "file": "AI 工具框架/网络工具执行器", "title": "网络与文件工具" },
+      { "file": "AI 工具框架/网络工具执行器", "title": "模型请求与网络、文件边界" },
       { "file": "AI 工具框架/应用包名管理", "title": "应用包名管理" }
     ]
   },

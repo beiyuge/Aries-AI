@@ -12,11 +12,11 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.robolectric.RobolectricTestRunner
+import com.ai.phoneagent.automation.NativeRuntimeRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
-@RunWith(RobolectricTestRunner::class)
+@RunWith(NativeRuntimeRunner::class)
 @Config(sdk = [35], application = Application::class)
 class AlarmPickerTest {
     private fun node(text: String, x: Int, y: Int, height: Int = 44, width: Int = 90) =

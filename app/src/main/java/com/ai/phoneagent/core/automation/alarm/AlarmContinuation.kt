@@ -18,7 +18,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
-private fun Context.systemClockPackage(): String? = try {
+internal fun Context.systemClockPackage(): String? = try {
     val intent = Intent(AlarmClock.ACTION_SET_ALARM)
     val handler = intent.resolveActivityInfo(packageManager, PackageManager.MATCH_DEFAULT_ONLY)
     handler?.takeIf { it.applicationInfo.flags and ApplicationInfo.FLAG_SYSTEM != 0 &&

@@ -41,7 +41,7 @@ Compose 界面使用 `com.composables.icons.lucide` 图标。依赖由 `gradle/l
 
 主页标签使用 History、House、Settings；附件面板使用 Camera、Image、FileText、Monitor、Music2、Video、X 等。图标通过 Compose `Icon` 绘制，颜色和尺寸从主题及公共资源获取。
 
-`app/src/main/java/com/ai/phoneagent/ui/icons/IconMapping.kt` 是 Material 到 Lucide 的迁移映射说明，不是运行时自动替换器。实际图标由各组件的 import 和 Icon 调用决定。
+Android 的 Compose 界面使用 Lucide 图标。Flutter 页面使用 Material 图标，并从宿主接收主题色和间距。
 
 ### 新增图标
 

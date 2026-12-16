@@ -820,7 +820,6 @@ class AppPreferencesRepository(
     }
 
     fun setUserAgreementAcceptedBlocking(value: Boolean) = runBlocking { setUserAgreementAccepted(value) }
-    fun setPermGuideShownBlocking(value: Boolean) = runBlocking { setPermGuideShown(value) }
 
     fun getThemeModeBlocking(): String = runBlocking { getThemeMode() }
     fun setThemeModeBlocking(value: String) = runBlocking { setThemeMode(value) }

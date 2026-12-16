@@ -1,6 +1,8 @@
 //! One serial event loop, shared by foreground and isolated displays.
 //! The host is an I/O port. It can return an observation, a tool choice or a
 //! dispatch receipt, but cannot decide what to retry, confirm or mark complete.
+pub mod alarm;
+mod alarm_scene;
 mod clock;
 mod device;
 mod frame;
@@ -8,6 +10,7 @@ mod guard;
 pub mod handoff;
 mod intent;
 mod navigation;
+pub mod picker;
 mod planner;
 mod procedures;
 mod recovery;
@@ -30,7 +33,7 @@ enum Await {
     Start,
     Frame(bool),
     Model,
-    Resolve,
+    Resolve(aries_core::apps::LaunchTarget),
     Dispatch(Action, bool),
     Answer(Prompt, String),
     Wake,
@@ -43,7 +46,7 @@ impl Await {
         match effect {
             Effect::Observe { image } => Self::Frame(*image),
             Effect::Request { .. } => Self::Model,
-            Effect::Resolve { .. } => Self::Resolve,
+            Effect::Resolve { app } => Self::Resolve(app.clone()),
             Effect::Dispatch { action, swipe, .. } => Self::Dispatch(
                 action.clone(),
                 action.list.is_some() || swipe.as_ref().and_then(|s| s.scroll).is_some(),
@@ -192,7 +195,7 @@ impl Agent {
                 }
             }
             (Await::Frame(image), Event::Observed { observation }) => {
-                self.observed(observation, image)
+                self.observed(*observation, image)
             }
             (Await::Model, Event::Model { message }) => self.choose_tool(&message),
             (
@@ -205,10 +208,10 @@ impl Agent {
                 Some(delay) => self.request(delay),
                 None => failed("模型请求失败，已停止"),
             },
-            (Await::Resolve, Event::Resolved { package }) if package.is_empty() => {
+            (Await::Resolve(target), Event::Resolved { package }) if !target.accepts(&package) => {
                 self.reject("app_not_found", "未找到该应用，请核实应用名")
             }
-            (Await::Resolve, Event::Resolved { package }) => self.launch(package),
+            (Await::Resolve(_), Event::Resolved { package }) => self.launch(package),
             (
                 Await::Dispatch(_, false),
                 Event::Executed {

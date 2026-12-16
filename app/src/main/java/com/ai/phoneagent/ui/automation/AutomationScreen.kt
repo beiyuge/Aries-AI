@@ -3,8 +3,8 @@ package com.ai.phoneagent.ui.automation
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
-import android.content.Intent
-import android.provider.Settings
+import com.ai.phoneagent.automation.AutomationPanel
+import com.ai.phoneagent.automation.PanelPage
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.Composable
@@ -81,24 +81,10 @@ fun AutomationScreen(
             }
         }
     }
-    val permissionAction = viewModel.shizukuActionLabel
-    AutomationControlScreen(
-        statusSummary = viewModel.statusSummary,
-        accessibilityStatusText = viewModel.accessibilityStatusText,
-        shizukuStatusText = viewModel.shizukuStatusText,
-        statusTone = viewModel.statusTone(),
-        logText = task?.log.orEmpty(),
-        shizukuActionLabel = permissionAction,
+    AutomationPanel(
+        viewModel, PanelPage.CONSOLE,
         onBack = { navController.popBackStack() },
-        onOpenAccessibility = {
-            context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-        },
-        onAuthorizeShizuku = { viewModel.authorizeShizukuAndAccessibility(permissionAction) },
-        onRefreshStatus = { viewModel.onRefreshStatus() },
-        onCopyLog = { viewModel.copyLog() },
-        onOpenTask = task?.let { frame ->
-            { navController.navigate("task/${frame.runId}") { launchSingleTop = true } }
-        },
+        onOpen = { id -> navController.navigate("task/$id") { launchSingleTop = true } },
     )
 }
 

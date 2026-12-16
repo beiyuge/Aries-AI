@@ -51,14 +51,14 @@ fn ready() -> Event {
 }
 fn frame(image: bool) -> Event {
     Event::Observed {
-        observation: Observation {
+        observation: Box::new(Observation {
             package: "example.reader".into(),
             key: "target".into(),
             has_image: image,
             width: 1080,
             height: 2400,
             ..Default::default()
-        },
+        }),
     }
 }
 fn script(task: Task, events: Vec<Event>) -> (Vec<Value>, Turn) {
@@ -329,7 +329,7 @@ fn unsupported_fields_and_conflicting_swipes_return_errors_without_dispatch() {
 #[test]
 fn high_effort_and_retries_are_bounded_per_model_turn() {
     let mut task = request(Some(false), false);
-    task.config.model_timeout_ms = 150_000;
+    task.config.reasoning_effort = aries_core::ReasoningEffort::High;
     let (turns, end) = script(
         task,
         vec![
@@ -489,4 +489,27 @@ fn the_model_cannot_send_normalized_tap_coordinates_directly_to_android() {
     );
     assert_eq!(turns[5]["effect"]["point"], json!({"x":1079,"y":600}));
     assert!(turns[5]["effect"].get("swipe").is_none());
+}
+
+#[test]
+fn selecting_a_display_never_dispatches_or_reads_an_app_substituted_for_a_pinned_target() {
+    for background in [true, false] {
+        let (turns, end) = script(
+            request(None, true),
+            vec![
+                call(
+                    "select_display",
+                    json!({"app":"微信","background":background}),
+                ),
+                ready(),
+                Event::Resolved {
+                    package: "another.app".into(),
+                },
+            ],
+        );
+        assert_eq!(turns[2]["effect"]["pin"], "com.tencent.mm");
+        assert_eq!(turns.len(), 3);
+        assert_eq!(end.steps, 0);
+        assert_eq!(end.status, Status::End(Terminal::Stop));
+    }
 }

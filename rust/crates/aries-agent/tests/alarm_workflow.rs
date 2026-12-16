@@ -49,6 +49,21 @@ impl Default for Phone {
         }
     }
 }
+fn list_cells(time_visible: bool, enabled: bool) -> serde_json::Value {
+    let mut cells = vec![
+        json!({"id":2,"text":"闹钟","selected":true,"path":[0]}),
+        json!({"id":3,"text":"添加闹钟","clickable":true,"anchor":true,"path":[1]}),
+    ];
+    if time_visible {
+        cells.extend([
+            json!({"id":4,"text":"上午 10:00","path":[2,0,0]}),
+            json!({"id":5,"text":"只响一次","path":[2,0,1]}),
+            json!({"id":6,"text":"闹钟开关","checkable":true,"checked":enabled,"path":[2,0,2]}),
+        ]);
+    }
+    json!(cells)
+}
+
 impl Phone {
     fn run(&mut self) -> Turn {
         let task: Task = serde_json::from_value(json!({
@@ -68,16 +83,16 @@ impl Phone {
                 o["package"] = json!("app.host");
             }
             Page::Clock => {
-                o["alarm"] = json!({"tabId":2});
+                o["alarmCells"] = json!([{"id":2,"text":"闹钟","anchor":true,"clickable":true}]);
                 o["targets"] = json!({"2":"闹钟"});
             }
             Page::List => {
-                o["alarm"] = json!({"list":true,"addId":3,"targetVisible":self.original,"verified":self.original});
+                o["alarmCells"] = list_cells(self.original, self.original);
                 o["targets"] = json!({"3":"添加闹钟"});
             }
             Page::Editor => {
                 let wheel = |n| json!({"value":n,"forward":true,"backward":true});
-                o["alarm"] = json!({"editor":true});
+                o["alarmCells"] = json!([{"text":"添加闹钟"}]);
                 o["picker"] = json!({"key":"picker","adding":true,"canSaveOnce":true,
                     "hour":wheel(self.hour),"minute":wheel(self.minute),"period":wheel(0)});
                 o["text"] = json!("添加闹钟 23小时58分钟后响铃 上午 08 48 只响一次");
@@ -85,14 +100,15 @@ impl Phone {
             }
             Page::Saved => {
                 self.reads += 1;
+                // A precomputed verdict sent by a legacy or buggy host must be ignored.
+                o["alarm"] = json!({"list":true,"verified":true,"targetVisible":true});
                 if self.wrong_app {
                     o["package"] = json!("another.clock");
                 }
                 if self.reads < 3 {
-                    o["alarm"] = json!({"editor":true});
+                    o["alarmCells"] = json!([{"text":"添加闹钟"}]);
                 } else {
-                    o["alarm"] =
-                        json!({"list":true,"addId":3,"targetVisible":true,"verified":self.enabled});
+                    o["alarmCells"] = list_cells(true, self.enabled);
                 }
             }
         }

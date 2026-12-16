@@ -11,6 +11,23 @@ use aries_policy::Decision;
 impl Agent {
     pub(super) fn observed(&mut self, obs: Observation, requested_image: bool) -> Effect {
         let previous = std::mem::replace(&mut self.observation, obs);
+        let cells = self.observation.alarm_cells.take();
+        self.observation.alarm = None;
+        if self.config.verify_alarm_list
+            && let (Some(goal), Some(cells)) = (&self.config.clock_goal, cells)
+            && !goal.package.is_empty()
+            && goal.package == self.observation.package
+            && !self.observation.host
+            && !self.observation.protected
+            && !self.observation.key.is_empty()
+            && matches!(self.read_policy(), Decision::Allow)
+        {
+            self.observation.alarm = Some(super::alarm_scene::read(
+                cells,
+                goal.time,
+                self.observation.picker.is_some(),
+            ));
+        }
         let o = &self.observation;
         if previous.key != o.key {
             self.planner.invalidate();

@@ -73,13 +73,9 @@
         <item>点一杯美式咖啡，少冰，外卖</item>
         <item>找一家附近评分最高的火锅店，订明晚的4人座</item>
     </string-array>
-    <string name="automation_console_overview_title">自动化控制中心</string>
-    <string name="automation_automatic_title">自动执行</string>
-    <string name="automation_automatic_note">Aries 会根据任务和已授予的权限选择执行方式。指定后台执行时，只在隔离屏幕中操作，无法隔离时不会改用主屏。</string>
     <string name="automation_isolation_unavailable">请先连接并授权 Shizuku，才能在后台执行此任务。任务不会转到主屏。</string>
     <string name="automation_grant_shizuku">授权 Shizuku</string>
     <string name="automation_enable_via_shizuku">用 Shizuku 开启无障碍</string>
-    <string name="automation_console_runtime_title">界面操作权限</string>
     <string name="automation_console_auto_approve_subtitle">在主页场景下自动确认自动化任务，减少重复点击。</string>
     <string name="automation_console_task_subtitle">输入一段明确目标，自动化会按步骤拆解并执行。</string>
     <string name="automation_console_recommend_title">推荐任务</string>
@@ -87,7 +83,6 @@
     <string name="automation_console_controls_title">执行控制</string>
     <string name="automation_console_controls_subtitle">开始任务后，可随时暂停、继续或终止当前流程。</string>
     <string name="automation_console_log_subtitle">这里会持续输出自动化执行进度与关键反馈。</string>
-    <string name="automation_refresh_status">刷新状态</string>
     <string name="automation_task_confirm_label">任务指令确认</string>
     <string name="automation_card_title">Aries自动化</string>
     <string name="automation_action_launch">Launch</string>
@@ -106,7 +101,6 @@
     <string name="automation_status_label">系统状态</string>
     <string name="automation_accessibility_status_default">无障碍服务：未启用</string>
     <string name="automation_recommend_task_default">点击尝试：查看当前电池状态</string>
-    <string name="automation_open_accessibility">无障碍设置</string>
     <string name="automation_auto_approve_label">主页自动确认（10 秒）</string>
     <string name="automation_confirm_countdown">确认（%1$d秒）</string>
     <string name="automation_shizuku_not_connected">未检测到 Shizuku 服务连接</string>

@@ -8,5 +8,6 @@ license.workspace = true
 aries-core.workspace = true
 aries-model.workspace = true
 aries-policy.workspace = true
+regex-lite = "0.1.8"
 serde.workspace = true
 serde_json.workspace = true

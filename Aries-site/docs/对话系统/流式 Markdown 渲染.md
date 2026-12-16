@@ -32,129 +32,11 @@ Aries-AI 对话系统中的流式 Markdown 渲染子系统，负责将 AI 模型
 
 ## 架构
 
-### 系统架构图
-
-```mermaid
-flowchart TD
-    subgraph Input["输入层"]
-        AI[AI 模型 SSE 流]
-    end
-
-    subgraph Parse["流式解析层"]
-        SP[AriesStreamParser]
-        TT[ThinkingTags]
-        SJ[StreamingJsonXmlConverter]
-    end
-
-    subgraph State["状态管理层"]
-        SMS[StreamingTranscriptMessageState]
-        SBP[StreamingTranscriptBodyPreview]
-        SMS2[StreamingMarkdownSnapshot]
-    end
-
-    subgraph Safe["Safe Markdown 预处理"]
-        SF["buildStreamingSafeMarkdown"]
-        CP["closeStreamingMarkdownBlocks"]
-        DT["suppressDanglingInlineMarkdownTail"]
-    end
-
-    subgraph Compose["Compose 渲染层"]
-        CV[ConversationTranscript]
-        MK[Markdown 组件]
-        settings[MarkdownSettings]
-    end
-
-    subgraph Components["Markdown 子组件"]
-        CB[CodeBlock]
-        HL[Highlighter - Prism.js]
-        MM[Mermaid - WebView]
-        MT[MathRenderers - JLatexMath]
-        TB[DataTable]
-        IMG[MarkdownImage]
-    end
-
-    subgraph Fallback["后备渲染"]
-        SMR[SimpleMarkdownRenderer - Spannable]
-    end
-
-    AI --> SP
-    SP --> TT
-    AI --> SJ
-    SP --> SMS
-    SMS --> SBP
-    SBP --> SMS2
-    SMS2 --> SF
-    SF --> CP
-    SF --> DT
-    SF --> CV
-    CV --> MK
-    MK --> settings
-    MK --> CB
-    MK --> MM
-    MK --> MT
-    MK --> TB
-    MK --> IMG
-    CB --> HL
-    MK -.-> SMR
-```
-
-### 架构说明
-
-1. **输入层**：AI 模型通过 `AutoGlmClient` 发送 SSE 流，增量文本到达流式解析层
-2. **流式解析层**：`AriesStreamParser` 负责从增量输出中分离思考内容和回答正文，支持 `<think>`、`<思考>`、`【思考开始】` 等多种标记格式。网络层（`AutoGlmClient` 的 `SseDelta`）会同时识别 SSE 增量中的 `reasoning_content` 与 `reasoning` 两个字段名；思考标签常量集中在 `ThinkingTags`，并为流式截断场景维护「潜在标签前缀」缓冲判断
-3. **状态管理层**：`StreamingTranscriptMessageState` 持有流式消息的完整状态，`StreamingTranscriptBodyPreview` 封装渲染预览数据，`StreamingMarkdownSnapshot` 记录已提交的 Markdown 块和尾部未完成文本
-4. **Safe Markdown 预处理**：在将文本交给 Compose `Markdown` 组件之前，对未闭合的代码块（fence）和数学公式（`$$`）进行临时补全，同时抑制悬空的加粗、斜体、行内代码等标记
-5. **Compose 渲染层**：`ConversationTranscript` 是消息列表的主要 UI 容器，根据消息是流式还是最终状态选择不同的渲染路径
-6. **Markdown 子组件**：基于 JetBrains GFM Parser 的完整 Markdown 渲染管线，支持代码高亮（Prism.js + QuickJS）、Mermaid 图表（WebView）、LaTeX 数学（JLatexMath）等
+普通聊天从模型收到的正文与推理片段走独立回调，`MainActivity` 合并短时间内到达的片段，更新当前会话的 `StreamingTranscriptMessageState`。`ConversationTranscript` 展示消息，Markdown 组件负责布局。当回复结束时，最终消息替换流式预览。
 
 ## 核心流程
 
-### 流式 Markdown 渲染全流程
-
-```mermaid
-sequenceDiagram
-    participant AI as AI 模型
-    participant SP as AriesStreamParser
-    participant SMS as StreamingTranscriptMessageState
-    participant BP as buildStreamingTranscriptBodyPreview
-    participant SN as buildStreamingMarkdownSnapshot
-    participant SF as buildStreamingSafeMarkdown
-    participant MK as Markdown Compose 组件
-
-    AI->>SP: reasoning_content delta
-    SP-->>SMS: ParsedChunk(THINKING, delta)
-    AI->>SP: content delta
-    SP-->>SMS: ParsedChunk(ANSWER, delta)
-
-    loop 每个 content delta
-        SMS->>BP: update(nextBody, nextThinking)
-        BP->>BP: shouldRenderStreamingMarkdown?
-        alt 不含 Markdown 结构
-            BP->>SF: buildStreamingSafeMarkdown(text)
-            SF-->>BP: 临时补全后的 safe Markdown
-            BP-->>SMS: usesMarkdownPreview=false
-        else 含 Markdown 结构
-            BP->>SN: buildStreamingMarkdownSnapshot(text)
-            SN->>SN: extractStableStreamingMarkdownPrefix
-            SN->>SN: partitionCommittedStreamingMarkdown
-            SN-->>BP: committedBlocks + renderedTail
-            BP->>SF: buildStreamingSafeMarkdown(renderedTail)
-            SF-->>BP: 临时补全后的尾部 safe Markdown
-            BP-->>SMS: usesMarkdownPreview=true
-        end
-    end
-
-    Note over SMS,MK: 节流: 80ms 间隔 + 最小 12 字符变化
-
-    SMS->>MK: Markdown(text=renderMarkdownText, enableCodeHighlight=false)
-    MK-->>MK: JetBrains GFM Parser → Compose AST 树
-    MK-->>MK: 流式阶段不触发 Prism.js 高亮
-
-    Note over AI,MK: 流式结束 → 最终消息
-
-    SMS->>MK: Markdown(text=finalBody, enableCodeHighlight=true)
-    MK-->>MK: 完整 Prism.js 代码高亮 + 工具栏
-```
+在线聊天逐行读取 SSE，使用 Rust 解析结果更新正文和推理缓存。本地推理直接通过本地引擎回调更新消息。渲染层不负责解释设备工具调用。
 
 ### 流式 Markdown 快照分区算法
 
@@ -196,51 +78,9 @@ flowchart TD
 
 ## 流式解析器
 
-### AriesStreamParser
+### Rust SSE 解析器
 
-`AriesStreamParser` 负责解析 AI 模型的流式输出，正确分离思考过程和回答内容：
-
-```kotlin
-class AriesStreamParser {
-    enum class ChunkType { THINKING, ANSWER, CONTROL }
-    enum class ParseState { IDLE, IN_THINKING, IN_THINKING_ANGLE, IN_ANSWER }
-
-    fun processReasoningDelta(delta: String): List<ParsedChunk>
-    fun processContentDelta(delta: String): List<ParsedChunk>
-    fun flush(): List<ParsedChunk>
-}
-```
-
-> Source: [AriesStreamParser.kt](https://github.com/ZG0704666/Aries-AI/blob/main/app/src/main/java/com/ai/phoneagent/helper/AriesStreamParser.kt#L16-L77)
-
-**状态机设计**：
-
-```mermaid
-stateDiagram-v2
-    [*] --> IDLE
-    IDLE --> IN_THINKING: 检测到思考开始标记<br/>think 标签、思考标签、【思考开始】等
-    IDLE --> IN_THINKING_ANGLE: 检测到思考冒号标记
-    IDLE --> IN_ANSWER: 检测到回答开始标记<br/>【回答开始】、【回答】或 reasoning_content
-
-    IN_THINKING --> IDLE: 检测到思考结束标记<br/>think 结束标签、思考结束标签、【思考结束】等
-    IN_THINKING_ANGLE --> IDLE: 检测到结束尖括号
-
-    IN_ANSWER --> IN_THINKING: 检测到思考开始标记
-    IN_ANSWER --> IN_ANSWER: 检测到嵌套回答标记
-```
-
-**支持的标记格式**：
-
-| 类别 | 标记 |
-|------|------|
-| 思考开始 | `<think>`, `<思考>`, `<思考：>`, `<思考:>`, `【思考开始】`, `【思考】` |
-| 思考结束 | `</think>`, `</思考>`, `【思考结束】`, `【回答】`, `【回答开始】` |
-| 回答开始 | `【回答开始】`, `【回答】` |
-| 回答结束 | `【回答结束】` |
-
-**潜在标记前缀检测**：在流式解析中，文本可能以不完整的标记结尾（如 `...<thi` 可能是 `<think>` 的前缀）。解析器使用 `ThinkingTags` 中的前缀列表判断是否应该缓冲等待后续 token。
-
-> Source: [ThinkingTags.kt](https://github.com/ZG0704666/Aries-AI/blob/main/app/src/main/java/com/ai/phoneagent/core/utils/ThinkingTags.kt)
+`aries-model/src/stream.rs` 处理 `data:` 行、`[DONE]` 和首个候选的 `delta` 或 `message`。`reasoning_content` 与 `reasoning` 进入推理片段，`content` 进入正文。空增量、注释行和无效 JSON 不增加可见文本。Android 的 `SseParsingTest` 通过真实 HTTP 流和 JNI 验证行为。
 
 ## 流式消息状态管理
 
@@ -483,35 +323,9 @@ Compose 端的 Markdown 渲染入口。在 `Dispatchers.Default` 上解析文本
 
 > Source: [Markdown.kt](https://github.com/ZG0704666/Aries-AI/blob/main/app/src/main/java/com/ai/phoneagent/ui/components/markdown/Markdown.kt#L558-L564)
 
-### AriesStreamParser
+### 聊天增量接口
 
-#### `processReasoningDelta(delta: String): List<ParsedChunk>`
-
-处理来自 `reasoning_content` 字段的增量（流式 API 返回的思考内容独立字段）。
-
-**参数:**
-- `delta` (String): 增量文本
-
-**返回:** 解析后的 ParsedChunk 列表
-
-#### `processContentDelta(delta: String): List<ParsedChunk>`
-
-处理来自 `content` 字段的增量（回答正文带思考标签）。
-
-**参数:**
-- `delta` (String): 增量文本
-
-**返回:** 解析后的 ParsedChunk 列表
-
-#### `flush(): List<ParsedChunk>`
-
-刷新缓冲区中未完成的文本。
-
-#### `isInThinkingPhase(): Boolean`
-
-检查当前是否处于思考阶段。
-
-> Source: [AriesStreamParser.kt](https://github.com/ZG0704666/Aries-AI/blob/main/app/src/main/java/com/ai/phoneagent/helper/AriesStreamParser.kt#L74-L370)
+`NativeAgent.chatDelta` 以空引用表示跳过，空数组表示结束，两个字符串依次表示推理片段与正文。该接口只服务聊天，自动化请求由 `AutomationToolClient` 处理。
 
 ### Highlighter
 

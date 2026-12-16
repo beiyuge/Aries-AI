@@ -56,7 +56,9 @@ class AutomationRuntime(
     val task = mutableTask.asStateFlow()
     private val preferences = MutableStateFlow<AutomationSettings?>(null)
     val options = preferences.asStateFlow()
-    private val changes = Channel<AutomationSettings>(Channel.CONFLATED)
+    private val running = MutableStateFlow(false)
+    internal val taskActive = running.asStateFlow()
+    private var saving = false
     private val recovery = scope.async {
         preferences.value = try {
             val saved = settings.automationSettings.first()
@@ -82,39 +84,44 @@ class AutomationRuntime(
     private var commands: Channel<ControlEvent>? = null
     private var lastCommand = -1L
     private var stopping = false
-    init {
-        scope.launch {
-            var persisted = options.first { it != null } ?: return@launch
-            for (next in changes) {
-                try {
-                    settings.saveAutomationSettings(next)
-                    persisted = next
-                } catch (_: IOException) {
-                    preferences.compareAndSet(next, persisted)
-                }
-            }
-        }
-    }
-
     internal suspend fun restoredTask(): TaskSnapshot? {
         recovery.await()
         return task.value
     }
 
-    val busy: Boolean @Synchronized get() = owner != null
+    val busy: Boolean @Synchronized get() = owner != null || saving
 
-    @Synchronized
-    fun changeOptions(options: AutomationSettings) {
-        if (owner != null || preferences.value == null) return
-        if (AutomationLevel.entries.none { it.name == options.level }) return
-        if (ReasoningEffort.from(options.reasoningEffort).wire != options.reasoningEffort) return
-        preferences.value = options
-        changes.trySend(options)
+    // A displayed selection must reflect a committed DataStore edit. A task
+    // cannot claim a half-written policy or a policy replaced during startup.
+    internal suspend fun changeOptions(next: AutomationSettings, expected: AutomationSettings? = options.value): Boolean {
+        synchronized(this) {
+            if (busy || expected == null || preferences.value != expected) return false
+            if (AutomationLevel.entries.none { it.name == next.level }) return false
+            if (ReasoningEffort.entries.none { it.wire == next.reasoningEffort }) return false
+            if (expected == next) return true
+            saving = true
+        }
+        return try {
+            withContext(NonCancellable) {
+                settings.saveAutomationSettings(next)
+                preferences.value = next
+                true
+            }
+        } catch (_: IOException) {
+            false
+        } finally {
+            synchronized(this) { saving = false }
+        }
     }
 
     @Synchronized
-    internal fun reserve(initial: TaskSnapshot, controls: Channel<ControlEvent>? = Channel(4)): Boolean {
-        if (owner != null || initial.runId.isBlank()) return false
+    internal fun reserve(
+        initial: TaskSnapshot,
+        controls: Channel<ControlEvent>? = Channel(4),
+        expected: AutomationSettings? = options.value,
+    ): Boolean {
+        if (busy || initial.runId.isBlank() || expected != options.value) return false
+        running.value = true
         owner = initial.runId
         lastCommand = -1L
         stopping = false
@@ -129,6 +136,7 @@ class AutomationRuntime(
         commands?.close()
         commands = null
         owner = null
+        running.value = false
     }
 
     @Synchronized

@@ -7,7 +7,7 @@ import com.ai.phoneagent.core.automation.ScreenElement
 import com.ai.phoneagent.core.automation.ScreenSnapshot
 import java.time.LocalDateTime
 import java.time.LocalTime
-import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.*
 import org.junit.Test
@@ -49,35 +49,24 @@ class AlarmSceneTest {
         id, text, "button", text, "fixture", null, click, false, false, false, checked != null, false,
         null, null, actionAnchor = click, nodePath = path.toList(), checked = checked,
     )
-    private val title = cell("闹钟", 0)
-    private val add = cell("添加闹钟", 1, click = true, id = 7)
-    private fun scene(vararg rows: ScreenElement) = ScreenSnapshot(
-        "frame", null, "", rows.toList(), emptySet(), false, 0,
-    ).alarmScene(goal)
-
-    @Test fun editorAndAddButtonHaveDifferentRolesAndAmbiguityNeverChoosesAnId() {
-        assertEquals("7", scene(title, add)["addId"].toString())
-        assertTrue(scene(cell("添加闹钟", 0), cell("保存", 1, click = true)).getValue("editor").jsonPrimitive.boolean)
-        assertNull(scene(title, add, add.copy(id = 8))["addId"])
-        assertNull(scene(title, add.copy(visible = false))["addId"])
-        assertEquals("5", scene(cell("闹钟", 2, click = true, id = 5))["tabId"].toString())
-    }
-
-    @Test fun onlyTheMatchingEnabledNonRecurringRowCanVerifyASave() {
-        val time = cell("上午 10:00", 2, 0, 0)
-        val repeat = cell("只响一次", 2, 0, 1)
-        val toggle = cell("闹钟开关", 2, 0, 2, checked = true)
-        fun verified(vararg rows: ScreenElement) = scene(title, add, *rows).getValue("verified").jsonPrimitive.boolean
-        assertTrue(verified(time, repeat, toggle))
-        assertTrue(verified(cell("10:00 AM 不重复", 2, checked = true)))
-        assertFalse(verified(cell("10:00 PM 不重复", 2, checked = true)))
-        assertFalse(verified(time, repeat, toggle.copy(checked = false)))
-        assertFalse(verified(time, repeat, cell("开关", 2, 1, 0, checked = true)))
-        assertFalse(verified(time, toggle, cell("每周五", 2, 0, 4)))
-        assertFalse(verified(time, repeat, toggle, cell("每天", 2, 0, 4)))
-        assertFalse(verified(cell("10:00:59", 2, checked = true)))
-        assertFalse(verified(cell("110:00 不重复", 2, checked = true)))
-        assertFalse(verified(cell("10:00 后响铃 不重复", 2, checked = true)))
-        assertFalse(verified(cell("10:00 只响一次", 2)))
+    @Test fun exportsOnlyVisibleNonSecretCellsAndPreservesRowIdentity() {
+        val rows = listOf(
+            cell("上午 １０：００", 2, 0, 0),
+            cell("只响一次", 2, 0, 1),
+            cell("闹钟开关", 2, 0, 2, checked = true),
+            cell("修改闹钟", 3, click = true).copy(visible = false),
+            cell("private", 4).copy(password = true),
+            cell("添加闹钟", 1, click = true, id = 7).copy(viewId = "clock:id/add_alarm"),
+        )
+        val cells = ScreenSnapshot("frame", null, "", rows, emptySet(), false, 0).alarmCells()
+        assertEquals(4, cells.size)
+        assertEquals("上午 10:00", cells[0].jsonObject.getValue("text").jsonPrimitive.content)
+        assertEquals("[2,0,2]", cells[2].jsonObject["path"].toString())
+        assertEquals("true", cells[2].jsonObject["checked"].toString())
+        assertEquals("7", cells[3].jsonObject["id"].toString())
+        assertEquals("add_alarm", cells[3].jsonObject.getValue("resource").jsonPrimitive.content)
+        assertEquals("true", cells[3].jsonObject["anchor"].toString())
+        assertFalse(cells.toString().contains("verified"))
+        assertFalse(cells.toString().contains("private"))
     }
 }

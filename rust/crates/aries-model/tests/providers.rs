@@ -1,0 +1,149 @@
+use aries_core::ReasoningEffort;
+use aries_model::provider::Profile;
+use serde_json::{Value, json};
+
+fn plan(profile: &Value) -> Option<Value> {
+    let config: Profile = serde_json::from_value(profile.clone()).unwrap();
+    Some(serde_json::to_value(config.plan()?).unwrap())
+}
+
+fn setup(host: &str, model: &str, effort: &str) -> Value {
+    json!({
+        "host": host, "model": model, "effort": effort,
+        "temperature": 0, "topP": 0.85, "frequencyPenalty": 0.2, "maxTokens": 4096,
+    })
+}
+
+#[test]
+fn effort_has_a_single_task_timeout() {
+    for (effort, budget) in [
+        ("default", 45),
+        ("none", 45),
+        ("low", 60),
+        ("medium", 90),
+        ("high", 150),
+    ] {
+        let parsed: ReasoningEffort = serde_json::from_value(json!(effort)).unwrap();
+        assert_eq!(parsed.timeout_ms(), budget * 1000);
+    }
+    assert!(serde_json::from_value::<ReasoningEffort>(json!("unbounded")).is_err());
+}
+
+#[test]
+fn native_and_toggle_providers_get_distinct_options() {
+    for host in [
+        "open.bigmodel.cn",
+        "api.z.ai",
+        "api.deepseek.com",
+        "dashscope.aliyuncs.com",
+    ] {
+        let p = plan(&setup(host, "glm-4.6v-flash", "medium")).unwrap();
+        let qwen = host.starts_with("dashscope");
+        let key = if qwen { "enable_thinking" } else { "thinking" };
+        assert_eq!(p["reasoning"], "toggle");
+        assert_eq!(p["preserveReasoning"], host == "api.deepseek.com");
+        assert!(p["fields"]["temperature"].is_null());
+        assert_eq!(
+            p["fields"][key],
+            if qwen {
+                json!(true)
+            } else {
+                json!({"type":"enabled"})
+            }
+        );
+        let off = plan(&setup(host, "model", "none")).unwrap();
+        assert_eq!(
+            off["fields"][key],
+            if qwen {
+                json!(false)
+            } else {
+                json!({"type":"disabled"})
+            }
+        );
+        let default = plan(&setup(host, "model", "default")).unwrap();
+        assert!(default["fields"][key].is_null());
+        assert_eq!(default["reasoning"], "default");
+    }
+    let p = plan(&setup("api.deepseek.com.example", "gpt-5", "high")).unwrap();
+    assert_eq!(p["reasoning"], "effort");
+    assert_eq!(p["preserveReasoning"], false);
+    assert_eq!(p["fields"]["reasoning_effort"], "high");
+    assert_eq!(p["fields"]["max_completion_tokens"], 4096);
+    assert!(p["fields"]["temperature"].is_null());
+    assert!(p["fields"]["max_tokens"].is_null());
+    let legacy = plan(&setup("api.deepseek.com", "autoglm-phone", "high")).unwrap();
+    assert_eq!(legacy["text"], true);
+    assert_eq!(legacy["reasoning"], "unsupported");
+    assert_eq!(legacy["preserveReasoning"], false);
+}
+
+#[test]
+fn negotiation_only_removes_sent_options_and_cannot_loop() {
+    let mut p = setup("example.org", "chat", "low");
+    for (body, field) in [
+        (
+            json!({"detail":[{"loc":["body","parallel_tool_calls"],"type":"extra_forbidden"}]}),
+            "parallel_tool_calls",
+        ),
+        (
+            json!({"error":{"message":"tool_choice is unsupported when tools are supplied"}}),
+            "tool_choice",
+        ),
+        (
+            json!({"error":{"param":"reasoning_effort","code":"invalid_value"}}),
+            "reasoning_effort",
+        ),
+        (json!({"error":{"message":"不支持参数 tools"}}), "tools"),
+    ] {
+        p["rejection"] = json!({"status":422, "body":body.to_string()});
+        let next = plan(&p).unwrap();
+        assert!(next["fields"][field].is_null());
+        assert_eq!(next["text"], field == "tools");
+        p["disabled"] = next["disabled"].clone();
+        assert!(plan(&p).is_none());
+    }
+    assert_eq!(
+        plan(&setup("example.org", "chat", "low")).unwrap()["text"],
+        false
+    );
+}
+
+#[test]
+fn nested_errors_and_malformed_or_non_client_replies_are_never_retried() {
+    let mut p = setup("example.org", "chat", "default");
+    for (status, body) in [
+        (403, "unsupported tools"),
+        (500, "unsupported tools"),
+        (400, "unsupported tools[0].function"),
+        (400, "unsupported tools.parameters"),
+        (400, "unsupported tools_schema"),
+        (400, "unsupported toolset"),
+        (400, "unsupported reasoning_effort"),
+        (400, "invalid tools format"),
+        (
+            422,
+            r#"{"detail":[{"loc":["body","tools",0],"type":"extra_forbidden"}]}"#,
+        ),
+        (
+            422,
+            r#"{"error":{"message":"Unsupported schema for tools","param":"tools"}}"#,
+        ),
+        (400, r#"{"input":"tool_choice is unsupported"#),
+        (
+            400,
+            r#"{"error":{"param":"content","message":"tools not supported"}}"#,
+        ),
+    ] {
+        p["rejection"] = json!({"status":status, "body":body});
+        assert!(plan(&p).is_none(), "{status} {body}");
+    }
+    for body in [
+        "tools are not supported",
+        "Unsupported parameter: 'tools'",
+        "不支持 tools",
+        "tools 参数不支持",
+    ] {
+        p["rejection"] = json!({"status":400, "body":body});
+        assert_eq!(plan(&p).unwrap()["text"], true, "{body}");
+    }
+}

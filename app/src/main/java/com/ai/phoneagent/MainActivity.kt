@@ -1165,12 +1165,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun checkUserAgreement() {
         if (!prefs.getBoolean("user_agreement_accepted", false)) {
-            showUserAgreementDialog()
+            onboardingOverlay.showOnboarding()
         }
-    }
-
-    private fun showUserAgreementDialog() {
-        onboardingOverlay.showOnboarding()
     }
 
     private fun setupEdgeToEdge() {
@@ -1725,10 +1721,6 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun maybeShowPermissionBottomSheet() {
-        onboardingOverlay.showPermissionOnlyIfNeeded()
-    }
-
     override fun onResume() {
         super.onResume()
 
@@ -1737,9 +1729,7 @@ class MainActivity : AppCompatActivity() {
 
         restoreApiKey()
         reconcilePendingQwenDownloads()
-        maybeShowPermissionBottomSheet()
-        onboardingOverlay.onResume()
-
+        onboardingOverlay.showPermissionOnlyIfNeeded()
 
         if (pendingAutomationLogUiRefresh) {
             activeConversation?.let { syncMessageTranscript(it) }
@@ -2273,10 +2263,6 @@ class MainActivity : AppCompatActivity() {
     ) {
 
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-
-        if (onboardingOverlay.onRequestPermissionsResult(requestCode, permissions, grantResults)) {
-            return
-        }
 
         if (requestCode == 100) {
             val granted =
@@ -2927,16 +2913,19 @@ class MainActivity : AppCompatActivity() {
             },
             reasoningControl = {
                 val options by automationRuntime.options.collectAsState()
-                val task by automationRuntime.task.collectAsState()
+                val running by automationRuntime.taskActive.collectAsState()
                 val idle = state == InputState.Idle || state == InputState.Typing || state == InputState.VoiceIdle
                 options?.let { settings ->
                     AutomationReasoningControl(
                         effort = ReasoningEffort.from(settings.reasoningEffort),
                         localModel = useLocalModel,
-                        enabled = idle && task?.status?.isTerminal != false,
-                        compact = true,
+                        enabled = idle && !running,
                     ) { effort ->
-                        automationRuntime.changeOptions(settings.copy(reasoningEffort = effort.wire))
+                        lifecycleScope.launch {
+                            if (!automationRuntime.changeOptions(settings.copy(reasoningEffort = effort.wire), settings)) {
+                                Toast.makeText(this@MainActivity, R.string.automation_options_not_saved, Toast.LENGTH_SHORT).show()
+                            }
+                        }
                     }
                 }
             },

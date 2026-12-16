@@ -64,7 +64,7 @@ object InetAddressGuard {
     /**
      * 要求 [host] 解析后的地址为公网地址，否则抛出 [SecurityException]。
      *
-     * 供 [com.ai.phoneagent.core.tools.network.NetworkToolExecutor] 等出站工具在发起
+     * 供出站请求在发起
      * 网络请求前调用，作为 SSRF 防护的最后一道闸门。
      *
      * @param host 主机名或 IP 字面量

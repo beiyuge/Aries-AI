@@ -61,7 +61,8 @@ import com.ai.phoneagent.feature.settings.R as SettingsR
 import com.ai.phoneagent.helper.FeedbackLogExporter
 import com.ai.phoneagent.navigation.Routes
 import com.ai.phoneagent.ui.AboutScreen
-import com.ai.phoneagent.ui.automation.AutomationControlScreen
+import com.ai.phoneagent.automation.AutomationPanel
+import com.ai.phoneagent.automation.PanelPage
 import com.ai.phoneagent.viewmodel.AboutViewModel
 import com.ai.phoneagent.viewmodel.AutomationViewModel
 import com.ai.phoneagent.viewmodel.SettingsViewModel
@@ -263,8 +264,11 @@ fun SettingsRoute(
             }
 
             SettingsViewModel.SettingsPage.Automation -> {
-                AutomationPreferencesScreen(onBack = { viewModel.openHomePage() },
-                    onOpenControl = { navController.navigate(Routes.Automation.route) })
+                if (isActive) AutomationPanel(
+                    automationVm, PanelPage.PREFERENCES,
+                    onBack = { viewModel.openHomePage() },
+                    onOpen = { navController.navigate(Routes.Automation.route) { launchSingleTop = true } },
+                )
             }
 
             SettingsViewModel.SettingsPage.Membership -> {

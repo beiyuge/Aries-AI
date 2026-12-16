@@ -18,57 +18,7 @@ Aries AI 的核心 AI 能力依赖于大语言模型推理。为了满足不同�
 
 ## 架构
 
-```mermaid
-flowchart TD
-    subgraph UI["UI 层"]
-        Settings["DrawerModelApiConfigScreen<br/>模型/API 配置界面"]
-        SettingsVM["SettingsViewModel<br/>状态管理与配置持久化"]
-    end
-
-    subgraph Storage["持久化层 (DataStore)"]
-        Prefs["AppPreferencesRepository"]
-        Key_Official["api_key"]
-        Key_ThirdParty["api_third_party_base_url<br/>api_third_party_model"]
-        Key_Aries["aries_api_key<br/>aries_logged_in_user<br/>aries_selected_model"]
-        Key_Check["api_last_check_*<br/>（连接检查缓存）"]
-        Key_Mode["api_use_third_party<br/>api_use_local_model<br/>use_aries_api"]
-    end
-
-    subgraph Providers["AI Provider 层"]
-        AutoGlm["AutoGlmClient<br/>官方 API<br/>open.bigmodel.cn"]
-        OpenAICompat["OpenAICompatibleProvider<br/>第三方 API<br/>(OpenAI 兼容)"]
-        AriesClient["AriesApiClient<br/>Aries API<br/>api.aries.org.cn"]
-        LocalEngine["LocalMnnInferenceEngine<br/>本地 MNN 推理<br/>Qwen3.5-9B"]
-    end
-
-    subgraph Consumption["消费层"]
-        Chat["FloatingChatService<br/>聊天/对话"]
-        Agent["UiAutomationAgent<br/>UI 自动化任务"]
-    end
-
-    Settings --> SettingsVM
-    SettingsVM --> Prefs
-    Prefs --> Key_Official
-    Prefs --> Key_ThirdParty
-    Prefs --> Key_Aries
-    Prefs --> Key_Check
-    Prefs --> Key_Mode
-
-    Chat --> AutoGlm
-    Chat --> OpenAICompat
-    Chat --> AriesClient
-    Chat --> LocalEngine
-    Agent --> AutoGlm
-    Agent --> OpenAICompat
-    Agent --> AriesClient
-```
-
-**架构说明：**
-
-- **UI 层**：`DrawerModelApiConfigScreen` 提供四种模式的切换、API Key 输入、Base URL/Model 配置等界面。`SettingsViewModel` 负责状态管理、连接检查和配置持久化。
-- **持久化层**：所有配置通过 `AppPreferencesRepository` 存入 Android Jetpack DataStore，支持协程式异步读写和 `Flow` 响应式观察。
-- **Provider 层**：四种 Provider 实现了不同的 AI 推理后端。所有远程 Provider 均通过 `Bearer Token` 方式鉴权，请求路径统一为 `/chat/completions`（OpenAI 兼容格式）。
-- **消费层**：`FloatingChatService`（聊天对话）和 `UiAutomationAgent`（UI 自动化）是系统中最主要的 API 消费者，通过 `resolveApiConfig()` 方法动态解析当前生效的配置。
+`SettingsViewModel` 管理设置输入、连接测试和账号状态。在线聊天通过 `AutoGlmClient` 访问配置的服务，自动化通过每个任务独立的 `AutomationToolClient` 发送 Rust 生成的工具请求。本地推理由 `LocalMnnInferenceEngine` 执行。不要把 API Key 放进提示词、执行记录或截图。
 
 ## 四种 API 模式详解
 
@@ -77,7 +27,7 @@ flowchart TD
 | 模式 | 标识符 | Provider | 网络需求 | API Key 来源 | 典型场景 |
 |------|--------|----------|----------|-------------|----------|
 | 官方 | `Official` | `AutoGlmClient` | 需要 | 智谱开放平台获取 | 日常使用，推荐 |
-| 第三方 | `ThirdParty` | `OpenAICompatibleProvider` | 需要 | 各平台自行获取 | 使用其他模型/代理 |
+| 第三方 | `ThirdParty` | `AutomationToolClient` | 需要 | 各平台自行获取 | 使用其他模型/代理 |
 | Aries | `Aries` | `AriesApiClient` | 需要 | OAuth 登录自动获取 | Aries 生态用户 |
 | 本地 | `Local` | `LocalMnnInferenceEngine` | 不需要 | 无需 API Key | 离线/隐私场景 |
 
@@ -334,53 +284,9 @@ suspend fun getActiveAriesApiKey(): String {
 
 ## API Reference
 
-### AIProvider 接口
+### 在线模型接口
 
-> Source: [AIProvider.kt](https://github.com/ZG0704666/Aries-AI/blob/main/app/src/main/java/com/ai/phoneagent/net/AIProvider.kt#L9-L83)
-
-```kotlin
-interface AIProvider {
-    val providerName: String          // 供应商名称
-    val modelName: String             // 模型名称
-    val supportsVision: Boolean       // 是否支持视觉输入
-    val supportsAudio: Boolean        // 是否支持音频输入
-    val supportsVideo: Boolean        // 是否支持视频输入
-    val enableToolCall: Boolean       // 是否启用 Tool Call API
-
-    suspend fun sendMessageStream(
-        messages: List<ChatMessage>,
-        onChunk: (String) -> Unit,
-        onComplete: () -> Unit,
-        onError: (Throwable) -> Unit
-    )
-
-    fun buildContentWithAttachments(
-        text: String,
-        attachments: List<AttachmentInfo>
-    ): Any
-
-    fun parseXmlToolCalls(content: String): Pair<String, Any?>
-    fun parseXmlToolResults(content: String): Pair<String, Any?>
-}
-```
-
-### OpenAICompatibleProvider
-
-> Source: [OpenAICompatibleProvider.kt](https://github.com/ZG0704666/Aries-AI/blob/main/app/src/main/java/com/ai/phoneagent/net/OpenAICompatibleProvider.kt#L34-L42)
-
-```kotlin
-class OpenAICompatibleProvider(
-    private val apiKey: String,              // API Key（自动添加 Bearer 前缀）
-    private val baseUrl: String,             // API 端点 URL
-    override val modelName: String,          // 模型名称
-    override val supportsVision: Boolean,    // 视觉支持
-    override val supportsAudio: Boolean,     // 音频支持
-    override val supportsVideo: Boolean,     // 视频支持
-    override val enableToolCall: Boolean     // Tool Call 支持
-) : AIProvider
-```
-
-请求格式遵循 OpenAI Chat Completions API，鉴权通过 `Authorization: Bearer $apiKey` Header。
+普通聊天读取 SSE 增量。自动化任务使用 `chat/completions` 的工具调用，并根据服务错误回执调整可选参数。详见[模型请求与网络边界](../AI%20工具框架/网络工具执行器.md)。
 
 ### AutoGlmClient API
 
@@ -565,12 +471,10 @@ suspend fun signIn(activity: Activity): AuthResult {
 - [SettingsViewModel 源码](https://github.com/ZG0704666/Aries-AI/blob/main/app/src/main/java/com/ai/phoneagent/viewmodel/SettingsViewModel.kt) — API 设置 ViewModel
 - [DrawerSettingsScreen 源码](https://github.com/ZG0704666/Aries-AI/blob/main/app/src/main/java/com/ai/phoneagent/ui/settings/DrawerSettingsScreen.kt) — API 配置 UI
 - [AutoGlmClient 源码](https://github.com/ZG0704666/Aries-AI/blob/main/app/src/main/java/com/ai/phoneagent/net/AutoGlmClient.kt) — 官方 API 客户端
-- [OpenAICompatibleProvider 源码](https://github.com/ZG0704666/Aries-AI/blob/main/app/src/main/java/com/ai/phoneagent/net/OpenAICompatibleProvider.kt) — 第三方 API Provider
 - [AriesApiClient 源码](https://github.com/ZG0704666/Aries-AI/blob/main/app/src/main/java/com/ai/phoneagent/net/AriesApiClient.kt) — Aries API 客户端
 - [LocalMnnInferenceEngine 源码](https://github.com/ZG0704666/Aries-AI/blob/main/app/src/main/java/com/ai/phoneagent/net/LocalMnnInferenceEngine.kt) — 本地推理引擎
 - [ModelScopeModelDownloader 源码](https://github.com/ZG0704666/Aries-AI/blob/main/app/src/main/java/com/ai/phoneagent/net/ModelScopeModelDownloader.kt) — 本地模型下载
 - [AgentConfiguration 源码](https://github.com/ZG0704666/Aries-AI/blob/main/app/src/main/java/com/ai/phoneagent/core/config/AgentConfiguration.kt) — Agent 模型参数配置
 - `FloatingChatService`（历史实现，当前源码已移除） — 运行时的 API 配置消费
 - [AriesOidcAuthManager 源码](https://github.com/ZG0704666/Aries-AI/blob/main/app/src/main/java/com/ai/phoneagent/net/AriesOidcAuthManager.kt) — Aries OAuth 认证管理
-- [AIProvider 接口](https://github.com/ZG0704666/Aries-AI/blob/main/app/src/main/java/com/ai/phoneagent/net/AIProvider.kt) — AI Provider 统一接口
 - [智谱 AI 开放平台](https://open.bigmodel.cn/usercenter/proj-mgmt/apikeys) — 官方 API Key 获取页面

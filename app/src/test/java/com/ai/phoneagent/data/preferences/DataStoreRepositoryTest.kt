@@ -171,7 +171,6 @@ class DataStoreRepositoryTest {
     fun `all DataStore repository classes exist`() {
         assertNotNull(MainUiPreferencesRepository::class)
         assertNotNull(VirtualDisplayConfigRepository::class)
-        assertNotNull(ToolPermissionsRepository::class)
         assertNotNull(AutomationResultsRepository::class)
     }
 
@@ -182,7 +181,6 @@ class DataStoreRepositoryTest {
             FloatingChatPreferencesRepository::class.java,
             MainUiPreferencesRepository::class.java,
             VirtualDisplayConfigRepository::class.java,
-            ToolPermissionsRepository::class.java,
             AutomationResultsRepository::class.java,
         )
         for (repo in repos) {

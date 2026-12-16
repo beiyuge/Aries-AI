@@ -77,7 +77,7 @@ class AlarmEntryDeviceTest {
         try {
             for ((id, case) in runs) {
                 val (level, goal) = case
-                runtime.changeOptions(settings.copy(level = level))
+                runBlocking { assertTrue(runtime.changeOptions(settings.copy(level = level))) }
                 assertTrue(ExecutionPlan.resolve(goal) { error("Alarm should not read device permissions") } is ExecutionPlan.Alarm)
                 compose.runOnIdle {
                     vm.consumeLaunchArgs(AutomationViewModel.LaunchArgs(
@@ -212,7 +212,7 @@ class AlarmEntryDeviceTest {
                 assertFalse(recorder.isFinishing)
                 vm.attachHostActivity(null)
             }
-            runtime.changeOptions(settings)
+            runBlocking { assertTrue(runtime.changeOptions(settings)) }
         }
     }
 }
