@@ -152,7 +152,20 @@ bash gradlew assembleDebug
 
 ### 按提交核对迁移进度
 
-GitHub 首页的语言统计使用默认分支。要核对预览分支的实际变化，在有对应提交历史的仓库根目录运行以下命令。
+GitHub 首页按默认分支统计语言。核对预览分支时，可以用 [GitHub Linguist](https://github.com/github-linguist/linguist) 直接读取指定提交。下表用 Linguist 9.8.2 复算，百分比的分母包含站点等仓库中全部计入统计的代码。表中只列出迁移涉及的三种语言。
+
+| 预览分支提交 | Kotlin | Rust | Dart |
+| --- | ---: | ---: | ---: |
+| `988748b` 迁移前 | 80.75% | 0% | 0% |
+| `34079eb` 任务主循环及思考强度 | 72.90% | 7.85% | 1.21% |
+| `a54be58` 控制中心、闹钟和模型协议 | 67.36% | 10.63% | 2.28% |
+
+```bash
+github-linguist . --rev 34079eb
+github-linguist . --rev HEAD
+```
+
+若要单独查看 Android 主源码的变化，只需 Python 3 和包含对应提交历史的 Git 仓库。
 
 ```bash
 python3 scripts/migration_stats.py 988748b HEAD
