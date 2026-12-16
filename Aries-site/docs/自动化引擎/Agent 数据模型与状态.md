@@ -45,6 +45,6 @@ Flutter 通过 `flutter_module/pigeons/task_api.dart` 定义的接口同步快�
 
 ## 调整配置
 
-用户可以在「设置 → 自动化设置 → 操作确认方式」选择谨慎、均衡、便捷或完全。修改在下一次任务生效。运行时配置由 `core/config/AgentConfiguration.kt` 和 `automation/NativeAgent.kt` 传给 `rust/crates/aries-core`。默认最多 100 步，模型请求最多重试 3 次，网络重试共用同一轮时限。思考强度随任务固定。读取工具不消耗设备步数，调用 ID 和最近的配对历史仅在任务内有效。设备暂时没有画面时使用 `aries-agent/src/recovery.rs` 中的等待序列。
+用户可以在「设置 → 自动化偏好 → 操作确认方式」选择谨慎、均衡、便捷或完全。修改在下一次任务生效。运行时配置由 `core/config/AgentConfiguration.kt` 和 `automation/NativeAgent.kt` 传给 `rust/crates/aries-core`。默认最多 100 步，模型请求最多重试 3 次，网络重试共用同一轮时限。思考强度随任务固定。读取工具不消耗设备步数，调用 ID 和最近的配对历史仅在任务内有效。设备暂时没有画面时使用 `aries-agent/src/recovery.rs` 中的等待序列。
 
 参见[自动化 Agent 主循环](./自动化%20Agent%20主循环.md)了解日常用法和各阶段的恢复条件。

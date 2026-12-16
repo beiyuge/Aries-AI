@@ -30,11 +30,11 @@ features:
   - title: 离线语音
     details: Sherpa-onnx + X-ASR-zh-en 本地流式识别，中英混说、自带标点，语音不出设备。
   - title: 多模型接入
-    details: 第三方 API、Aries API 与本地 MNN 三种模式，按场景与网络条件自由切换。
+    details: 在不同提供商和密钥之间切换，自动获取模型目录，或使用本地 MNN。
   - title: 工具框架
     details: 网络、文件、应用包名等工具统一注册与权限管理，能力边界清晰可控。
   - title: 工程可维护
-    details: Kotlin 多模块分层、Koin 依赖注入、Compose 设计系统与完整 CI 流程。
+    details: Flutter 界面、Rust 自动化循环、Android 系统集成与 CI 构建。
 ---
 
 <div class="home-doc-index">

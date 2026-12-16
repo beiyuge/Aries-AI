@@ -7,15 +7,17 @@
 | 模块 | 主要对象 | 用途 |
 |---|---|---|
 | `appModule` | `AutomationRuntime`、`AutomationOverlay`、`AutomationLiveNotification`、`ScreenshotOverlayGuard` | 维持进程内的一份运行状态，协调任务通知和悬浮窗 |
-| `appModule` | `AutomationDispatchAuthenticator`、`ActivityAutomationInstructionGateway`、`AppPackageManager`、`ShizukuVirtualDisplayEngine` | 绑定指令来源、解析设备可见应用和管理隔离屏 |
+| `appModule` | `AutomationDispatchAuthenticator`、`AppPackageManager`、`InputHelper`、`ShizukuVirtualDisplayEngine` | 校验指令来源，解析已安装应用，访问输入和虚拟屏能力 |
 | `appModule` | `AppState`、`AriesOidcAuthManager`、`ReleaseRepository`、`LocalMnnInferenceEngine`、`ModelScopeModelDownloader`、`TelemetryHeartbeatManager` | 账号、更新、本地模型和统计 |
 | `dataModule` | `AriesDatabase`、会话 DAO、`SecretStore` 和各偏好仓储 | 读写会话、加密凭据、界面偏好、自动化配置和结果 |
-| `networkModule` | `OkHttpClient`、`AutoGlmClient`、`AriesApiClient`、`ImageLoader` | 共享连接池、账号与模型访问、图片加载 |
+| `networkModule` | `OkHttpClient`、`AutoGlmClient`、`AriesApiClient` | 连接复用、账号登录和模型请求 |
 | `uiModule` | `ChatViewModel`、`AutomationViewModel`、`SettingsViewModel`、`AppearanceViewModel`、`AboutViewModel`、`UpdateHistoryViewModel` | 为活动或导航页面提供界面状态 |
 
 ## 为什么要区分进程和单次任务
 
-`AutomationRuntime` 在整个进程中协调任务占用与设置写入。`AutomationInstructionGateway` 接口和具体实现指向同一实例。若界面和指令入口各建一个实例，取消或确认就可能无法到达正在运行的任务。
+`AutomationRuntime` 在整个进程中协调任务占用与设置写入。外部启动参数由 `HomeRouter` 校验后交给 `AutomationViewModel`，页面和悬浮窗使用同一份任务快照。关闭一个 Flutter 页面不会另建一份执行循环。
+
+`AppPreferencesRepository` 持有 `ProviderVault`。聊天和自动化在发起请求时读取同一来源的配置，并按精确版本获取已选密钥。`SettingsViewModel` 持有当前目录请求，避免多个页面共享旧的模型列表。
 
 `NativeAgent.run` 的每次调用拥有独立的 Rust 会话。每轮交换都核对 `runId` 和序号。`AutomationToolClient` 只为当前任务保留协议协商与模型续传状态。重复打开控制台不会新建任务，也不会复用上一个任务的工具对话。
 
