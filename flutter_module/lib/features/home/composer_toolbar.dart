@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import '../../core/task_api.g.dart';
 import '../../design_system/expressive.dart';
 import '../automation/effort_options.dart';
-import '../automation/panel_copy.dart';
+import '../automation/automation_copy.dart';
 import 'home_copy.dart';
 
 class ComposerToolbar extends StatelessWidget {
@@ -24,7 +24,8 @@ class ComposerToolbar extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final effort =
-        PanelCopy.efforts[model.reasoning] ?? PanelCopy.efforts['default']!;
+        AutomationCopy.efforts[model.reasoning] ??
+        AutomationCopy.efforts['default']!;
     final active = act != null;
     final mode = model.agent ? HomeCopy.agent : HomeCopy.chat;
     final name = model.model.isEmpty ? HomeCopy.model : model.model;
@@ -65,7 +66,9 @@ class ComposerToolbar extends StatelessWidget {
       ),
     );
     final chooseEffort = Tooltip(
-      message: model.local ? PanelCopy.localNote : PanelCopy.reasoning,
+      message: model.local
+          ? AutomationCopy.localNote
+          : AutomationCopy.reasoning,
       child: TextButton(
         onPressed: toggle,
         style: TextButton.styleFrom(
@@ -143,12 +146,12 @@ class ReasoningPanel extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
-          PanelCopy.reasoning,
+          AutomationCopy.reasoning,
           style: Theme.of(context).textTheme.titleSmall,
         ),
         EffortOptions(value: value, choose: choose),
         Text(
-          PanelCopy.reasoningNote,
+          AutomationCopy.reasoningNote,
           style: Theme.of(context).textTheme.bodySmall,
         ),
       ],

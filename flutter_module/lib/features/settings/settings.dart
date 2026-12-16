@@ -6,7 +6,11 @@ import '../../design_system/aries_theme.dart';
 import '../../design_system/expressive.dart';
 import '../../design_system/page.dart';
 
+import '../automation/automation_copy.dart';
+import '../automation/effort_options.dart';
+
 part 'appearance.dart';
+part 'automation.dart';
 part 'connection.dart';
 part 'pages.dart';
 part 'provider_editor.dart';

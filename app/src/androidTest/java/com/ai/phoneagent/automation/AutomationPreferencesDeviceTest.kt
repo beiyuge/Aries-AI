@@ -1,7 +1,7 @@
 package com.ai.phoneagent.automation
 
 import androidx.activity.compose.setContent
-import androidx.compose.runtime.mutableStateOf
+import androidx.navigation.compose.rememberNavController
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -12,7 +12,10 @@ import com.ai.phoneagent.core.designsystem.theme.ThemeColorStyle
 import com.ai.phoneagent.core.designsystem.theme.ThemeMode
 import com.ai.phoneagent.data.preferences.VirtualDisplayConfigRepository
 import com.ai.phoneagent.data.preferences.virtualDisplayConfigDataStore
+import com.ai.phoneagent.ui.settings.SettingsFlutterFragment
+import com.ai.phoneagent.ui.settings.SettingsRoute
 import com.ai.phoneagent.viewmodel.AutomationViewModel
+import com.ai.phoneagent.viewmodel.SettingsViewModel
 import java.io.File
 import java.util.UUID
 import kotlinx.coroutines.CompletableDeferred
@@ -27,19 +30,43 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.koin.androidx.compose.koinViewModel
+import org.koin.androidx.viewmodel.ext.android.viewModel
 import org.koin.core.context.GlobalContext
 
 @RunWith(AndroidJUnit4::class)
-class PanelDeviceTest {
+class AutomationPreferencesDeviceTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
 
-    @Test fun committedOptionsAndPermissionPanelUseRenderedRevisions(): Unit = runBlocking {
+    @Test fun notificationRestoresCurrentDetailsWithoutRelaunchingTheTask(): Unit = runBlocking {
+        val runtime = GlobalContext.get().get<AutomationRuntime>()
+        val before = runtime.restoredTask()
+        val id = UUID.randomUUID().toString()
+        val current = TaskSnapshot(id, "保留当前任务", System.currentTimeMillis())
+        assertTrue(runtime.reserve(current))
+        try {
+            ActivityScenario.launch(FragmentActivity::class.java).use { scenario ->
+                lateinit var vm: AutomationViewModel
+                scenario.onActivity { activity ->
+                    vm = activity.viewModel<AutomationViewModel>().value
+                    vm.consumeLaunchArgs(AutomationViewModel.LaunchArgs(automationTask = "未要求执行"))
+                    vm.consumeLaunchArgs(AutomationViewModel.LaunchArgs(forceTopOnEntry = true))
+                }
+                assertEquals(AutomationViewModel.LaunchEvent.Task(id), withTimeout(30_000) { vm.launchEvents.first() })
+                assertEquals(current, runtime.task.value)
+                assertTrue(runtime.busy)
+            }
+        } finally {
+            runtime.release(id)
+            if (runtime.task.value?.runId == id) runtime.mutableTask.value = before
+        }
+    }
+
+    @Test fun preferencesUseRenderedRevisionsAndLockDuringRuns(): Unit = runBlocking {
         val runtime = GlobalContext.get().get<AutomationRuntime>()
         val repo = GlobalContext.get().get<VirtualDisplayConfigRepository>()
         val original = runtime.options.filterNotNull().first()
         val before = runtime.restoredTask()
         val testRun = UUID.randomUUID().toString()
-        val page = mutableStateOf(PanelPage.PREFERENCES)
         suspend fun unrelated() = instrumentation.targetContext.virtualDisplayConfigDataStore.data.first()
             .asMap().filterKeys { it.name !in setOf("rust_preview_level", "auto_approve_automation", "automation_reasoning_effort") }
         val legacy = unrelated()
@@ -50,19 +77,19 @@ class PanelDeviceTest {
                 scenario.awaitHostFocus()
                 scenario.onActivity { activity ->
                     activity.setContent {
-                        val vm = koinViewModel<AutomationViewModel>()
+                        val vm = koinViewModel<SettingsViewModel>()
                         AriesMaterialTheme(themeMode = ThemeMode.LIGHT, themeColorStyle = ThemeColorStyle.FOREST) {
-                            AutomationPanel(vm, page.value, onBack = {}, onOpen = { page.value = PanelPage.CONSOLE })
+                            SettingsRoute(rememberNavController(), vm, embedded = true)
                         }
                     }
                 }
-                suspend fun displayed(match: (PanelFrame) -> Boolean): PanelFrame = withTimeout(360_000) {
-                    val found = CompletableDeferred<PanelFrame>()
+                suspend fun displayed(match: (SettingsFrame) -> Boolean): SettingsFrame = withTimeout(360_000) {
+                    val found = CompletableDeferred<SettingsFrame>()
                     while (!found.isCompleted) {
                         delay(300)
                         scenario.onActivity { activity ->
                             val host = activity.supportFragmentManager.fragments
-                                .filterIsInstance<PanelFlutterFragment>().singleOrNull()
+                                .filterIsInstance<SettingsFlutterFragment>().singleOrNull()
                             if (host?.flutterEngine?.renderer?.isDisplayingFlutterUi == true) {
                                 host.rendered?.takeIf(match)?.let { found.complete(it) }
                             }
@@ -70,55 +97,56 @@ class PanelDeviceTest {
                     }
                     found.await()
                 }
-                suspend fun send(frame: PanelFrame, command: PanelCommand, value: String = ""): Boolean {
+                suspend fun send(frame: SettingsFrame, command: SettingsCommand, value: String = ""): Boolean {
                     val ack = CompletableDeferred<Boolean>()
                     scenario.onActivity { activity ->
-                        activity.supportFragmentManager.fragments.filterIsInstance<PanelFlutterFragment>().single()
+                        activity.supportFragmentManager.fragments.filterIsInstance<SettingsFlutterFragment>().single()
                             .submit(frame.revision, command, value) { ack.complete(it.getOrThrow()) }
                     }
                     return withTimeout(30_000) { ack.await() }
                 }
-                var frame = displayed { it.editable && it.local != null && it.summary.isNotBlank() }
-                assertEquals("BALANCED", frame.level)
-                assertEquals(null, frame.log)
+                val home = displayed { it.page == SettingsDestination.HOME && it.countdown != null }
+                assertTrue(send(home, SettingsCommand.OPEN_AUTOMATION))
+                var frame = displayed { it.page == SettingsDestination.AUTOMATION && it.automation?.editable == true }
+                assertEquals("BALANCED", frame.automation?.level)
+                assertEquals(null, frame.connection)
                 capture("task-settings")
-                assertFalse(send(frame, PanelCommand.LEVEL, "FULL"))
-                assertFalse(send(frame, PanelCommand.LEVEL, "UNKNOWN"))
-                assertFalse(send(frame, PanelCommand.COUNTDOWN, "bad"))
-                assertFalse(send(frame, PanelCommand.ACCESSIBILITY))
+                assertFalse(send(frame, SettingsCommand.LEVEL, "FULL"))
+                assertFalse(send(frame, SettingsCommand.LEVEL, "UNKNOWN"))
+                assertFalse(send(frame, SettingsCommand.COUNTDOWN, "bad"))
+                assertFalse(send(frame, SettingsCommand.OPEN_MODEL))
                 for (name in listOf("CAUTIOUS", "CONVENIENT", "BALANCED")) {
-                    assertTrue(send(frame, PanelCommand.LEVEL, name))
+                    assertTrue(send(frame, SettingsCommand.LEVEL, name))
                     assertEquals(name, repo.automationSettings.first().level)
                     val stale = frame
-                    frame = displayed { it.level == name }
-                    assertFalse(send(stale, PanelCommand.CONFIRM_FULL))
+                    frame = displayed { it.automation?.level == name }
+                    assertFalse(send(stale, SettingsCommand.CONFIRM_FULL))
                 }
-                if (frame.local == false) {
-                    assertTrue(send(frame, PanelCommand.REASONING, "high"))
-                    frame = displayed { it.reasoning == "high" }
+                if (frame.provider != SettingsProvider.LOCAL) {
+                    assertTrue(send(frame, SettingsCommand.REASONING, "high"))
+                    frame = displayed { it.automation?.reasoning == "high" }
                     assertEquals("high", repo.automationSettings.first().reasoningEffort)
                 }
-                assertTrue(send(frame, PanelCommand.CONFIRM_FULL))
-                frame = displayed { it.level == "FULL" }
-                assertTrue(send(frame, PanelCommand.COUNTDOWN, (!original.countdown).toString()))
-                frame = displayed { it.countdown != original.countdown }
+                assertTrue(send(frame, SettingsCommand.CONFIRM_FULL))
+                frame = displayed { it.automation?.level == "FULL" }
+                assertTrue(send(frame, SettingsCommand.COUNTDOWN, (!original.countdown).toString()))
+                frame = displayed { it.automation?.countdown == !original.countdown }
                 assertEquals("FULL", repo.automationSettings.first().level)
                 assertEquals(legacy, unrelated())
 
                 val initial = TaskSnapshot(testRun, "测试任务", System.currentTimeMillis())
                 assertFalse(runtime.reserve(initial, expected = baseline))
                 assertTrue(runtime.reserve(initial))
-                assertFalse(send(frame, PanelCommand.LEVEL, "CAUTIOUS"))
-                frame = displayed { !it.editable }
-                assertFalse(send(frame, PanelCommand.CONFIRM_FULL))
+                assertFalse(send(frame, SettingsCommand.LEVEL, "CAUTIOUS"))
+                frame = displayed { it.automation?.editable == false }
+                assertFalse(send(frame, SettingsCommand.CONFIRM_FULL))
                 assertFalse(runtime.changeOptions(baseline))
-                assertTrue(send(frame, PanelCommand.SHOW_CONSOLE))
-                frame = displayed { it.page == PanelPage.CONSOLE && it.accessibility != null }
-                assertEquals(null, frame.level)
-                assertEquals(testRun, frame.runId)
-                assertFalse(send(frame, PanelCommand.COUNTDOWN, "true"))
-                assertTrue(send(frame, PanelCommand.REFRESH))
-                capture("task-console")
+                assertTrue(send(frame, SettingsCommand.BACK))
+                val returned = displayed { it.page == SettingsDestination.HOME && it.countdown == !original.countdown }
+                assertEquals(null, returned.automation)
+                assertFalse(send(returned, SettingsCommand.CONFIRM_FULL))
+                assertFalse(send(returned, SettingsCommand.COUNTDOWN, "true"))
+                capture("settings-root")
             }
         } finally {
             runtime.release(testRun)

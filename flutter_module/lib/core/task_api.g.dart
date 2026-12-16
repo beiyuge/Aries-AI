@@ -117,25 +117,6 @@ enum TaskCommand {
   next,
 }
 
-enum PanelPage {
-  preferences,
-  console,
-}
-
-enum PanelCommand {
-  back,
-  showConsole,
-  openTask,
-  refresh,
-  accessibility,
-  shizuku,
-  copyLog,
-  level,
-  confirmFull,
-  reasoning,
-  countdown,
-}
-
 /// Only the active surface receives its projection. A history preview never
 /// includes a transcript, a file path, an attachment payload or an API key.
 enum HomeCommand {
@@ -191,6 +172,7 @@ enum SettingsDestination {
   model,
   appearance,
   membership,
+  automation,
 }
 
 enum SettingsProvider {
@@ -206,7 +188,10 @@ enum SettingsCommand {
   openAppearance,
   openMembership,
   openAutomation,
-  openConsole,
+  level,
+  confirmFull,
+  reasoning,
+  countdown,
   openPermissions,
   openAbout,
   provider,
@@ -259,6 +244,7 @@ enum GuideCommand {
   accessibility,
   overlay,
   microphone,
+  shizuku,
   checkUpdates,
   history,
   agreement,
@@ -446,118 +432,6 @@ class TaskPalette {
       return true;
     }
     return _deepEquals(primary, other.primary) && _deepEquals(surface, other.surface) && _deepEquals(onSurface, other.onSurface) && _deepEquals(container, other.container) && _deepEquals(outline, other.outline) && _deepEquals(error, other.error) && _deepEquals(radius, other.radius) && _deepEquals(padding, other.padding) && _deepEquals(gap, other.gap) && _deepEquals(fontScale, other.fontScale) && _deepEquals(fontFamily, other.fontFamily);
-  }
-
-  @override
-  // ignore: avoid_equals_and_hash_code_on_mutable_classes
-  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
-}
-
-/// The panel never receives a model key, a device snapshot, or a task log
-/// while the user is on the preferences page.
-class PanelFrame {
-  PanelFrame({
-    required this.revision,
-    required this.page,
-    required this.palette,
-    required this.summary,
-    required this.badge,
-    required this.editable,
-    this.level,
-    this.reasoning,
-    this.countdown,
-    this.local,
-    this.accessibility,
-    this.shizuku,
-    this.permissionAction,
-    this.runId,
-    this.log,
-  });
-
-  int revision;
-
-  PanelPage page;
-
-  TaskPalette palette;
-
-  String summary;
-
-  String badge;
-
-  bool editable;
-
-  String? level;
-
-  String? reasoning;
-
-  bool? countdown;
-
-  bool? local;
-
-  String? accessibility;
-
-  String? shizuku;
-
-  String? permissionAction;
-
-  String? runId;
-
-  String? log;
-
-  List<Object?> _toList() {
-    return <Object?>[
-      revision,
-      page,
-      palette,
-      summary,
-      badge,
-      editable,
-      level,
-      reasoning,
-      countdown,
-      local,
-      accessibility,
-      shizuku,
-      permissionAction,
-      runId,
-      log,
-    ];
-  }
-
-  Object encode() {
-    return _toList();  }
-
-  static PanelFrame decode(Object result) {
-    result as List<Object?>;
-    return PanelFrame(
-      revision: result[0]! as int,
-      page: result[1]! as PanelPage,
-      palette: result[2]! as TaskPalette,
-      summary: result[3]! as String,
-      badge: result[4]! as String,
-      editable: result[5]! as bool,
-      level: result[6] as String?,
-      reasoning: result[7] as String?,
-      countdown: result[8] as bool?,
-      local: result[9] as bool?,
-      accessibility: result[10] as String?,
-      shizuku: result[11] as String?,
-      permissionAction: result[12] as String?,
-      runId: result[13] as String?,
-      log: result[14] as String?,
-    );
-  }
-
-  @override
-  // ignore: avoid_equals_and_hash_code_on_mutable_classes
-  bool operator ==(Object other) {
-    if (other is! PanelFrame || other.runtimeType != runtimeType) {
-      return false;
-    }
-    if (identical(this, other)) {
-      return true;
-    }
-    return _deepEquals(revision, other.revision) && _deepEquals(page, other.page) && _deepEquals(palette, other.palette) && _deepEquals(summary, other.summary) && _deepEquals(badge, other.badge) && _deepEquals(editable, other.editable) && _deepEquals(level, other.level) && _deepEquals(reasoning, other.reasoning) && _deepEquals(countdown, other.countdown) && _deepEquals(local, other.local) && _deepEquals(accessibility, other.accessibility) && _deepEquals(shizuku, other.shizuku) && _deepEquals(permissionAction, other.permissionAction) && _deepEquals(runId, other.runId) && _deepEquals(log, other.log);
   }
 
   @override
@@ -1565,6 +1439,62 @@ class SettingsConnection {
   int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
 }
 
+/// This page only receives editable preferences. Task data belongs to TaskFrame.
+class SettingsAutomation {
+  SettingsAutomation({
+    required this.level,
+    required this.reasoning,
+    required this.countdown,
+    required this.editable,
+  });
+
+  String level;
+
+  String reasoning;
+
+  bool countdown;
+
+  bool editable;
+
+  List<Object?> _toList() {
+    return <Object?>[
+      level,
+      reasoning,
+      countdown,
+      editable,
+    ];
+  }
+
+  Object encode() {
+    return _toList();  }
+
+  static SettingsAutomation decode(Object result) {
+    result as List<Object?>;
+    return SettingsAutomation(
+      level: result[0]! as String,
+      reasoning: result[1]! as String,
+      countdown: result[2]! as bool,
+      editable: result[3]! as bool,
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! SettingsAutomation || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(level, other.level) && _deepEquals(reasoning, other.reasoning) && _deepEquals(countdown, other.countdown) && _deepEquals(editable, other.editable);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+}
+
 class SettingsFrame {
   SettingsFrame({
     required this.revision,
@@ -1582,6 +1512,7 @@ class SettingsFrame {
     this.countdown,
     this.connection,
     this.appearance,
+    this.automation,
   });
 
   int revision;
@@ -1614,6 +1545,8 @@ class SettingsFrame {
 
   SettingsAppearance? appearance;
 
+  SettingsAutomation? automation;
+
   List<Object?> _toList() {
     return <Object?>[
       revision,
@@ -1631,6 +1564,7 @@ class SettingsFrame {
       countdown,
       connection,
       appearance,
+      automation,
     ];
   }
 
@@ -1655,6 +1589,7 @@ class SettingsFrame {
       countdown: result[12] as bool?,
       connection: result[13] as SettingsConnection?,
       appearance: result[14] as SettingsAppearance?,
+      automation: result[15] as SettingsAutomation?,
     );
   }
 
@@ -1667,7 +1602,7 @@ class SettingsFrame {
     if (identical(this, other)) {
       return true;
     }
-    return _deepEquals(revision, other.revision) && _deepEquals(page, other.page) && _deepEquals(palette, other.palette) && _deepEquals(embedded, other.embedded) && _deepEquals(provider, other.provider) && _deepEquals(providerName, other.providerName) && _deepEquals(account, other.account) && _deepEquals(model, other.model) && _deepEquals(status, other.status) && _deepEquals(positive, other.positive) && _deepEquals(checking, other.checking) && _deepEquals(accessibility, other.accessibility) && _deepEquals(countdown, other.countdown) && _deepEquals(connection, other.connection) && _deepEquals(appearance, other.appearance);
+    return _deepEquals(revision, other.revision) && _deepEquals(page, other.page) && _deepEquals(palette, other.palette) && _deepEquals(embedded, other.embedded) && _deepEquals(provider, other.provider) && _deepEquals(providerName, other.providerName) && _deepEquals(account, other.account) && _deepEquals(model, other.model) && _deepEquals(status, other.status) && _deepEquals(positive, other.positive) && _deepEquals(checking, other.checking) && _deepEquals(accessibility, other.accessibility) && _deepEquals(countdown, other.countdown) && _deepEquals(connection, other.connection) && _deepEquals(appearance, other.appearance) && _deepEquals(automation, other.automation);
   }
 
   @override
@@ -1735,6 +1670,7 @@ class GuidePermissions {
     required this.accessibility,
     required this.overlay,
     required this.microphone,
+    this.shizuku,
   });
 
   bool accessibility;
@@ -1743,11 +1679,14 @@ class GuidePermissions {
 
   bool microphone;
 
+  bool? shizuku;
+
   List<Object?> _toList() {
     return <Object?>[
       accessibility,
       overlay,
       microphone,
+      shizuku,
     ];
   }
 
@@ -1760,6 +1699,7 @@ class GuidePermissions {
       accessibility: result[0]! as bool,
       overlay: result[1]! as bool,
       microphone: result[2]! as bool,
+      shizuku: result[3] as bool?,
     );
   }
 
@@ -1772,7 +1712,7 @@ class GuidePermissions {
     if (identical(this, other)) {
       return true;
     }
-    return _deepEquals(accessibility, other.accessibility) && _deepEquals(overlay, other.overlay) && _deepEquals(microphone, other.microphone);
+    return _deepEquals(accessibility, other.accessibility) && _deepEquals(overlay, other.overlay) && _deepEquals(microphone, other.microphone) && _deepEquals(shizuku, other.shizuku);
   }
 
   @override
@@ -2061,107 +2001,101 @@ class _PigeonCodec extends StandardMessageCodec {
     }    else if (value is TaskCommand) {
       buffer.putUint8(129);
       writeValue(buffer, value.index);
-    }    else if (value is PanelPage) {
+    }    else if (value is HomeCommand) {
       buffer.putUint8(130);
       writeValue(buffer, value.index);
-    }    else if (value is PanelCommand) {
+    }    else if (value is VoicePhase) {
       buffer.putUint8(131);
       writeValue(buffer, value.index);
-    }    else if (value is HomeCommand) {
+    }    else if (value is CardAction) {
       buffer.putUint8(132);
       writeValue(buffer, value.index);
-    }    else if (value is VoicePhase) {
+    }    else if (value is SettingsDestination) {
       buffer.putUint8(133);
       writeValue(buffer, value.index);
-    }    else if (value is CardAction) {
+    }    else if (value is SettingsProvider) {
       buffer.putUint8(134);
       writeValue(buffer, value.index);
-    }    else if (value is SettingsDestination) {
+    }    else if (value is SettingsCommand) {
       buffer.putUint8(135);
       writeValue(buffer, value.index);
-    }    else if (value is SettingsProvider) {
+    }    else if (value is GuidePage) {
       buffer.putUint8(136);
       writeValue(buffer, value.index);
-    }    else if (value is SettingsCommand) {
+    }    else if (value is GuideCommand) {
       buffer.putUint8(137);
       writeValue(buffer, value.index);
-    }    else if (value is GuidePage) {
-      buffer.putUint8(138);
-      writeValue(buffer, value.index);
-    }    else if (value is GuideCommand) {
-      buffer.putUint8(139);
-      writeValue(buffer, value.index);
     }    else if (value is TaskFrame) {
-      buffer.putUint8(140);
+      buffer.putUint8(138);
       writeValue(buffer, value.encode());
     }    else if (value is TaskPalette) {
-      buffer.putUint8(141);
-      writeValue(buffer, value.encode());
-    }    else if (value is PanelFrame) {
-      buffer.putUint8(142);
+      buffer.putUint8(139);
       writeValue(buffer, value.encode());
     }    else if (value is HistoryPreview) {
-      buffer.putUint8(143);
+      buffer.putUint8(140);
       writeValue(buffer, value.encode());
     }    else if (value is FilePreview) {
-      buffer.putUint8(144);
+      buffer.putUint8(141);
       writeValue(buffer, value.encode());
     }    else if (value is ComposerFrame) {
-      buffer.putUint8(145);
+      buffer.putUint8(142);
       writeValue(buffer, value.encode());
     }    else if (value is AlarmFrame) {
-      buffer.putUint8(146);
+      buffer.putUint8(143);
       writeValue(buffer, value.encode());
     }    else if (value is TranscriptLine) {
-      buffer.putUint8(147);
+      buffer.putUint8(144);
       writeValue(buffer, value.encode());
     }    else if (value is TranscriptCard) {
-      buffer.putUint8(148);
+      buffer.putUint8(145);
       writeValue(buffer, value.encode());
     }    else if (value is LiveReply) {
-      buffer.putUint8(149);
+      buffer.putUint8(146);
       writeValue(buffer, value.encode());
     }    else if (value is TranscriptFrame) {
-      buffer.putUint8(150);
+      buffer.putUint8(147);
       writeValue(buffer, value.encode());
     }    else if (value is HomeFrame) {
-      buffer.putUint8(151);
+      buffer.putUint8(148);
       writeValue(buffer, value.encode());
     }    else if (value is SettingsSwatch) {
-      buffer.putUint8(152);
+      buffer.putUint8(149);
       writeValue(buffer, value.encode());
     }    else if (value is SettingsAppearance) {
-      buffer.putUint8(153);
+      buffer.putUint8(150);
       writeValue(buffer, value.encode());
     }    else if (value is ProviderOption) {
-      buffer.putUint8(154);
+      buffer.putUint8(151);
       writeValue(buffer, value.encode());
     }    else if (value is ProviderKey) {
-      buffer.putUint8(155);
+      buffer.putUint8(152);
       writeValue(buffer, value.encode());
     }    else if (value is SettingsConnection) {
-      buffer.putUint8(156);
+      buffer.putUint8(153);
+      writeValue(buffer, value.encode());
+    }    else if (value is SettingsAutomation) {
+      buffer.putUint8(154);
       writeValue(buffer, value.encode());
     }    else if (value is SettingsFrame) {
-      buffer.putUint8(157);
+      buffer.putUint8(155);
       writeValue(buffer, value.encode());
     }    else if (value is GuideAction) {
-      buffer.putUint8(158);
+      buffer.putUint8(156);
       writeValue(buffer, value.encode());
     }    else if (value is GuidePermissions) {
-      buffer.putUint8(159);
+      buffer.putUint8(157);
       writeValue(buffer, value.encode());
     }    else if (value is GuideRelease) {
-      buffer.putUint8(160);
+      buffer.putUint8(158);
       writeValue(buffer, value.encode());
     }    else if (value is GuideHistory) {
-      buffer.putUint8(161);
+      buffer.putUint8(159);
       writeValue(buffer, value.encode());
     }    else if (value is GuideAbout) {
-      buffer.putUint8(162);
+      buffer.putUint8(160);
       writeValue(buffer, value.encode());
     }    else if (value is GuideFrame) {
-      buffer.putUint8(163);
+      buffer.putUint8(161);
       writeValue(buffer, value.encode());
     } else {
       super.writeValue(buffer, value);
@@ -2176,81 +2110,75 @@ class _PigeonCodec extends StandardMessageCodec {
         return value == null ? null : TaskCommand.values[value];
       case 130:
         final value = readValue(buffer) as int?;
-        return value == null ? null : PanelPage.values[value];
+        return value == null ? null : HomeCommand.values[value];
       case 131:
         final value = readValue(buffer) as int?;
-        return value == null ? null : PanelCommand.values[value];
+        return value == null ? null : VoicePhase.values[value];
       case 132:
         final value = readValue(buffer) as int?;
-        return value == null ? null : HomeCommand.values[value];
+        return value == null ? null : CardAction.values[value];
       case 133:
         final value = readValue(buffer) as int?;
-        return value == null ? null : VoicePhase.values[value];
+        return value == null ? null : SettingsDestination.values[value];
       case 134:
         final value = readValue(buffer) as int?;
-        return value == null ? null : CardAction.values[value];
+        return value == null ? null : SettingsProvider.values[value];
       case 135:
         final value = readValue(buffer) as int?;
-        return value == null ? null : SettingsDestination.values[value];
+        return value == null ? null : SettingsCommand.values[value];
       case 136:
         final value = readValue(buffer) as int?;
-        return value == null ? null : SettingsProvider.values[value];
+        return value == null ? null : GuidePage.values[value];
       case 137:
         final value = readValue(buffer) as int?;
-        return value == null ? null : SettingsCommand.values[value];
-      case 138:
-        final value = readValue(buffer) as int?;
-        return value == null ? null : GuidePage.values[value];
-      case 139:
-        final value = readValue(buffer) as int?;
         return value == null ? null : GuideCommand.values[value];
-      case 140:
+      case 138:
         return TaskFrame.decode(readValue(buffer)!);
-      case 141:
+      case 139:
         return TaskPalette.decode(readValue(buffer)!);
-      case 142:
-        return PanelFrame.decode(readValue(buffer)!);
-      case 143:
+      case 140:
         return HistoryPreview.decode(readValue(buffer)!);
-      case 144:
+      case 141:
         return FilePreview.decode(readValue(buffer)!);
-      case 145:
+      case 142:
         return ComposerFrame.decode(readValue(buffer)!);
-      case 146:
+      case 143:
         return AlarmFrame.decode(readValue(buffer)!);
-      case 147:
+      case 144:
         return TranscriptLine.decode(readValue(buffer)!);
-      case 148:
+      case 145:
         return TranscriptCard.decode(readValue(buffer)!);
-      case 149:
+      case 146:
         return LiveReply.decode(readValue(buffer)!);
-      case 150:
+      case 147:
         return TranscriptFrame.decode(readValue(buffer)!);
-      case 151:
+      case 148:
         return HomeFrame.decode(readValue(buffer)!);
-      case 152:
+      case 149:
         return SettingsSwatch.decode(readValue(buffer)!);
-      case 153:
+      case 150:
         return SettingsAppearance.decode(readValue(buffer)!);
-      case 154:
+      case 151:
         return ProviderOption.decode(readValue(buffer)!);
-      case 155:
+      case 152:
         return ProviderKey.decode(readValue(buffer)!);
-      case 156:
+      case 153:
         return SettingsConnection.decode(readValue(buffer)!);
-      case 157:
+      case 154:
+        return SettingsAutomation.decode(readValue(buffer)!);
+      case 155:
         return SettingsFrame.decode(readValue(buffer)!);
-      case 158:
+      case 156:
         return GuideAction.decode(readValue(buffer)!);
-      case 159:
+      case 157:
         return GuidePermissions.decode(readValue(buffer)!);
-      case 160:
+      case 158:
         return GuideRelease.decode(readValue(buffer)!);
-      case 161:
+      case 159:
         return GuideHistory.decode(readValue(buffer)!);
-      case 162:
+      case 160:
         return GuideAbout.decode(readValue(buffer)!);
-      case 163:
+      case 161:
         return GuideFrame.decode(readValue(buffer)!);
       default:
         return super.readValueOfType(type, buffer);
@@ -2389,107 +2317,6 @@ abstract class TaskListener {
           final TaskPalette arg_palette = args[0]! as TaskPalette;
           try {
             api.appearance(arg_palette);
-            return wrapResponse(empty: true);
-          } on PlatformException catch (e) {
-            return wrapResponse(error: e);
-          }          catch (e) {
-            return wrapResponse(error: PlatformException(code: 'error', message: e.toString()));
-          }
-        });
-      }
-    }
-  }
-}
-
-class PanelHost {
-  /// Constructor for [PanelHost].  The [binaryMessenger] named argument is
-  /// available for dependency injection.  If it is left null, the default
-  /// BinaryMessenger will be used which routes to the host platform.
-  PanelHost({BinaryMessenger? binaryMessenger, String messageChannelSuffix = ''})
-      : pigeonVar_binaryMessenger = binaryMessenger,
-        pigeonVar_messageChannelSuffix = messageChannelSuffix.isNotEmpty ? '.$messageChannelSuffix' : '';
-  final BinaryMessenger? pigeonVar_binaryMessenger;
-
-  static const MessageCodec<Object?> pigeonChannelCodec = _PigeonCodec();
-
-  final String pigeonVar_messageChannelSuffix;
-
-  Future<PanelFrame> attach() async {
-    final pigeonVar_channelName = 'dev.flutter.pigeon.aries_ui.PanelHost.attach$pigeonVar_messageChannelSuffix';
-    final pigeonVar_channel = BasicMessageChannel<Object?>(
-      pigeonVar_channelName,
-      pigeonChannelCodec,
-      binaryMessenger: pigeonVar_binaryMessenger,
-    );
-    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(null);
-    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
-
-    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
-        pigeonVar_replyList,
-        pigeonVar_channelName,
-        isNullValid: false,
-    )
-    ;
-    return pigeonVar_replyValue! as PanelFrame;
-  }
-
-  Future<void> displayed(int revision) async {
-    final pigeonVar_channelName = 'dev.flutter.pigeon.aries_ui.PanelHost.displayed$pigeonVar_messageChannelSuffix';
-    final pigeonVar_channel = BasicMessageChannel<Object?>(
-      pigeonVar_channelName,
-      pigeonChannelCodec,
-      binaryMessenger: pigeonVar_binaryMessenger,
-    );
-    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(<Object?>[revision]);
-    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
-
-    _extractReplyValueOrThrow(
-        pigeonVar_replyList,
-        pigeonVar_channelName,
-        isNullValid: true,
-    )
-    ;
-  }
-
-  Future<bool> submit(int revision, PanelCommand command, String value) async {
-    final pigeonVar_channelName = 'dev.flutter.pigeon.aries_ui.PanelHost.submit$pigeonVar_messageChannelSuffix';
-    final pigeonVar_channel = BasicMessageChannel<Object?>(
-      pigeonVar_channelName,
-      pigeonChannelCodec,
-      binaryMessenger: pigeonVar_binaryMessenger,
-    );
-    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(<Object?>[revision, command, value]);
-    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
-
-    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
-        pigeonVar_replyList,
-        pigeonVar_channelName,
-        isNullValid: false,
-    )
-    ;
-    return pigeonVar_replyValue! as bool;
-  }
-}
-
-abstract class PanelListener {
-  static const MessageCodec<Object?> pigeonChannelCodec = _PigeonCodec();
-
-  void changed(PanelFrame frame);
-
-  static void setUp(PanelListener? api, {BinaryMessenger? binaryMessenger, String messageChannelSuffix = '',}) {
-    messageChannelSuffix = messageChannelSuffix.isNotEmpty ? '.$messageChannelSuffix' : '';
-    {
-      final pigeonVar_channel = BasicMessageChannel<Object?>(
-          'dev.flutter.pigeon.aries_ui.PanelListener.changed$messageChannelSuffix', pigeonChannelCodec,
-          binaryMessenger: binaryMessenger);
-      if (api == null) {
-        pigeonVar_channel.setMessageHandler(null);
-      } else {
-        pigeonVar_channel.setMessageHandler((Object? message) async {
-          final List<Object?> args = message! as List<Object?>;
-          final PanelFrame arg_frame = args[0]! as PanelFrame;
-          try {
-            api.changed(arg_frame);
             return wrapResponse(empty: true);
           } on PlatformException catch (e) {
             return wrapResponse(error: e);

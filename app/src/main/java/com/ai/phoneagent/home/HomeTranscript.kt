@@ -115,13 +115,13 @@ internal fun rememberTranscript(router: HomeRouter, visible: Boolean, style: Mes
         val current = runtime.task.value?.takeIf { it.runId == msg.runId && it.goal == msg.card?.instruction }
         if (command == HomeCommand.TASK_DETAILS) {
             if (!card.details || current == null) return@HomeTranscript false
-            router.navigate("task/${current.runId}")
+            router.showTask(current.runId)
             return@HomeTranscript true
         }
         if (!card.enabled) return@HomeTranscript false
         when (card.action) {
-            CardAction.AUTHORIZE -> router.automation.authorizeShizukuAndAccessibility(R.string.automation_enable_via_shizuku)
-            CardAction.SETUP -> router.navigate(Routes.Automation.route)
+            CardAction.AUTHORIZE -> router.automation.enableAccessibility()
+            CardAction.SETUP -> router.navigate(Routes.PermissionGuide.route)
             CardAction.CONFIRM, CardAction.RETRY -> router.confirm(row.id, index, msg)
             CardAction.CANCEL -> {
                 if (current == null || !runtime.submit(current.runId, current.sequence, ControlEvent("cancel"))) {
@@ -150,7 +150,8 @@ private fun Context.taskCard(
         card.rejected -> null
         finished -> CardAction.RETRY
         unavailable?.reason == R.string.automation_engine_service_error && device?.shizukuReady == true -> CardAction.AUTHORIZE
-        unavailable != null -> CardAction.SETUP
+        unavailable?.reason == R.string.automation_engine_service_error ||
+            unavailable?.reason == R.string.automation_isolation_unavailable -> CardAction.SETUP
         pending -> CardAction.CONFIRM
         current != null -> CardAction.CANCEL
         else -> null

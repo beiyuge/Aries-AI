@@ -81,74 +81,6 @@ abstract class TaskListener {
   void appearance(TaskPalette palette);
 }
 
-enum PanelPage { preferences, console }
-
-enum PanelCommand {
-  back,
-  showConsole,
-  openTask,
-  refresh,
-  accessibility,
-  shizuku,
-  copyLog,
-  level,
-  confirmFull,
-  reasoning,
-  countdown,
-}
-
-/// The panel never receives a model key, a device snapshot, or a task log
-/// while the user is on the preferences page.
-class PanelFrame {
-  PanelFrame({
-    required this.revision,
-    required this.page,
-    required this.palette,
-    required this.summary,
-    required this.badge,
-    required this.editable,
-    this.level,
-    this.reasoning,
-    this.countdown,
-    this.local,
-    this.accessibility,
-    this.shizuku,
-    this.permissionAction,
-    this.runId,
-    this.log,
-  });
-
-  int revision;
-  PanelPage page;
-  TaskPalette palette;
-  String summary;
-  String badge;
-  bool editable;
-  String? level;
-  String? reasoning;
-  bool? countdown;
-  bool? local;
-  String? accessibility;
-  String? shizuku;
-  String? permissionAction;
-  String? runId;
-  String? log;
-}
-
-@HostApi()
-abstract class PanelHost {
-  @async
-  PanelFrame attach();
-  void displayed(int revision);
-  @async
-  bool submit(int revision, PanelCommand command, String value);
-}
-
-@FlutterApi()
-abstract class PanelListener {
-  void changed(PanelFrame frame);
-}
-
 /// Only the active surface receives its projection. A history preview never
 /// includes a transcript, a file path, an attachment payload or an API key.
 enum HomeCommand {
@@ -401,7 +333,7 @@ abstract class HomeListener {
   void changed(HomeFrame frame);
 }
 
-enum SettingsDestination { home, model, appearance, membership }
+enum SettingsDestination { home, model, appearance, membership, automation }
 
 enum SettingsProvider { official, custom, local, aries }
 
@@ -411,7 +343,10 @@ enum SettingsCommand {
   openAppearance,
   openMembership,
   openAutomation,
-  openConsole,
+  level,
+  confirmFull,
+  reasoning,
+  countdown,
   openPermissions,
   openAbout,
   provider,
@@ -527,6 +462,20 @@ class SettingsConnection {
   String? discoveryHint;
 }
 
+/// This page only receives editable preferences. Task data belongs to TaskFrame.
+class SettingsAutomation {
+  SettingsAutomation({
+    required this.level,
+    required this.reasoning,
+    required this.countdown,
+    required this.editable,
+  });
+  String level;
+  String reasoning;
+  bool countdown;
+  bool editable;
+}
+
 class SettingsFrame {
   SettingsFrame({
     required this.revision,
@@ -544,6 +493,7 @@ class SettingsFrame {
     this.countdown,
     this.connection,
     this.appearance,
+    this.automation,
   });
   int revision;
   SettingsDestination page;
@@ -560,6 +510,7 @@ class SettingsFrame {
   bool? countdown;
   SettingsConnection? connection;
   SettingsAppearance? appearance;
+  SettingsAutomation? automation;
 }
 
 @HostApi()
@@ -614,6 +565,7 @@ enum GuideCommand {
   accessibility,
   overlay,
   microphone,
+  shizuku,
   checkUpdates,
   history,
   agreement,
@@ -646,10 +598,13 @@ class GuidePermissions {
     required this.accessibility,
     required this.overlay,
     required this.microphone,
+    this.shizuku,
   });
   bool accessibility;
   bool overlay;
   bool microphone;
+  // null when the optional Shizuku service is not connected.
+  bool? shizuku;
 }
 
 class GuideRelease {

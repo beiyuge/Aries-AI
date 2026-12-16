@@ -12,7 +12,6 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.navArgument
-import com.ai.phoneagent.ui.automation.AutomationScreen
 import com.ai.phoneagent.ui.onboarding.OnboardingRoute
 import com.ai.phoneagent.ui.settings.SettingsRoute
 import com.ai.phoneagent.ui.settings.AboutRoute
@@ -58,7 +57,6 @@ fun AriesNavGraph(
         composable("task/{runId}/result", arguments = listOf(navArgument("runId") { type = NavType.StringType })) { entry ->
             com.ai.phoneagent.automation.TaskDestination(navController, entry.arguments?.getString("runId").orEmpty(), true, onStartNextTask)
         }
-        composable(Routes.Automation.route) { AutomationScreen(navController = navController) }
         composable(Routes.UpdateHistory.route) { UpdateHistoryScreen(navController = navController) }
         composable(Routes.PermissionGuide.route) { PermissionGuideScreen(navController = navController) }
         composable(Routes.UserAgreement.route) { UserAgreementScreen(navController = navController) }

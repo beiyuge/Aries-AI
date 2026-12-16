@@ -18,12 +18,14 @@ class _Page extends StatelessWidget {
     final root = frame.page == SettingsDestination.home;
     final title = switch (frame.page) {
       SettingsDestination.home => '设置',
+      SettingsDestination.automation => AutomationCopy.preferences,
       SettingsDestination.model => '模型与 API',
       SettingsDestination.appearance => '外观与阅读',
       SettingsDestination.membership => '账号与会员',
     };
     final body = switch (frame.page) {
       SettingsDestination.home => _Home(frame, submit),
+      SettingsDestination.automation => _Automation(frame, busy, submit),
       SettingsDestination.model => _Connection(
         key: ValueKey(frame.connection?.activeProvider),
         frame: frame,
@@ -146,12 +148,6 @@ class _Home extends StatelessWidget {
             '系统权限',
             detail: frame.accessibility,
             tap: () => submit(SettingsCommand.openPermissions),
-          ),
-          _Row(
-            Icons.play_circle_outline_rounded,
-            '自动化控制台',
-            detail: '检查运行环境与任务状态',
-            tap: () => submit(SettingsCommand.openConsole),
           ),
         ]),
       ],

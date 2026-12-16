@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'panel_copy.dart';
+import 'automation_copy.dart';
 
 /// The same five choices on the home composer and in automation settings.
 class EffortOptions extends StatelessWidget {
@@ -13,7 +13,7 @@ class EffortOptions extends StatelessWidget {
     return Wrap(
       spacing: 4,
       children: [
-        for (final option in PanelCopy.efforts.entries)
+        for (final option in AutomationCopy.efforts.entries)
           ChoiceChip(
             key: ValueKey('effort-${option.key}'),
             label: Text(option.value),

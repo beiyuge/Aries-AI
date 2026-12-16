@@ -3,6 +3,7 @@ import 'package:aries_ui/features/settings/settings.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/settings_test_host.dart';
 import 'task_page_test.dart' show samplePalette;
 
 SettingsFrame _frame({
@@ -84,57 +85,8 @@ SettingsFrame _frame({
         ),
 );
 
-class _Host extends SettingsHost {
-  _Host(this.current);
-  SettingsFrame current;
-  final seen = <int>[];
-  final events = <(int, SettingsCommand, String)>[];
-  final keys = <(int, String?, String, String?)>[];
-  final services = <(int, String?, String, String, String, String?, String?)>[];
-  bool accept = true;
-
-  @override
-  Future<SettingsFrame> attach() async => current;
-  @override
-  Future<void> displayed(int revision) async => seen.add(revision);
-  @override
-  Future<bool> submit(
-    int revision,
-    SettingsCommand command,
-    String value,
-  ) async {
-    events.add((revision, command, value));
-    return accept;
-  }
-
-  @override
-  Future<bool> saveKey(
-    int revision,
-    String? id,
-    String label,
-    String? credential,
-  ) async {
-    keys.add((revision, id, label, credential));
-    return accept;
-  }
-
-  @override
-  Future<bool> saveProvider(
-    int revision,
-    String? id,
-    String name,
-    String endpoint,
-    String model,
-    String? label,
-    String? credential,
-  ) async {
-    services.add((revision, id, name, endpoint, model, label, credential));
-    return accept;
-  }
-}
-
-Future<_Host> _show(WidgetTester tester, SettingsFrame frame) async {
-  final host = _Host(frame);
+Future<SettingsTestHost> _show(WidgetTester tester, SettingsFrame frame) async {
+  final host = SettingsTestHost(frame);
   await tester.pumpWidget(AriesSettings(host: host));
   await tester.pumpAndSettle();
   return host;
@@ -142,7 +94,7 @@ Future<_Host> _show(WidgetTester tester, SettingsFrame frame) async {
 
 Future<void> _change(
   WidgetTester tester,
-  _Host host,
+  SettingsTestHost host,
   SettingsFrame frame,
 ) async {
   host.current = frame;
@@ -167,12 +119,13 @@ void main() {
       expect(find.byType(AppBar), findsNothing);
       await _tap(tester, '外观与阅读');
       await _tap(tester, '系统权限');
-      await _tap(tester, '自动化控制台');
+      expect(find.text('自动化控制台'), findsNothing);
+      await _tap(tester, '自动化偏好');
       await _tap(tester, '模型与 API');
       expect(host.events.map((event) => event.$2), [
         SettingsCommand.openAppearance,
         SettingsCommand.openPermissions,
-        SettingsCommand.openConsole,
+        SettingsCommand.openAutomation,
         SettingsCommand.openModel,
       ]);
       await _change(tester, host, _frame(revision: 3));

@@ -288,6 +288,15 @@ class _Permissions extends StatelessWidget {
             GuideCopy.grant,
             GuideCommand.microphone,
           ),
+          if (grants.shizuku case final granted?)
+            row(
+              Icons.layers_outlined,
+              'Shizuku',
+              '可选。授权后，可在隔离屏幕中执行后台任务。',
+              granted,
+              GuideCopy.grant,
+              GuideCommand.shizuku,
+            ),
         ]),
         if (!ready)
           Text(

@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import '../../core/task_api.g.dart';
 import '../../design_system/aries_theme.dart';
 import '../../design_system/expressive.dart';
-import 'panel_copy.dart';
+import 'automation_copy.dart';
 import 'task_state.dart';
 
 class TaskProgress extends StatelessWidget {
@@ -33,7 +33,7 @@ class TaskProgress extends StatelessWidget {
       alwaysUse24HourFormat: true,
     );
     final details = [
-      if (PanelCopy.levels[frame.level] case final level?) '${level.$1}策略',
+      if (AutomationCopy.levels[frame.level] case final level?) '${level.$1}策略',
       if (frame.startedAt > 0) '$time 开始',
     ];
     return DecoratedBox(

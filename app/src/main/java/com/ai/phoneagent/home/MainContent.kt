@@ -34,7 +34,7 @@ internal fun MainContent(
     val context = LocalContext.current
     val chat = router.chat
     LaunchedEffect(prefs) { prefs.restorePencilAppearanceOnce() }
-    LaunchedEffect(router) { router.automation.rejectedRuns.collect(chat::launchFailed) }
+    LaunchedEffect(router) { router.automation.launchEvents.collect(router::handle) }
     LaunchedEffect(chat) {
         chat.notices.collect {
             router.toast(it.messageId)

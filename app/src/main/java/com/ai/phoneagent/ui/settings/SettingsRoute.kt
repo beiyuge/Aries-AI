@@ -31,8 +31,11 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.navigation.NavController
 import com.ai.phoneagent.R
-import com.ai.phoneagent.automation.AutomationPanel
-import com.ai.phoneagent.automation.PanelPage
+import com.ai.phoneagent.automation.AutomationLevel
+import com.ai.phoneagent.automation.AutomationRuntime
+import com.ai.phoneagent.automation.SettingsAutomation
+import com.ai.phoneagent.core.automation.DeviceCapabilities
+import com.ai.phoneagent.data.preferences.VirtualDisplayConfigRepository.AutomationSettings
 import com.ai.phoneagent.automation.SettingsAppearance
 import com.ai.phoneagent.automation.SettingsCommand
 import com.ai.phoneagent.automation.SettingsDestination
@@ -44,11 +47,11 @@ import com.ai.phoneagent.navigation.Routes
 import com.ai.phoneagent.ui.flutter.flutterPalette
 import com.ai.phoneagent.viewmodel.AppearanceState
 import com.ai.phoneagent.viewmodel.AppearanceViewModel
-import com.ai.phoneagent.viewmodel.AutomationViewModel
 import com.ai.phoneagent.viewmodel.SettingsViewModel
 import com.ai.phoneagent.viewmodel.SettingsViewModel.SettingsPage
 import com.ai.phoneagent.viewmodel.availablePalettes
 import org.koin.androidx.compose.koinViewModel
+import org.koin.compose.koinInject
 
 @Composable
 fun SettingsRoute(
@@ -58,14 +61,20 @@ fun SettingsRoute(
     embedded: Boolean = false,
 ) {
     val activity = LocalContext.current.findActivity() as ComponentActivity
-    val automation: AutomationViewModel = koinViewModel(viewModelStoreOwner = activity)
+    val runtime = koinInject<AutomationRuntime>()
+    var accessibility by remember(activity) { mutableStateOf<Int?>(null) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    DisposableEffect(lifecycle, isActive, embedded, viewModel, automation) {
+    DisposableEffect(lifecycle, isActive, embedded, viewModel, activity) {
         // addObserver also delivers ON_RESUME when switching back to an already resumed tab.
         val observer = LifecycleEventObserver { _, event ->
             if (isActive && event == Lifecycle.Event.ON_RESUME) {
                 viewModel.refreshLocalModelState()
-                automation.onRefreshStatus()
+                val device = DeviceCapabilities.read(activity)
+                accessibility = when {
+                    device.accessibilityConnected -> R.string.automation_status_accessibility_connected
+                    device.accessibilityEnabled -> R.string.automation_status_accessibility_enabled_waiting
+                    else -> R.string.automation_status_accessibility_disabled
+                }
                 if (!embedded) viewModel.restoreSettings()
             }
         }
@@ -83,14 +92,7 @@ fun SettingsRoute(
     }
     BackHandler(enabled = isActive && page != SettingsPage.Home) { back() }
     val destination = when (page) {
-        SettingsPage.Automation -> {
-            if (isActive) AutomationPanel(
-                automation, PanelPage.PREFERENCES,
-                onBack = viewModel::openHomePage,
-                onOpen = { navController.navigate(Routes.Automation.route) { launchSingleTop = true } },
-            )
-            return
-        }
+        SettingsPage.Automation -> SettingsDestination.AUTOMATION
         SettingsPage.About -> {
             AboutRoute(navController, onBack = viewModel::openHomePage)
             return
@@ -102,14 +104,21 @@ fun SettingsRoute(
     }
     val appearance: AppearanceViewModel = koinViewModel()
     val style = if (page == SettingsPage.Appearance) appearance.state.collectAsState().value else null
-    val options = if (page == SettingsPage.Home) automation.runtime.options.collectAsState().value else null
+    val options = if (page == SettingsPage.Home || page == SettingsPage.Automation) {
+        runtime.options.collectAsState().value
+    } else null
+    val controls = if (page == SettingsPage.Automation && options != null) {
+        SettingsAutomation(options.level, options.reasoningEffort, options.countdown,
+            editable = !runtime.taskActive.collectAsState().value)
+    } else null
     val frame = SettingsFrame(
         revision = 0, page = destination, palette = flutterPalette(), embedded = embedded,
         provider = viewModel.provider, providerName = viewModel.providerName,
         account = viewModel.account.takeIf { viewModel.unlocked }.orEmpty(),
         model = viewModel.model, status = viewModel.status, positive = viewModel.positive,
-        checking = viewModel.checking, countdown = options?.countdown,
-        accessibility = automation.accessibilityStatusText.takeIf { page == SettingsPage.Home },
+        checking = viewModel.checking, countdown = options?.countdown?.takeIf { page == SettingsPage.Home },
+        accessibility = accessibility?.takeIf { page == SettingsPage.Home }?.let { stringResource(it) },
+        automation = controls,
         connection = if (page == SettingsPage.ModelApi) viewModel.connection() else null,
         appearance = style?.project(),
     )
@@ -134,6 +143,11 @@ fun SettingsRoute(
             }
             if (page == SettingsPage.ModelApi) return@bind viewModel.modelAction(activity, action)
             if (action !is SettingsAction.Command) return@bind false
+            if (page == SettingsPage.Automation) {
+                if (options == null || controls?.editable != true) return@bind false
+                val next = options.edit(action, frame.provider) ?: return@bind false
+                return@bind runtime.changeOptions(next, expected = options)
+            }
             if (page == SettingsPage.Appearance) {
                 return@bind style != null && appearance.update(action.type, action.value)
             }
@@ -142,7 +156,6 @@ fun SettingsRoute(
                 SettingsCommand.OPEN_MODEL -> viewModel.openModelApiPage()
                 SettingsCommand.OPEN_APPEARANCE -> viewModel.navigateTo(SettingsPage.Appearance)
                 SettingsCommand.OPEN_AUTOMATION -> viewModel.navigateTo(SettingsPage.Automation)
-                SettingsCommand.OPEN_CONSOLE -> navController.navigate(Routes.Automation.route) { launchSingleTop = true }
                 SettingsCommand.OPEN_PERMISSIONS -> navController.navigate(Routes.PermissionGuide.route)
                 SettingsCommand.OPEN_ABOUT -> viewModel.navigateTo(SettingsPage.About)
                 else -> return@bind false
@@ -151,6 +164,16 @@ fun SettingsRoute(
         }
     }
 }
+
+/** Full automation requires its own confirmed action from the current settings frame. */
+internal fun AutomationSettings.edit(action: SettingsAction.Command, provider: SettingsProvider): AutomationSettings? =
+    when (action.type) {
+        SettingsCommand.LEVEL -> copy(level = action.value).takeUnless { it.level == AutomationLevel.FULL.name }
+        SettingsCommand.CONFIRM_FULL -> copy(level = AutomationLevel.FULL.name).takeIf { action.value.isEmpty() }
+        SettingsCommand.REASONING -> copy(reasoningEffort = action.value).takeUnless { provider == SettingsProvider.LOCAL }
+        SettingsCommand.COUNTDOWN -> action.value.toBooleanStrictOrNull()?.let { copy(countdown = it) }
+        else -> null
+    }
 
 private suspend fun SettingsViewModel.modelAction(activity: Activity, action: SettingsAction): Boolean {
     if (action is SettingsAction.Service) {

@@ -151,6 +151,30 @@ void main() {
     },
   );
 
+  testWidgets('optional Shizuku permission can be requested alone', (
+    tester,
+  ) async {
+    GuideFrame screen(int revision, bool? granted) =>
+        _step(revision, GuidePage.permissions)
+          ..permissions = GuidePermissions(
+            accessibility: true,
+            overlay: true,
+            microphone: true,
+            shizuku: granted,
+          );
+    final host = _Host(screen(1, null));
+    await host.open(tester);
+    expect(find.text('Shizuku'), findsNothing);
+    await host.show(tester, screen(2, false));
+    expect(find.text(GuideCopy.configure), findsNothing);
+    expect(host.commands, isEmpty);
+    await _tap(tester, 'Shizuku');
+    expect(host.commands.single.$2.command, GuideCommand.shizuku);
+    await host.show(tester, screen(3, true));
+    expect(find.text(GuideCopy.ready), findsNWidgets(4));
+    expect(host.commands.length, 1);
+  });
+
   testWidgets(
     'permission rows use observed grants and never start automatic configuration',
     (tester) async {

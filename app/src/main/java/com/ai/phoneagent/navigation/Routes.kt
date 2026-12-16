@@ -7,7 +7,6 @@ sealed class Routes(val route: String) {
     data object About : Routes("about")
     data object UserAgreement : Routes("userAgreement")
     data object Licenses : Routes("licenses")
-    data object Automation : Routes("automation")
     data object UpdateHistory : Routes("updateHistory")
     data object PermissionGuide : Routes("permissionGuide")
 

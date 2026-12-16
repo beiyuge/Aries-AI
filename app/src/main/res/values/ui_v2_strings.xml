@@ -9,6 +9,4 @@
 <string name="ui_v2_cancelled">任务已取消</string>
 <string name="ui_v2_stopped">任务已自动终止</string>
  <string name="ui_v2_camera_failed">启动相机失败</string>
- <string name="ui_v2_setup_incomplete">待补齐</string>
- <string name="ui_v2_not_connected">未连接</string>
 </resources>

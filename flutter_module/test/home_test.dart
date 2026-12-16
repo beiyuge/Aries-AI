@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'package:aries_ui/core/task_api.g.dart';
-import 'package:aries_ui/features/automation/panel_copy.dart';
+import 'package:aries_ui/features/automation/automation_copy.dart';
 import 'package:aries_ui/features/home/home.dart';
 import 'package:aries_ui/features/home/home_copy.dart';
 import 'package:flutter/material.dart';
@@ -413,7 +413,7 @@ void main() {
       await t.pumpAndSettle();
       expect(t.getSize(controls).height, greaterThan(height));
       await t.enterText(field, '');
-      await tap(t, find.byTooltip(PanelCopy.reasoning));
+      await tap(t, find.byTooltip(AutomationCopy.reasoning));
       expect(t.getSize(controls).height, greaterThan(height));
       expect(
         t.widget<ChoiceChip>(find.widgetWithText(ChoiceChip, '默认')).selected,
@@ -428,7 +428,7 @@ void main() {
         composer(revision: 2, empty: false, effort: 'high'),
       );
       expect(t.getSize(controls).height, height);
-      await tap(t, find.byTooltip(PanelCopy.reasoning));
+      await tap(t, find.byTooltip(AutomationCopy.reasoning));
       expect(
         t.widget<ChoiceChip>(find.widgetWithText(ChoiceChip, '高')).selected,
         isTrue,
@@ -439,14 +439,14 @@ void main() {
         composer(revision: 3, empty: false, editable: false, effort: 'high'),
       );
       expect(find.byType(ChoiceChip), findsNothing);
-      await tap(t, find.byTooltip(PanelCopy.reasoning));
+      await tap(t, find.byTooltip(AutomationCopy.reasoning));
       expect(find.byType(ChoiceChip), findsNothing);
       await update(
         t,
         host,
         composer(revision: 4, empty: false, local: true, effort: 'high'),
       );
-      await tap(t, find.byTooltip(PanelCopy.localNote));
+      await tap(t, find.byTooltip(AutomationCopy.localNote));
       expect(find.byType(ChoiceChip), findsNothing);
     },
   );
@@ -466,7 +466,10 @@ void main() {
       await show(t, host, width: 320, height: 300, scale: 1.65);
       expect(t.takeException(), isNull);
       expect(find.byTooltip(HomeCopy.send).hitTestable(), findsOneWidget);
-      expect(find.byTooltip(PanelCopy.reasoning).hitTestable(), findsOneWidget);
+      expect(
+        find.byTooltip(AutomationCopy.reasoning).hitTestable(),
+        findsOneWidget,
+      );
     },
   );
   testWidgets('extra large text keeps model, task, and reasoning usable', (
@@ -484,7 +487,7 @@ void main() {
     expect(t.takeException(), isNull);
     expect(find.text('glm-4.6v-flash').hitTestable(), findsOneWidget);
     expect(find.text(HomeCopy.agent).hitTestable(), findsOneWidget);
-    await tap(t, find.byTooltip(PanelCopy.reasoning));
+    await tap(t, find.byTooltip(AutomationCopy.reasoning));
     expect(find.byType(ChoiceChip), findsNWidgets(5));
     expect(t.takeException(), isNull);
   });

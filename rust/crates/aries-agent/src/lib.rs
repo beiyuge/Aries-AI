@@ -123,7 +123,7 @@ fn blocked(cause: aries_core::Blocker) -> Effect {
         ModelAccess => "模型服务拒绝请求（403），请检查账号是否有权使用当前模型或接口",
         SystemPermission => "Android 拒绝了这次操作。请检查目标应用的系统权限和执行通道",
         AccessibilityLost => "无障碍服务已断开，请重新连接 Aries AI 的无障碍服务",
-        ShizukuLost => "Shizuku 连接或授权已失效，请在控制中心检查服务和授权",
+        ShizukuLost => "Shizuku 连接或授权已失效，请启动服务并在「设置 → 系统权限」检查授权",
         ProtectedSurface => "目标已切换到受保护的页面，已停止操作",
         ReviewChanged => "闹钟日期、时间或目标已变化，请重新确认",
     })

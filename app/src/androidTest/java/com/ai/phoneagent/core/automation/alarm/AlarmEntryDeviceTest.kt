@@ -22,6 +22,7 @@ import com.ai.phoneagent.ui.automation.AutomationDialogs
 import com.ai.phoneagent.viewmodel.AutomationViewModel
 import java.io.File
 import java.util.UUID
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
@@ -75,9 +76,12 @@ class AlarmEntryDeviceTest {
                         automationTask = goal,
                         automationAutoStart = true,
                         runId = id,
+                        draftVersion = 5L,
                     ))
                 }
                 editor.await { runtime.task.value?.runId == id }
+                val accepted = runBlocking { withTimeout(15_000) { vm.launchEvents.first() } }
+                assertEquals(AutomationViewModel.LaunchEvent.DraftAccepted(5L, goal), accepted)
                 val waiting = checkNotNull(runtime.task.value)
                 assertEquals(goal, waiting.goal)
                 assertEquals(level, waiting.level)

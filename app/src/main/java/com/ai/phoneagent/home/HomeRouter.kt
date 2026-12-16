@@ -2,6 +2,7 @@ package com.ai.phoneagent.home
 
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.widget.Toast
 import androidx.annotation.StringRes
 import androidx.compose.runtime.getValue
@@ -18,6 +19,7 @@ import com.ai.phoneagent.data.local.StoredMessageRecord
 import com.ai.phoneagent.navigation.Routes
 import com.ai.phoneagent.viewmodel.AutomationViewModel
 import com.ai.phoneagent.viewmodel.AutomationViewModel.LaunchArgs
+import com.ai.phoneagent.viewmodel.AutomationViewModel.LaunchEvent
 import com.ai.phoneagent.viewmodel.ChatViewModel
 import java.util.UUID
 
@@ -35,17 +37,17 @@ internal class HomeRouter(
     var showModels by mutableStateOf(false)
     var pickerVisible by mutableStateOf(false)
     private var navigation: NavHostController? = null
-    private var pending: String? = null
+    private var pending: (() -> Unit)? = null
 
     fun attach(controller: NavHostController?) {
         navigation = controller
-        if (controller != null) pending?.let { pending = null; navigate(it) }
+        if (controller != null) pending?.let { pending = null; it() }
     }
 
     fun navigate(route: String) {
         val nav = navigation
         if (nav == null) {
-            pending = route
+            pending = { navigate(route) }
         } else if (route == Routes.Home.route || route == Routes.Settings.route) {
             page = if (route == Routes.Home.route) 1 else 2
             nav.popBackStack(Routes.Home.route, false)
@@ -80,10 +82,31 @@ internal class HomeRouter(
                     EXTRA_AUTOMATION_DISPATCH_TOKEN).forEach(intent::removeExtra)
             }
         } ?: return
-        if (args.automationTask.isNullOrBlank() && args.forceTopOnEntry) {
-            automation.taskSnapshot.value?.let { return navigate("task/${it.runId}") }
-        }
         open(args)
+    }
+
+    internal fun handle(event: LaunchEvent) {
+        when (event) {
+            is LaunchEvent.DraftAccepted -> {
+                // The user can edit the draft or switch conversations while prerequisites load.
+                if (chat.draftVersion == event.version && chat.draft.trim() == event.goal) chat.replaceDraft("")
+            }
+            is LaunchEvent.Rejected -> chat.launchFailed(event.runId)
+            LaunchEvent.Permissions -> navigate(Routes.PermissionGuide.route)
+            LaunchEvent.Models -> models()
+            is LaunchEvent.Task -> showTask(event.runId)
+        }
+    }
+
+    internal fun showTask(id: String) {
+        if (id.isBlank() || automation.runtime.task.value?.runId != id) return
+        if (navigation == null) {
+            pending = { showTask(id) }
+            return
+        }
+        val entry = navigation?.currentBackStackEntry
+        if (entry?.arguments?.getString("runId") == id) return
+        navigate("task/${Uri.encode(id)}")
     }
 
     private fun open(args: LaunchArgs): Boolean {
@@ -91,15 +114,7 @@ internal class HomeRouter(
             toast(R.string.automation_engine_busy)
             return false
         }
-        if (args.automationAutoStart && args.background != true && AlarmRequest.parse(args.automationTask.orEmpty()) != null) {
-            automation.consumeLaunchArgs(args)
-            return true
-        }
-        if (!automation.enqueueLaunch(args)) {
-            toast(R.string.automation_engine_busy)
-            return false
-        }
-        navigate(Routes.Automation.route)
+        automation.consumeLaunchArgs(args)
         return true
     }
 
@@ -112,9 +127,7 @@ internal class HomeRouter(
             toast(if (files.isNotEmpty()) R.string.home_agent_attachments else R.string.home_agent_needs_text)
             return false
         }
-        if (!open(LaunchArgs(automationTask = text, automationAutoStart = true))) return false
-        chat.replaceDraft("")
-        return true
+        return open(LaunchArgs(automationTask = text, automationAutoStart = true, draftVersion = chat.draftVersion))
     }
 
     fun confirm(rowId: Long, index: Int, message: StoredMessageRecord) {

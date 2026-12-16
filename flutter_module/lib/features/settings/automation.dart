@@ -1,0 +1,207 @@
+part of 'settings.dart';
+
+class _Automation extends StatefulWidget {
+  const _Automation(this.frame, this.busy, this.submit);
+  final SettingsFrame frame;
+  final bool busy;
+  final _Submit submit;
+
+  @override
+  State<_Automation> createState() => _AutomationState();
+}
+
+class _AutomationState extends State<_Automation> {
+  ColorScheme get colors => Theme.of(context).colorScheme;
+  TextTheme get text => Theme.of(context).textTheme;
+  bool get editable =>
+      !widget.busy && widget.frame.automation?.editable == true;
+  DialogRoute<bool>? warning;
+
+  void dismissWarning() {
+    final dialog = warning;
+    if (dialog == null) return;
+    warning = null;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (dialog.isActive) dialog.navigator?.removeRoute(dialog);
+    });
+  }
+
+  @override
+  void didUpdateWidget(_Automation oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.frame.revision != widget.frame.revision) dismissWarning();
+  }
+
+  @override
+  void dispose() {
+    dismissWarning();
+    super.dispose();
+  }
+
+  Future<void> chooseLevel(String? level) async {
+    if (!editable || level == null || level == widget.frame.automation?.level) {
+      return;
+    }
+    if (level != 'FULL') {
+      await widget.submit(SettingsCommand.level, level);
+      return;
+    }
+    if (warning != null) return;
+    final origin = widget.frame.revision;
+    final dialog = DialogRoute<bool>(
+      context: context,
+      builder: (context) {
+        final colors = Theme.of(context).colorScheme;
+        return AlertDialog(
+          scrollable: true,
+          icon: Icon(Icons.warning_amber_rounded, color: colors.error),
+          title: const Text(AutomationCopy.warning),
+          content: const Text(AutomationCopy.warningBody),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text(AutomationCopy.cancel),
+            ),
+            FilledButton(
+              style: FilledButton.styleFrom(
+                backgroundColor: colors.error,
+                foregroundColor: legible(colors.onError, colors.error),
+              ),
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text(AutomationCopy.enable),
+            ),
+          ],
+        );
+      },
+    );
+    warning = dialog;
+    final confirmed = await Navigator.of(context).push(dialog);
+    if (warning == dialog) warning = null;
+    if (mounted &&
+        confirmed == true &&
+        origin == widget.frame.revision &&
+        editable) {
+      await widget.submit(SettingsCommand.confirmFull);
+    }
+  }
+
+  Widget note(String value) => Text(
+    value,
+    style: text.bodyMedium?.copyWith(
+      color: legible(colors.onSurfaceVariant, colors.surfaceContainerLow),
+    ),
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = widget.frame.palette;
+    final options = widget.frame.automation;
+    final local = widget.frame.provider == SettingsProvider.local;
+    if (options == null) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: palette.gap,
+      children: [
+        AriesSection(
+          palette: palette,
+          title: AutomationCopy.automatic,
+          icon: Icons.auto_awesome_rounded,
+          featured: true,
+          children: [note(AutomationCopy.automaticNote)],
+        ),
+        if (!options.editable)
+          Text(AutomationCopy.active, style: text.titleSmall),
+        AriesSection(
+          palette: palette,
+          title: AutomationCopy.reasoning,
+          icon: Icons.psychology_outlined,
+          children: [
+            note(
+              local ? AutomationCopy.localNote : AutomationCopy.reasoningNote,
+            ),
+            if (!local)
+              EffortOptions(
+                value: options.reasoning,
+                choose: !editable
+                    ? null
+                    : (key) => widget.submit(SettingsCommand.reasoning, key),
+              ),
+          ],
+        ),
+        AriesSection(
+          palette: palette,
+          title: AutomationCopy.policy,
+          icon: Icons.verified_user_outlined,
+          children: [
+            RadioGroup<String>(
+              groupValue: options.level,
+              onChanged: chooseLevel,
+              child: Column(
+                spacing: Expressive.gap,
+                children: [
+                  for (final (index, entry)
+                      in AutomationCopy.levels.entries.indexed)
+                    Material(
+                      borderRadius: Expressive.join(
+                        index,
+                        AutomationCopy.levels.length,
+                      ),
+                      color: entry.key == options.level
+                          ? colors.primaryContainer
+                          : colors.surface,
+                      clipBehavior: Clip.antiAlias,
+                      animationDuration: Expressive.motion(context),
+                      child: RadioListTile<String>(
+                        key: ValueKey('level-${entry.key}'),
+                        enabled: editable,
+                        value: entry.key,
+                        contentPadding: EdgeInsetsDirectional.only(
+                          end: palette.gap,
+                        ),
+                        title: Text(
+                          entry.value.$1,
+                          style: text.titleSmall?.copyWith(
+                            fontWeight: FontWeight.w700,
+                            color: entry.key == options.level
+                                ? colors.onPrimaryContainer
+                                : colors.onSurface,
+                          ),
+                        ),
+                        subtitle: Text(
+                          entry.value.$2,
+                          style: text.bodyMedium?.copyWith(
+                            color: legible(
+                              entry.key == 'FULL'
+                                  ? colors.error
+                                  : colors.onSurfaceVariant,
+                              entry.key == options.level
+                                  ? colors.primaryContainer
+                                  : colors.surface,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text(AutomationCopy.countdown),
+              subtitle: note(AutomationCopy.countdownNote),
+              value: options.countdown,
+              onChanged: editable
+                  ? (value) => widget.submit(
+                      SettingsCommand.countdown,
+                      value.toString(),
+                    )
+                  : null,
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}

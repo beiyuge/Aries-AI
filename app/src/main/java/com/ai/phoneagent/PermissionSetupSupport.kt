@@ -39,7 +39,16 @@ internal object PermissionSetupSupport {
         accessibility = context.accessibility(),
         overlay = Settings.canDrawOverlays(context),
         microphone = context.microphone(),
+        shizuku = if (ShizukuBridge.pingBinder()) ShizukuBridge.hasPermission() else null,
     )
+
+    fun requestShizuku(activity: Activity): Boolean {
+        if (!ShizukuBridge.pingBinder() || ShizukuBridge.hasPermission() ||
+            !ShizukuBridge.requestPermission(SHIZUKU_REQUEST)
+        ) return false
+        Toast.makeText(activity, R.string.automation_shizuku_permission_requested, Toast.LENGTH_SHORT).show()
+        return true
+    }
 
     fun openAccessibilitySettings(activity: Activity) {
         val service = activity.service()
@@ -87,11 +96,7 @@ internal object PermissionSetupSupport {
             }
         }
         if (!isCurrent()) return false
-        if (result == Setup.REQUEST) {
-            if (!ShizukuBridge.requestPermission(SHIZUKU_REQUEST)) return false
-            Toast.makeText(activity, R.string.automation_shizuku_permission_requested, Toast.LENGTH_SHORT).show()
-            return true
-        }
+        if (result == Setup.REQUEST) return requestShizuku(activity)
         val current = read(activity)
         onRefresh(current)
         when {
@@ -108,24 +113,29 @@ internal object PermissionSetupSupport {
         return true
     }
 
+    private suspend fun command(vararg args: String): Boolean {
+        currentCoroutineContext().ensureActive()
+        return runCatching { ShizukuBridge.execResultArgs(args.toList()).exitCode == 0 }.getOrDefault(false)
+    }
+
+    /** Shared by the individual chat action and the explicit permission guide. */
+    suspend fun enableAccessibility(context: Context): Boolean {
+        if (context.accessibility()) return true
+        if (!ShizukuBridge.isShizukuAvailable()) return false
+        val services = context.enabledServices().toMutableSet()
+        val own = context.service()
+        if (services.none { ComponentName.unflattenFromString(it) == own }) {
+            services.add(own.flattenToString())
+            if (!command("settings", "put", "secure", Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
+                    services.joinToString(":"))) return false
+        }
+        return command("settings", "put", "secure", Settings.Secure.ACCESSIBILITY_ENABLED, "1") &&
+            context.accessibility()
+    }
+
     private suspend fun configureMissing(context: Context) {
+        if (!enableAccessibility(context)) return
         val pkg = context.packageName
-        suspend fun command(vararg args: String): Boolean {
-            currentCoroutineContext().ensureActive()
-            return runCatching { ShizukuBridge.execResultArgs(args.toList()).exitCode == 0 }.getOrDefault(false)
-        }
-        if (!context.accessibility()) {
-            val services = context.enabledServices().toMutableSet()
-            val own = context.service()
-            if (services.none { ComponentName.unflattenFromString(it) == own }) {
-                services.add(own.flattenToString())
-                if (!command("settings", "put", "secure", Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
-                        services.joinToString(":"))) return
-            }
-            if (!command("settings", "put", "secure", Settings.Secure.ACCESSIBILITY_ENABLED, "1") ||
-                !context.accessibility()
-            ) return
-        }
         if (!Settings.canDrawOverlays(context)) {
             command("appops", "set", pkg, "SYSTEM_ALERT_WINDOW", "allow")
             if (!Settings.canDrawOverlays(context)) {

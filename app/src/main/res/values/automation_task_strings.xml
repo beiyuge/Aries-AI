@@ -4,7 +4,6 @@
     <string name="automation_waiting_input">等待补充信息</string>
     <string name="automation_waiting_confirm">等待确认</string>
     <string name="automation_handoff_failed">无法打开系统时钟，闹钟请求未发送</string>
-    <string name="automation_log_copied">任务日志已复制</string>
     <string name="automation_result_gone">此任务已不在设备上，点此返回</string>
     <string name="automation_overlay_progress">Aries AI · %1$d/%2$d</string>
     <string name="automation_overlay_takeover">等待接管</string>

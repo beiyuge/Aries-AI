@@ -1,18 +1,8 @@
-/// Simplified Chinese resources shared by the preferences and console pages.
-abstract final class PanelCopy {
+/// Shared labels for the home composer, automation preferences and task details.
+abstract final class AutomationCopy {
   static const preferences = '自动化设置';
-  static const console = '自动化控制中心';
-  static const reconnect = '重新连接';
-  static const changed = '页面状态已变化或设置未保存，请检查后重试';
   static const automatic = '自动执行';
   static const automaticNote = 'Aries 会根据任务和权限选择执行方式。指定后台时，只在隔离屏幕中操作，无法隔离时会停止。';
-  static const permissions = '界面操作权限';
-  static const refresh = '刷新状态';
-  static const accessibility = '无障碍设置';
-  static const viewTask = '查看当前任务';
-  static const logs = '执行记录';
-  static const noLogs = '暂无执行日志';
-  static const copy = '复制日志';
   static const active = '任务正在运行，结束后可修改设置。';
   static const reasoning = '模型思考强度';
   static const reasoningNote = '下次在线聊天或自动化任务生效。默认沿用模型设置，部分模型仅支持开关或不支持调节。';

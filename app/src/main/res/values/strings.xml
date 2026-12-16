@@ -21,19 +21,12 @@
     <string name="automation_resume">继续</string>
     <string name="automation_stop">停止</string>
     <string name="automation_scene_stop_requested">终止请求中</string>
-    <string name="automation_shizuku_not_connected">未检测到 Shizuku 服务连接</string>
     <string name="automation_shizuku_permission_requested">已发起 Shizuku 授权请求，请在弹窗中确认</string>
     <string name="automation_shizuku_authorize_success">已通过 Shizuku 自动开启无障碍</string>
     <string name="automation_shizuku_authorize_failed">Shizuku 自动开启无障碍失败，请手动开启</string>
     <string name="automation_status_accessibility_connected">无障碍：已连接</string>
     <string name="automation_status_accessibility_enabled_waiting">无障碍：已开启（等待连接）</string>
     <string name="automation_status_accessibility_disabled">无障碍：未开启</string>
-    <string name="automation_status_shizuku_ready">Shizuku：已连接并授权</string>
-    <string name="automation_status_shizuku_waiting_permission">Shizuku：已连接（待授权）</string>
-    <string name="automation_status_shizuku_disconnected">Shizuku：未连接</string>
-    <string name="automation_status_summary_ready">已准备好操作应用界面。</string>
-    <string name="automation_status_summary_need_accessibility_enabled">操作应用界面需要开启无障碍。设置闹钟无需此权限。</string>
-    <string name="automation_status_summary_need_accessibility_connection">正在连接无障碍服务，连接后即可操作应用界面。</string>
     <string name="accessibility_service_label">Aries AI 自动化</string>
     <string name="accessibility_service_desc">用于执行点击/滑动/返回等自动化动作（需要在系统无障碍中手动开启）</string>
     <string name="about_website_url">https://aries-agent.com/</string>
@@ -95,7 +88,6 @@
         &nbsp;&nbsp;&nbsp;&nbsp;<b>邮箱：zhangyongqi@njit.edu.cn</b><br/>
         3. 开发者保留对商业合作方式的最终决定权。未经授权的商业使用将视为违约，开发者保留追究法律责任的权利。
     ]]></string>
-    <string name="perm_sheet_status_ready">已就绪</string>
     <string name="perm_sheet_shizuku_success">已通过 Shizuku 完成权限配置</string>
     <string name="settings_model_api_aries_ready">Aries 账号已就绪</string>
     <string name="settings_model_api_aries_login_required">请先登录 Aries 账号</string>

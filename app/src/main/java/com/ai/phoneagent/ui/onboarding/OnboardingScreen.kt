@@ -142,6 +142,8 @@ fun OnboardingScreen(
             command == GuideCommand.MICROPHONE && !permissions.microphone ->
                 microphone.launch(Manifest.permission.RECORD_AUDIO)
             activity == null -> return@GuideSurface false
+            command == GuideCommand.SHIZUKU && permissions.shizuku == false ->
+                return@GuideSurface PermissionSetupSupport.requestShizuku(activity)
             command == GuideCommand.ACCESSIBILITY && !permissions.accessibility ->
                 PermissionSetupSupport.openAccessibilitySettings(activity)
             command == GuideCommand.OVERLAY && !permissions.overlay ->
