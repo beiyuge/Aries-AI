@@ -248,6 +248,14 @@ class HomeDeviceTest {
             assertFalse(send(valid, HomeCommand.CONFIRM_ALARM, "1000", token))
             withTimeout(30_000) { runtime.taskActive.first { !it } }
             assertEquals(TaskStatus.SUBMITTED, runtime.task.value?.status)
+            val result = painted { frame ->
+                frame.alarm == null && frame.transcript?.cards?.singleOrNull()?.let { card ->
+                    card.command == question && card.details && card.status == context.getString(R.string.alarm_submitted)
+                } == true
+            }
+            assertEquals(3L, result.transcript!!.length)
+            assertTrue(result.composer!!.draft.isEmpty())
+            capture("home-task-card")
             val intent = launches.single()
             assertTrue("Clock must launch after drawing the dismissed editor", launchedAfterDraw)
             assertEquals(AlarmClock.ACTION_SET_ALARM, intent.action)

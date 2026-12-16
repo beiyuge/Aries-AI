@@ -77,20 +77,22 @@ class AutomationViewModel(
         }
     }
 
+    data class HomeDraft(val conversationId: Long, val version: Long)
+
     data class LaunchArgs(
         val forceTopOnEntry: Boolean = false,
         val automationTask: String? = null,
         val automationAutoStart: Boolean = false,
         val runId: String? = null,
         val background: Boolean? = null,
-        val draftVersion: Long? = null,
+        val draft: HomeDraft? = null,
     )
 
     private val appContext: Context = application.applicationContext
     private var hostActivityRef: WeakReference<Activity>? = null
     /** A notification can arrive before composition. Only an actual run may open details. */
     internal sealed interface LaunchEvent {
-        data class DraftAccepted(val version: Long, val goal: String) : LaunchEvent
+        data class DraftAccepted(val draft: HomeDraft, val task: TaskSnapshot) : LaunchEvent
         data class Task(val runId: String) : LaunchEvent
         data class Rejected(val runId: String) : LaunchEvent
         data object Permissions : LaunchEvent
@@ -140,7 +142,7 @@ class AutomationViewModel(
         val plan = ExecutionPlan.resolve(goal, args.background) { DeviceCapabilities.read(appContext) }
         val initial = TaskSnapshot(runId, goal, System.currentTimeMillis(), level = level.name)
         when (plan) {
-            is ExecutionPlan.Alarm -> runAlarm(initial, plan.request, level, settings, args.draftVersion)
+            is ExecutionPlan.Alarm -> runAlarm(initial, plan.request, level, settings, args.draft)
             is ExecutionPlan.Unavailable -> {
                 toast(plan.reason)
                 if (plan.reason == R.string.automation_engine_service_error ||
@@ -170,7 +172,7 @@ class AutomationViewModel(
                     return toast(R.string.automation_engine_busy)
                 }
                 runtime.start(spec)
-                args.draftVersion?.let { events.send(LaunchEvent.DraftAccepted(it, goal)) }
+                args.draft?.let { events.send(LaunchEvent.DraftAccepted(it, initial)) }
                 events.send(LaunchEvent.Task(runId))
             }
         }
@@ -179,7 +181,7 @@ class AutomationViewModel(
     // Android only acknowledges an intent handoff. Never retry a write or claim the clock saved it.
     private suspend fun runAlarm(
         initial: TaskSnapshot, request: AlarmRequest, level: AutomationLevel, settings: AutomationSettings,
-        draftVersion: Long?,
+        draft: HomeDraft?,
     ) {
         val direct = request.initialTime.takeIf { level == AutomationLevel.FULL }
         val frame = if (direct == null) initial.copy(status = TaskStatus.WAITING_INPUT, sequence = 1, promptId = 1) else initial
@@ -187,7 +189,7 @@ class AutomationViewModel(
         val dialog = AlarmPrompt(request)
         var continuing = false
         try {
-            draftVersion?.let { events.send(LaunchEvent.DraftAccepted(it, initial.goal)) }
+            draft?.let { events.send(LaunchEvent.DraftAccepted(it, initial)) }
             val occurrence = if (direct != null) request.nextOccurrence(direct, LocalDateTime.now())
                 else runtime.awaitAlarm(frame, dialog) { prompt = dialog }
             val cancelled = occurrence == null && direct == null

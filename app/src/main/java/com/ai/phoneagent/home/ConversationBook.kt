@@ -102,9 +102,9 @@ internal fun ConversationRecord.replace(index: Int, message: StoredMessageRecord
     copy(messages = messages.toMutableList().apply { set(index, message) })
 
 internal fun ConversationRecord.turn(messages: List<StoredMessageRecord>, now: Long): ConversationRecord {
-    val user = messages.last()
-    require(user.isUser)
-    val label = user.content.ifBlank { user.attachments.firstOrNull()?.fileName.orEmpty() }
+    val last = messages.last()
+    require(last.isUser || (last.card != null && last.runId != null))
+    val label = last.content.ifBlank { last.attachments.firstOrNull()?.fileName.orEmpty() }
     return copy(
         title = if (messages.size == 1 || title.isBlank()) label.preview(18) else title,
         updatedAt = now,

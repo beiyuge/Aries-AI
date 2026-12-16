@@ -57,6 +57,7 @@ class ChatProtocolTest {
     }
 
     @Test fun retriesUseTheExactTurnAndNeverLeakCardsOrFuturePrompts() {
+        assertEquals(ContextPlan(1, listOf(1)), ChatProtocol.plan(listOf(claimed, user), null))
         val turns = listOf(user, ai, card, user, ai, user)
         assertEquals(ContextPlan(0, listOf(0)), ChatProtocol.plan(turns, 1))
         assertEquals(ContextPlan(3, listOf(0,1,3)), ChatProtocol.plan(turns, 4))

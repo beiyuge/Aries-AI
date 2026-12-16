@@ -145,6 +145,49 @@ class ChatViewModelTest {
         coVerify(exactly = 0) { client.connect(any(), any(), any()) }
     }
 
+    @Test fun directTaskCreatesOneLocalCardInTheSendingConversationAndRecoversAnEarlyFinish() {
+        vm.load(true)
+        vm.select(2L)
+        val run = TaskSnapshot("alarm-1", "定个闹钟", 20)
+        val done = run.copy(status = TaskStatus.SUBMITTED, message = "已交给时钟")
+        task.value = done
+        vm.recordTask(1L, run)
+        vm.recordTask(1L, run)
+        val saved = checkNotNull(vm.book)
+        assertEquals(2L, saved.activeId)
+        assertEquals(original.active.messages.size + 1, saved.rows.first().messages.size)
+        assertTrue(saved.rows.first().messages[1].card!!.rejected)
+        assertEquals(original.rows.last(), saved.active)
+        val local = saved.rows.first().messages.last()
+        assertFalse(local.isUser)
+        assertTrue(local.structured)
+        assertEquals(run.runId, local.runId)
+        assertEquals(run.goal, local.card!!.instruction)
+        assertEquals("SUBMITTED", local.card!!.outcome)
+        assertEquals(listOf("已交给时钟"), local.card!!.logs)
+        assertNull(vm.countdownCandidate)
+        vm.delete(1L)
+        vm.recordTask(1L, run)
+        assertTrue(vm.book!!.rows.none { it.id == 1L })
+        coVerify(exactly = 0) { client.connect(any(), any(), any()) }
+    }
+
+    @Test fun activeDirectTaskCreatesATitledChatAndReceivesOnlyItsOwnResult() {
+        vm.load(true)
+        vm.newChat()
+        val row = vm.book!!.activeId
+        val run = TaskSnapshot("run-1", "打开时钟", 40)
+        task.value = run
+        vm.recordTask(row, run)
+        val live = vm.book!!.active
+        assertEquals("打开时钟", live.title)
+        assertNull(live.messages.single().card!!.outcome)
+        task.value = run.copy(runId = "run-2", status = TaskStatus.SUCCEEDED)
+        assertNull(vm.book!!.active.messages.single().card!!.outcome)
+        task.value = run.copy(status = TaskStatus.STOP)
+        assertEquals("STOP", vm.book!!.active.messages.single().card!!.outcome)
+    }
+
     @Test fun retryCannotDiscardAnActiveTaskAndOnlyItsOwnResultCanFinishTheCard() = runBlocking {
         vm.load(true)
         assertFalse(vm.bindRun(2, 1, card, "other"))

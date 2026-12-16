@@ -13,6 +13,7 @@ import com.ai.phoneagent.core.automation.AutomationDispatchAuthenticator
 import com.ai.phoneagent.core.automation.TaskSnapshot
 import com.ai.phoneagent.data.AttachmentInfo
 import com.ai.phoneagent.navigation.Routes
+import com.ai.phoneagent.viewmodel.AutomationViewModel.HomeDraft
 import com.ai.phoneagent.viewmodel.AutomationViewModel.LaunchEvent
 import kotlinx.coroutines.flow.MutableStateFlow
 import com.ai.phoneagent.helper.AttachmentManager
@@ -58,9 +59,10 @@ class HomeRouterTest {
         assertTrue(request.captured.automationAutoStart)
         assertEquals("定个闹钟", request.captured.automationTask)
         verify(exactly = 0) { chat.replaceDraft(any()) }
-        assertEquals(5L, request.captured.draftVersion)
-        router.handle(LaunchEvent.DraftAccepted(5L, "定个闹钟"))
+        assertEquals(HomeDraft(1L, 5L), request.captured.draft)
+        router.handle(LaunchEvent.DraftAccepted(HomeDraft(1L, 5L), TaskSnapshot("task", "定个闹钟", 1)))
         verify(exactly = 1) { chat.replaceDraft("") }
+        verify(exactly = 1) { chat.recordTask(1L, TaskSnapshot("task", "定个闹钟", 1)) }
         verify(exactly = 0) { chat.generate(any(), any()) }
     }
 
@@ -134,10 +136,10 @@ class HomeRouterTest {
     @Test fun acceptingTheEarlierDraftCannotEraseANewEditOrAnIdenticalDraftInAnotherChat() {
         assertTrue(router.submit())
         every { chat.draft } returns "改成八点"
-        router.handle(LaunchEvent.DraftAccepted(5L, "定个闹钟"))
+        router.handle(LaunchEvent.DraftAccepted(HomeDraft(1L, 5L), TaskSnapshot("task", "定个闹钟", 1)))
         every { chat.draftVersion } returns 6L
         every { chat.draft } returns "定个闹钟"
-        router.handle(LaunchEvent.DraftAccepted(5L, "定个闹钟"))
+        router.handle(LaunchEvent.DraftAccepted(HomeDraft(1L, 5L), TaskSnapshot("task", "定个闹钟", 1)))
         verify(exactly = 0) { chat.replaceDraft(any()) }
     }
 

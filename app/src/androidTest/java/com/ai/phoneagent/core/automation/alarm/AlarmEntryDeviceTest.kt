@@ -76,12 +76,15 @@ class AlarmEntryDeviceTest {
                         automationTask = goal,
                         automationAutoStart = true,
                         runId = id,
-                        draftVersion = 5L,
+                        draft = AutomationViewModel.HomeDraft(1, 5),
                     ))
                 }
                 editor.await { runtime.task.value?.runId == id }
                 val accepted = runBlocking { withTimeout(15_000) { vm.launchEvents.first() } }
-                assertEquals(AutomationViewModel.LaunchEvent.DraftAccepted(5L, goal), accepted)
+                check(accepted is AutomationViewModel.LaunchEvent.DraftAccepted)
+                assertEquals(AutomationViewModel.HomeDraft(1, 5), accepted.draft)
+                assertEquals(id, accepted.task.runId)
+                assertEquals(goal, accepted.task.goal)
                 val waiting = checkNotNull(runtime.task.value)
                 assertEquals(goal, waiting.goal)
                 assertEquals(level, waiting.level)

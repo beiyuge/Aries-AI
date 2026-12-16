@@ -18,6 +18,7 @@ import com.ai.phoneagent.core.automation.alarm.AlarmRequest
 import com.ai.phoneagent.data.local.StoredMessageRecord
 import com.ai.phoneagent.navigation.Routes
 import com.ai.phoneagent.viewmodel.AutomationViewModel
+import com.ai.phoneagent.viewmodel.AutomationViewModel.HomeDraft
 import com.ai.phoneagent.viewmodel.AutomationViewModel.LaunchArgs
 import com.ai.phoneagent.viewmodel.AutomationViewModel.LaunchEvent
 import com.ai.phoneagent.viewmodel.ChatViewModel
@@ -88,8 +89,12 @@ internal class HomeRouter(
     internal fun handle(event: LaunchEvent) {
         when (event) {
             is LaunchEvent.DraftAccepted -> {
-                // The user can edit the draft or switch conversations while prerequisites load.
-                if (chat.draftVersion == event.version && chat.draft.trim() == event.goal) chat.replaceDraft("")
+                val (conversationId, version) = event.draft
+                chat.recordTask(conversationId, event.task)
+                // Do not clear an edit made while the task prerequisites were loading.
+                if (chat.book?.activeId == conversationId && chat.draftVersion == version &&
+                    chat.draft.trim() == event.task.goal
+                ) chat.replaceDraft("")
             }
             is LaunchEvent.Rejected -> chat.launchFailed(event.runId)
             LaunchEvent.Permissions -> navigate(Routes.PermissionGuide.route)
@@ -119,7 +124,8 @@ internal class HomeRouter(
     }
 
     fun submit(): Boolean {
-        if (chat.generating || chat.importing || chat.book == null) return false
+        val conversation = chat.book?.activeId ?: return false
+        if (chat.generating || chat.importing) return false
         val text = chat.draft.trim()
         val files = chat.attachments.attachments.value
         if (!chat.agent && (files.isNotEmpty() || AlarmRequest.parse(text) == null)) return chat.generate()
@@ -127,7 +133,9 @@ internal class HomeRouter(
             toast(if (files.isNotEmpty()) R.string.home_agent_attachments else R.string.home_agent_needs_text)
             return false
         }
-        return open(LaunchArgs(automationTask = text, automationAutoStart = true, draftVersion = chat.draftVersion))
+        return open(LaunchArgs(
+            automationTask = text, automationAutoStart = true, draft = HomeDraft(conversation, chat.draftVersion),
+        ))
     }
 
     fun confirm(rowId: Long, index: Int, message: StoredMessageRecord) {

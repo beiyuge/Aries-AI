@@ -11,8 +11,10 @@ import androidx.lifecycle.viewModelScope
 import com.ai.phoneagent.R
 import com.ai.phoneagent.automation.AutomationRuntime
 import com.ai.phoneagent.core.automation.ReasoningEffort
+import com.ai.phoneagent.core.automation.TaskSnapshot
 import com.ai.phoneagent.core.automation.TaskStatus
 import com.ai.phoneagent.data.local.StoredMessageRecord
+import com.ai.phoneagent.data.local.StoredTaskCard
 import com.ai.phoneagent.data.preferences.AppPreferencesRepository
 import com.ai.phoneagent.data.preferences.MainUiPreferencesRepository
 import com.ai.phoneagent.helper.AttachmentManager
@@ -265,6 +267,24 @@ internal class ChatViewModel(
     fun stop() {
         val active = stream
         if (active != null) active.stop() else generation?.cancel()
+    }
+
+    /** A locally started task is one card. It is excluded from model history and cannot auto-start again. */
+    fun recordTask(rowId: Long, task: TaskSnapshot) {
+        val current = book ?: return
+        val row = current.rows.firstOrNull { it.id == rowId } ?: return
+        if (row.messages.any { it.runId == task.runId }) return
+        val card = StoredMessageRecord(
+            app.getString(R.string.app_name), task.goal, false, runId = task.runId,
+            card = StoredTaskCard(task.goal), structured = true,
+        )
+        val next = current.update(rowId) { it.turn(it.messages + card, task.startedAt) }
+        // A fast system handoff can finish before the launch event is collected.
+        change(next.reconcile(runtime.task.value))
+        if (rowId == current.activeId) {
+            disarm()
+            scrollSignal++
+        }
     }
 
     fun bindRun(rowId: Long, index: Int, expected: StoredMessageRecord, runId: String): Boolean {
