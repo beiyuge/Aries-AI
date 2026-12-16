@@ -41,6 +41,7 @@ import java.time.LocalDateTime
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.android.awaitFrame
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filterNotNull
@@ -203,17 +204,22 @@ class AutomationViewModel(
         val dialog = AlarmPrompt(request)
         var continuing = false
         try {
-            val time = direct ?: runtime.awaitAlarm(frame, dialog) { prompt = dialog }
+            val occurrence = if (direct != null) request.nextOccurrence(direct, LocalDateTime.now())
+                else runtime.awaitAlarm(frame, dialog) { prompt = dialog }
+            val cancelled = occurrence == null && direct == null
+            val inApp = prompt === dialog
             prompt = null
-            val host = hostActivityRef?.get()?.takeUnless { it.isFinishing || it.isDestroyed }
-            val occurrence = time?.let { request.nextOccurrence(it, LocalDateTime.now()) }
+            val ready = occurrence != null && dialog.awaitDismissal()
+            // Return from the UI callback before handing focus to a skip-UI clock.
+            if (ready && inApp) awaitFrame()
+            val host = hostActivityRef?.get()?.takeIf { ready && !it.isFinishing && !it.isDestroyed }
             val watch = if (host != null && occurrence != null) AlarmContinuation.prepare(host, occurrence) else null
             val handoff = when {
-                time == null -> AlarmHandoff(false, appContext.getString(R.string.alarm_cancelled))
-                host == null -> AlarmHandoff(false, appContext.getString(R.string.automation_handoff_failed))
-                request.nextOccurrence(time, LocalDateTime.now()) != occurrence ->
-                    AlarmHandoff(false, appContext.getString(R.string.alarm_date_unavailable))
-                else -> request.handoff(host, time)
+                cancelled -> AlarmHandoff(false, appContext.getString(R.string.alarm_cancelled))
+                occurrence == null -> AlarmHandoff(false, appContext.getString(R.string.alarm_date_unavailable))
+                host == null || host !== hostActivityRef?.get() || host.isFinishing || host.isDestroyed ->
+                    AlarmHandoff(false, appContext.getString(R.string.automation_handoff_failed))
+                else -> request.handoff(host, occurrence)
             }
             if (handoff.sent && watch != null) {
                 watch.awaitEditor()?.let { alarm ->
@@ -225,10 +231,10 @@ class AutomationViewModel(
                 }
             }
             val result = if (watch?.editorSeen == true) {
-                handoff.copy(message = appContext.getString(R.string.alarm_editor_unverified, time.toString()))
+                handoff.copy(message = appContext.getString(R.string.alarm_editor_unverified, occurrence?.toLocalTime().toString()))
             } else handoff
             val status = when {
-                time == null -> TaskStatus.CANCELLED
+                cancelled -> TaskStatus.CANCELLED
                 watch?.editorSeen == true -> TaskStatus.STOP
                 result.sent -> TaskStatus.SUBMITTED
                 else -> TaskStatus.FAILED

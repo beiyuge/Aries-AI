@@ -28,6 +28,6 @@ internal class AlarmReview(
         else -> context.getString(R.string.alarm_preview, occurrence.format(alarmDisplayFormat))
     }
 
-    fun confirmedTime(now: LocalDateTime = LocalDateTime.now()) =
-        time?.takeIf { valid && request.nextOccurrence(it, now) == occurrence }
+    fun confirmedOccurrence(now: LocalDateTime = LocalDateTime.now()) =
+        occurrence?.takeIf { request.nextOccurrence(it.toLocalTime(), now) == it }
 }

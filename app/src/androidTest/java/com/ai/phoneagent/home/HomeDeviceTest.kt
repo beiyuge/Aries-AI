@@ -9,6 +9,7 @@ import android.app.Activity
 import android.content.Intent
 import android.provider.AlarmClock
 import android.view.ViewGroup
+import android.view.ViewTreeObserver
 import android.view.WindowManager
 import androidx.core.view.descendants
 import androidx.lifecycle.Lifecycle
@@ -177,11 +178,19 @@ class HomeDeviceTest {
         val launches = mutableListOf<Intent>()
         lateinit var vm: AutomationViewModel
         lateinit var recorder: Activity
+        var dismissalDrawn = false
+        var launchedAfterDraw = false
+        val draw = ViewTreeObserver.OnDrawListener { if (vm.prompt == null) dismissalDrawn = true }
         scenario.onActivity { activity ->
             vm = activity.viewModel<AutomationViewModel>().value
             recorder = object : Activity() {
                 init { attachBaseContext(activity) }
-                override fun startActivity(intent: Intent) { launches.add(intent) }
+                override fun startActivity(intent: Intent) {
+                    val painted = activity.supportFragmentManager.fragments.filterIsInstance<HomeFlutterFragment>()
+                        .mapNotNull { it.rendered }.any { it.composer != null && it.visible && it.alarm == null }
+                    launchedAfterDraw = dismissalDrawn && painted
+                    launches.add(intent)
+                }
             }
             vm.attachHostActivity(recorder)
         }
@@ -220,16 +229,19 @@ class HomeDeviceTest {
             assertFalse(send(invalid, HomeCommand.CONFIRM_ALARM, "1000", token))
             assertFalse(send(valid, HomeCommand.CONFIRM_ALARM, "0700", token))
             assertTrue(launches.isEmpty())
+            scenario.onActivity { it.window.decorView.viewTreeObserver.addOnDrawListener(draw) }
             assertTrue(send(valid, HomeCommand.CONFIRM_ALARM, "1000", token))
             assertFalse(send(valid, HomeCommand.CONFIRM_ALARM, "1000", token))
             withTimeout(30_000) { runtime.taskActive.first { !it } }
             assertEquals(TaskStatus.SUBMITTED, runtime.task.value?.status)
             val intent = launches.single()
+            assertTrue("Clock must launch after drawing the dismissed editor", launchedAfterDraw)
             assertEquals(AlarmClock.ACTION_SET_ALARM, intent.action)
             assertEquals(10, intent.getIntExtra(AlarmClock.EXTRA_HOUR, -1))
             assertEquals(0, intent.getIntExtra(AlarmClock.EXTRA_MINUTES, -1))
         } finally {
             scenario.onActivity {
+                it.window.decorView.viewTreeObserver.removeOnDrawListener(draw)
                 if (runtime.task.value?.runId == run) vm.prompt?.dismiss()
                 vm.attachHostActivity(it)
                 assertFalse(recorder.isFinishing)

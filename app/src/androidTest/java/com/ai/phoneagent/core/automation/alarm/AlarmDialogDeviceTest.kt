@@ -18,7 +18,6 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.ai.phoneagent.R
 import com.ai.phoneagent.core.designsystem.theme.AriesMaterialTheme
 import java.time.LocalDateTime
-import java.time.LocalTime
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -47,8 +46,8 @@ class AlarmDialogDeviceTest {
             AriesMaterialTheme {
                 AlarmDialog(prompt)
                 LaunchedEffect(prompt) {
-                    val time = checkNotNull(prompt.await())
-                    result = sendAlarm(request, time, LocalDateTime.now(), context) { captured += it }
+                    val occurrence = checkNotNull(prompt.await())
+                    result = sendAlarm(request, occurrence, LocalDateTime.now(), context) { captured += it }
                 }
             }
         }
@@ -95,9 +94,20 @@ class AlarmDialogDeviceTest {
     }
 
     @Test
+    fun dismissalCrossingTheApprovedMinuteCannotScheduleTomorrowInstead() {
+        val approved = LocalDateTime.of(2026, 12, 31, 23, 59)
+        val request = checkNotNull(AlarmRequest.parse("定个闹钟", approved.toLocalDate()))
+        val result = sendAlarm(request, approved, approved.plusSeconds(1), context) {
+            error("The clock would save an unapproved alarm for next year")
+        }
+        assertFalse(result.sent)
+        assertEquals(context.getString(R.string.alarm_date_unavailable), result.message)
+    }
+
+    @Test
     fun unsupportedDatesAndClockFailuresNeverRetryOrClaimSuccess() {
         val now = LocalDateTime.of(2026, 12, 15, 6, 0)
-        val seven = LocalTime.of(7, 0)
+        val seven = now.withHour(7)
         val tomorrow = checkNotNull(AlarmRequest.parse("明早七点定个闹钟", now.toLocalDate()))
         val incompatible = sendAlarm(tomorrow, seven, now, context) { error("Would ring today") }
         assertFalse(incompatible.sent)

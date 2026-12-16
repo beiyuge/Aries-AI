@@ -15,13 +15,13 @@ class AlarmRequestTest {
         val request = requireNotNull(AlarmRequest.parse("定个闹钟", today))
         val before = today.atTime(23, 57)
         val review = AlarmReview(request, "2358", before)
-        assertEquals(LocalTime.of(23, 58), review.confirmedTime(before))
+        assertEquals(before.plusMinutes(1), review.confirmedOccurrence(before))
         val atAlarm = before.plusMinutes(1)
-        assertNull(review.confirmedTime(atAlarm))
-        assertEquals(LocalTime.of(23, 58), AlarmReview(request, "23:58", atAlarm).confirmedTime(atAlarm))
-        assertNull(AlarmReview(request, "2400", before).confirmedTime(before))
+        assertNull(review.confirmedOccurrence(atAlarm))
+        assertEquals(atAlarm.plusDays(1), AlarmReview(request, "23:58", atAlarm).confirmedOccurrence(atAlarm))
+        assertNull(AlarmReview(request, "2400", before).confirmedOccurrence(before))
         val dated = requireNotNull(AlarmRequest.parse("今天定个闹钟", today))
-        assertNull(AlarmReview(dated, "2358", atAlarm).confirmedTime(atAlarm))
+        assertNull(AlarmReview(dated, "2358", atAlarm).confirmedOccurrence(atAlarm))
     }
 
     @Test

@@ -45,6 +45,7 @@ import com.ai.phoneagent.ui.home.HomeScreen
 import com.ai.phoneagent.ui.messages.CodeBlockPrefs
 import com.ai.phoneagent.ui.settings.SettingsRoute
 import com.ai.phoneagent.viewmodel.SettingsViewModel
+import kotlinx.coroutines.CompletableDeferred
 import org.koin.androidx.compose.koinViewModel
 
 @Composable
@@ -185,14 +186,19 @@ private fun Composer(
         review.description(LocalContext.current), review.invalid, review.valid,
     ) else null
     val frame = HomeFrame(0, flutterPalette(), book.activeId, visible, composer = input, alarm = editor)
-    HomeSurface(frame) { command, token, value ->
+    var closing by remember(book.activeId) { mutableStateOf<CompletableDeferred<Boolean>?>(null) }
+    DisposableEffect(book.activeId) { onDispose { closing?.complete(false) } }
+    HomeSurface(frame, closing) { command, token, value ->
         if (router.page != 1 || chat.book?.activeId != frame.activeId ||
             alarm !== router.automation.prompt) return@HomeSurface false
         if (alarm != null && review != null) {
             if (token != alarm.id) return@HomeSurface false
             when (command) {
                 HomeCommand.ALARM_TIME -> alarm.edit(value)
-                HomeCommand.CONFIRM_ALARM -> alarm.confirm(review, value)
+                HomeCommand.CONFIRM_ALARM -> {
+                    val dismissed = CompletableDeferred<Boolean>()
+                    alarm.confirm(review, value, dismissed = dismissed).also { if (it) closing = dismissed }
+                }
                 HomeCommand.DISMISS_ALARM -> alarm.dismiss()
                 else -> false
             }
@@ -249,7 +255,11 @@ private suspend fun HomeRouter.composeAction(
 }
 
 @Composable
-private fun HomeSurface(frame: HomeFrame, action: suspend (HomeCommand, Long, String) -> Boolean) {
+private fun HomeSurface(
+    frame: HomeFrame,
+    closing: CompletableDeferred<Boolean>? = null,
+    action: suspend (HomeCommand, Long, String) -> Boolean,
+) {
     var host by remember { mutableStateOf<HomeFlutterFragment?>(null) }
     val height = host?.composerHeight ?: 0.0
     val modifier = if (frame.alarm != null || frame.composer?.empty != false) Modifier.fillMaxSize()
@@ -259,4 +269,12 @@ private fun HomeSurface(frame: HomeFrame, action: suspend (HomeCommand, Long, St
         AndroidFragment<HomeFlutterFragment>(modifier = Modifier.fillMaxSize()) { host = it }
     }
     SideEffect { host?.bind(frame, action) }
+    // Only Flutter's post-frame acknowledgement proves the editor is gone.
+    // A Compose traversal alone can finish while Dart still draws the old frame.
+    val painted = host?.rendered
+    if (closing != null && !closing.isCompleted && painted != null && painted.alarm == null) {
+        LaunchedEffect(closing, painted.revision) {
+            closing.complete(painted.activeId == frame.activeId && painted.visible && frame.visible)
+        }
+    }
 }

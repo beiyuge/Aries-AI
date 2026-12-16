@@ -49,8 +49,8 @@ class AlarmRequest private constructor(
         return next.atTime(time)
     }
 
-    fun handoff(activity: Activity, time: LocalTime): AlarmHandoff =
-        sendAlarm(this, time, LocalDateTime.now(), activity, activity::startActivity)
+    internal fun handoff(activity: Activity, occurrence: LocalDateTime): AlarmHandoff =
+        sendAlarm(this, occurrence, LocalDateTime.now(), activity, activity::startActivity)
 }
 
 private val numericInput = Regex("([0-9]{1,2}):?([0-9]{2})")

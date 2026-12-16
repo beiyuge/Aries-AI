@@ -27,10 +27,7 @@ import com.ai.phoneagent.automation.ControlEvent
 import com.ai.phoneagent.core.automation.TaskSnapshot
 import com.ai.phoneagent.core.automation.TaskStatus
 import com.ai.phoneagent.core.automation.alarm.AlarmPrompt
-import com.ai.phoneagent.core.automation.alarm.AlarmRequest
-import com.ai.phoneagent.core.automation.alarm.AlarmReview
 import com.ai.phoneagent.core.automation.alarm.initialText
-import com.ai.phoneagent.core.automation.alarm.parseAlarmInput
 import com.ai.phoneagent.core.automation.alarm.title
 import com.ai.phoneagent.core.designsystem.R as DesignR
 import kotlin.math.abs
@@ -70,10 +67,10 @@ class AutomationOverlay(private val notification: AutomationLiveNotification) {
         prompt: AlarmPrompt,
         fallback: () -> Unit,
     ) {
-        openPanel(PhoneAgentAccessibilityService.instance ?: context, initial, 1, prompt.request) { id, seq, event ->
+        openPanel(PhoneAgentAccessibilityService.instance ?: context, initial, 1, prompt) { id, seq, event ->
             if (id != owner || seq != initial.sequence || event.token != initial.promptId) false
             else when (event.type) {
-                "accept" -> parseAlarmInput(event.text)?.let(prompt::answer) == true
+                "accept" -> prompt.confirm(prompt.review, event.text)
                 "reject" -> prompt.dismiss()
                 else -> false
             }
@@ -98,7 +95,7 @@ class AutomationOverlay(private val notification: AutomationLiveNotification) {
         host: Context,
         initial: TaskSnapshot,
         maxSteps: Int,
-        alarm: AlarmRequest?,
+        alarm: AlarmPrompt?,
         send: (String, Long, ControlEvent) -> Boolean,
     ) {
         closePanel()
@@ -184,7 +181,7 @@ class AutomationOverlay(private val notification: AutomationLiveNotification) {
     private class Panel(
         context: Context,
         type: Int,
-        private val alarm: AlarmRequest?,
+        private val alarm: AlarmPrompt?,
         private val send: (String, Long, ControlEvent) -> Boolean,
     ) {
         private val theme = ContextThemeWrapper(context, R.style.Theme_PhoneAgent)
@@ -214,7 +211,6 @@ class AutomationOverlay(private val notification: AutomationLiveNotification) {
         private val negative = root.findViewById<TextView>(R.id.automation_panel_negative)
         private var frame: TaskSnapshot? = null
         private var isolated: VirtualScreenPanel? = null
-        private var review: AlarmReview? = null
         private var pending = false
         private var hidden = 0
 
@@ -241,12 +237,12 @@ class AutomationOverlay(private val notification: AutomationLiveNotification) {
             val asking = next.promptId != 0L
             val input = next.status == TaskStatus.WAITING_INPUT
             val paused = next.status == TaskStatus.PAUSED
-            title.text = if (alarm != null) theme.getString(alarm.title)
+            title.text = if (alarm != null) theme.getString(alarm.request.title)
                 else theme.getString(R.string.automation_overlay_progress, next.steps, maxSteps)
             updateStatus()
             message.text = next.message.ifBlank { next.log.substringAfterLast('\n') }
             message.scrollTo(0, 0)
-            answer.setText(alarm?.initialText.orEmpty())
+            answer.setText(alarm?.request?.initialText.orEmpty())
             answer.isVisible = input
             positive.setText(when (next.status) {
                 TaskStatus.WAITING_CONFIRM -> R.string.automation_overlay_allow
@@ -268,10 +264,6 @@ class AutomationOverlay(private val notification: AutomationLiveNotification) {
                     paused -> "resume"
                     else -> "pause"
                 }
-                if (alarm != null && review?.confirmedTime() == null) {
-                    updateReview()
-                    return@setOnClickListener
-                }
                 submit(next, action, if (input) answer.text.toString().trim() else "")
             }
             updateButtons()
@@ -282,7 +274,7 @@ class AutomationOverlay(private val notification: AutomationLiveNotification) {
         private fun updateStatus() {
             status.setText(when {
                 pending -> R.string.automation_overlay_sent
-                review?.valid == true -> R.string.automation_waiting_confirm
+                alarm?.review?.valid == true -> R.string.automation_waiting_confirm
                 else -> when (frame?.status) {
                     TaskStatus.WAITING_CONFIRM -> R.string.automation_waiting_confirm
                     TaskStatus.WAITING_INPUT -> R.string.automation_waiting_input
@@ -299,9 +291,8 @@ class AutomationOverlay(private val notification: AutomationLiveNotification) {
 
         private fun updateReview() {
             if (alarm != null && !pending && frame != null) {
-                val current = AlarmReview(alarm, answer.text.toString())
-                review = current
-                message.text = current.description(theme)
+                alarm.edit(answer.text.toString())
+                message.text = alarm.review.description(theme)
                 updateStatus()
             }
             updateButtons()
@@ -309,7 +300,7 @@ class AutomationOverlay(private val notification: AutomationLiveNotification) {
 
         private fun updateButtons() {
             positive.isEnabled = !pending && when {
-                alarm != null -> review?.valid == true
+                alarm != null -> alarm.review.valid
                 frame?.status == TaskStatus.WAITING_INPUT -> answer.text.isNotBlank()
                 else -> true
             }
@@ -319,7 +310,10 @@ class AutomationOverlay(private val notification: AutomationLiveNotification) {
 
         private fun submit(displayed: TaskSnapshot, type: String, text: String = "") {
             if (pending || frame !== displayed) return
-            if (!send(displayed.runId, displayed.sequence, ControlEvent(type, text, displayed.promptId))) return
+            if (!send(displayed.runId, displayed.sequence, ControlEvent(type, text, displayed.promptId))) {
+                if (alarm != null) updateReview()
+                return
+            }
             if (frame !== displayed) return
             pending = true
             answer.text.clear()

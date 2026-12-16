@@ -6,7 +6,6 @@ import android.content.Intent
 import android.provider.AlarmClock
 import com.ai.phoneagent.R
 import java.time.LocalDateTime
-import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
@@ -18,13 +17,17 @@ internal val alarmDisplayFormat: DateTimeFormatter = DateTimeFormatter.ofPattern
 /** Separating launch from preparation lets device tests capture the exact intent without opening a clock. */
 internal fun sendAlarm(
     request: AlarmRequest,
-    time: LocalTime,
+    occurrence: LocalDateTime,
     now: LocalDateTime,
     context: Context,
     launch: (Intent) -> Unit,
 ): AlarmHandoff {
-    val occurrence = request.nextOccurrence(time, now)
-        ?: return AlarmHandoff(false, context.getString(R.string.alarm_date_unavailable))
+    // The clock only receives HH:mm. Do not send it if a delayed launch would
+    // turn an approved alarm into one for a different date.
+    val time = occurrence.toLocalTime()
+    if (request.nextOccurrence(time, now) != occurrence) {
+        return AlarmHandoff(false, context.getString(R.string.alarm_date_unavailable))
+    }
     val intent = Intent(AlarmClock.ACTION_SET_ALARM)
         .putExtra(AlarmClock.EXTRA_HOUR, time.hour)
         .putExtra(AlarmClock.EXTRA_MINUTES, time.minute)

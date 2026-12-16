@@ -21,6 +21,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import com.ai.phoneagent.net.LocalMnnInferenceEngine
 import java.io.IOException
+import java.time.LocalDateTime
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -164,7 +165,7 @@ class AutomationRuntime(
         return true
     }
 
-    internal suspend fun awaitAlarm(frame: TaskSnapshot, prompt: AlarmPrompt, fallback: () -> Unit) =
+    internal suspend fun awaitAlarm(frame: TaskSnapshot, prompt: AlarmPrompt, fallback: () -> Unit): LocalDateTime? =
         withContext(Dispatchers.Main.immediate) {
             check(task.value?.runId == frame.runId)
             try {

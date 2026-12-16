@@ -152,6 +152,7 @@ class AlarmEntryDeviceTest {
                     }
                     if (level == "BALANCED" && goal == "定个闹钟") {
                         compose.waitUntil(30_000) { vm.prompt != null }
+                        compose.runOnIdle { assertEquals("0730", vm.prompt?.review?.input) }
                         assertTrue(launches.isEmpty())
                         compose.onNodeWithText(host.getString(R.string.action_cancel)).performClick()
                     }
