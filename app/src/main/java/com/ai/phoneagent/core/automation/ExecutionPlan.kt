@@ -9,6 +9,7 @@ import com.ai.phoneagent.R
 import com.ai.phoneagent.ShizukuBridge
 import com.ai.phoneagent.core.automation.alarm.AlarmRequest
 import com.ai.phoneagent.core.config.AgentConfiguration
+import java.time.LocalDateTime
 
 /** Permissions are sampled before a run. A pending accessibility connection may finish binding. */
 internal data class DeviceCapabilities(
@@ -49,18 +50,22 @@ internal data class DeviceCapabilities(
 /** One entry point for home, chat and retries. Selecting a plan never grants a permission. */
 internal sealed interface ExecutionPlan {
     data class Alarm(val request: AlarmRequest) : ExecutionPlan
-    data class Screen(val config: AgentConfiguration) : ExecutionPlan
+    data class Screen(val config: AgentConfiguration, val editor: AlarmRequest?) : ExecutionPlan
     data class Unavailable(@StringRes val reason: Int) : ExecutionPlan
 
     companion object {
-        // Only explicit structured data can select a screen. A null selection
-        // remains undecided until Rust receives the model's routing response.
+        // General tasks without a display decision start at select_display.
         fun resolve(
             goal: String,
             background: Boolean? = null,
+            now: LocalDateTime = LocalDateTime.now(),
             capabilities: () -> DeviceCapabilities,
         ): ExecutionPlan {
-            if (background != true) AlarmRequest.parse(goal)?.let { return Alarm(it) }
+            if (background != true) AlarmRequest.parse(goal, now.toLocalDate())?.let { return Alarm(it) }
+            val editor = AlarmRequest.forEditor(goal, now.toLocalDate())
+            if (editor?.initialTime != null && editor.nextOccurrence(editor.initialTime, now) == null) {
+                return Unavailable(R.string.alarm_wrong_occurrence)
+            }
             val device = capabilities()
             if (background == true && !device.shizukuReady) {
                 return Unavailable(R.string.automation_isolation_unavailable)
@@ -69,7 +74,7 @@ internal sealed interface ExecutionPlan {
                 return Unavailable(R.string.automation_engine_service_error)
             }
             val foreground = if (device.shizukuReady) ScreenMode.SHIZUKU else ScreenMode.ACCESSIBILITY
-            return Screen(AgentConfiguration(screenMode = foreground))
+            return Screen(AgentConfiguration(screenMode = foreground), editor)
         }
     }
 }

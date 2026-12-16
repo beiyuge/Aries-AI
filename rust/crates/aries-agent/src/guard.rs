@@ -1,0 +1,153 @@
+//! Permissions, preconditions and input equivalence. Approval is single-use.
+use super::{Action, Agent, Observation, Time, tools::Query};
+use aries_core::gesture::{Swipe, point};
+use aries_policy::Decision;
+use std::collections::HashSet;
+
+#[derive(Default)]
+pub(super) struct Access {
+    pub pending: Option<Pending>,
+    pub approved: Option<Operation>,
+    pub consent: HashSet<String>,
+    pub visited: HashSet<String>,
+}
+
+impl Agent {
+    pub(super) fn read_policy(&self) -> Decision {
+        aries_policy::read(
+            &self.observation,
+            self.config.level,
+            self.config.cloud,
+            self.access.consent.contains(&self.observation.package),
+        )
+    }
+}
+
+#[derive(Clone)]
+pub(super) enum Operation {
+    Device(Action),
+    Query(Query),
+}
+
+impl Operation {
+    /// The host binds the signature to the window, its semantic content and
+    /// (where required) the visual evidence. Never authorize from progress_key.
+    pub(super) fn still_applies(&self, before: &Observation, now: &Observation) -> bool {
+        if now.key.is_empty()
+            || now.key != before.key
+            || now.host
+            || now.package.is_empty()
+            || now.package != before.package
+            || now.has_image != before.has_image
+            || (now.width, now.height) != (before.width, before.height)
+        {
+            return false;
+        }
+        match self {
+            Self::Device(a) => {
+                validate(a, now).is_ok()
+                    && (!matches!(a.name.as_str(), "set_time" | "save_alarm")
+                        || before.picker == now.picker)
+                    && before.targets.get(a.field("id")) == now.targets.get(a.field("id"))
+            }
+            Self::Query(_) => true,
+        }
+    }
+}
+
+#[derive(Clone)]
+pub(super) enum Pending {
+    Read(String),
+    Approve(Operation),
+    Input,
+    TakeOver,
+    Verify,
+}
+
+pub(super) fn same_input(left: &Action, right: &Action) -> bool {
+    if left.name != right.name {
+        return false;
+    }
+    // Compare the input itself, independent of labels, target hints and spelling.
+    match left.name.as_str() {
+        "scroll" => left.list == right.list,
+        "launch" => left.field("package") == right.field("package"),
+        "type" => left.field("text") == right.field("text"),
+        "swipe" => {
+            ["start", "end"]
+                .iter()
+                .all(|k| match (point(left.field(k)), point(right.field(k))) {
+                    (Some((x, y)), Some((u, v))) => (x - u).abs() <= 20.0 && (y - v).abs() <= 20.0,
+                    _ => false,
+                })
+        }
+        "tap" | "longpress" | "doubletap" => {
+            left.field("id") == right.field("id")
+                && point(left.field("element")) == point(right.field("element"))
+        }
+        _ => true,
+    }
+}
+
+pub(super) fn validate(a: &Action, o: &Observation) -> Result<(), &'static str> {
+    // Do not let a second selector override the target evaluated by policy.
+    let fields: &[&str] = match a.name.as_str() {
+        "tap" if a.fields.contains_key("id") => &["id"],
+        "tap" | "longpress" | "doubletap" => &["element"],
+        "set_time" => &["hour", "minute"],
+        "save_alarm" => &["key"],
+        "swipe" => &["start", "end", "duration"],
+        "type" => &["text", "id"],
+        _ => &[],
+    };
+    if a.fields.keys().any(|k| !fields.contains(&k.as_str())) {
+        return Err(if a.name == "swipe" {
+            "滑动参数冲突或不受支持。请使用 Scroll 的 direction，或 Swipe 的 start、end 和可选的 duration"
+        } else {
+            "参数冲突或不受支持，请只使用提示中的参数"
+        });
+    }
+    if let Some(id) = a.fields.get("id")
+        && !o.targets.contains_key(id)
+    {
+        return Err("目标 ID 不存在");
+    }
+    match a.name.as_str() {
+        "tap" if !a.field("id").is_empty() => {
+            if a.field("id").parse::<u32>().is_err() {
+                return Err("目标 ID 无效");
+            }
+        }
+        "tap" | "longpress" | "doubletap" => {
+            if point(a.field("element")).is_none() {
+                return Err("点击需要明确的元素或坐标");
+            }
+        }
+        "save_alarm" => {
+            if !o.picker.as_ref().is_some_and(|p| {
+                p.key == a.field("key") && p.adding && p.can_save_once && p.selected().is_some()
+            }) {
+                return Err("无法核实闹钟保存目标");
+            }
+        }
+        "set_time" => {
+            if o.picker.as_ref().and_then(|p| p.selected()).is_none() {
+                return Err("当前页面没有可确认选中值的闹钟滚轮");
+            }
+            Time::parse(a).ok_or("SetTime 需要 0 到 23 的 hour 和 0 到 59 的 minute")?;
+        }
+        "swipe" => {
+            Swipe::plan(a, o.width, o.height)?;
+        }
+        "type" => {
+            if a.field("text").is_empty() {
+                return Err("缺少输入文字");
+            }
+            if !o.focused {
+                return Err("输入框未聚焦，请先点击正确的输入框");
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}

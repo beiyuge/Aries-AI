@@ -1,5 +1,7 @@
+mod common;
 use aries_agent::Agent;
 use aries_core::{Config, Dispatch, Effect, Event, Terminal};
+use common::call;
 use serde_json::{Value, json};
 
 fn list(key: &str, from: u32, direct: bool) -> Value {
@@ -18,8 +20,23 @@ fn frame(key: &str, lists: Vec<Value>) -> Event {
     }}))
     .unwrap()
 }
-fn reply(s: &str) -> Event {
-    Event::Reply { text: s.into() }
+fn read(a: &mut Agent, frame: Event) -> String {
+    messages(a.advance(frame.clone()));
+    assert_eq!(
+        a.advance(call("read_screen", json!({}))),
+        Effect::Observe { image: false }
+    );
+    messages(a.advance(frame))
+}
+fn image(a: &mut Agent, mut frame: Event) {
+    assert_eq!(
+        a.advance(call("observe_image", json!({}))),
+        Effect::Observe { image: true }
+    );
+    if let Event::Observed { observation } = &mut frame {
+        observation.has_image = true;
+    }
+    messages(a.advance(frame));
 }
 fn sent() -> Event {
     Event::Executed {
@@ -30,7 +47,6 @@ fn start(goal: &str) -> Agent {
     let mut a = Agent::new(Config {
         run_id: "list".into(),
         goal: goal.into(),
-        require_description: true,
         ..Config::default()
     });
     assert_eq!(a.advance(Event::Start), Effect::Observe { image: false });
@@ -70,12 +86,22 @@ fn settled(a: &mut Agent, frame: Event) -> Effect {
 #[test]
 fn select_second_list_and_verify_row_before_releasing_the_model() {
     let mut a = start("在右边列表找到第37项再打开详情");
-    let prompt = messages(a.advance(frame(
+    let prompt = read(
+        &mut a,
+        frame("A", vec![list("left", 35, true), list("right", 1, true)]),
+    );
+    assert!(prompt.contains(r#""list":2"#) && prompt.contains("[1,5]") && prompt.contains("60"));
+    assert!(!prompt.contains("right") && !prompt.contains("left"));
+    assert_eq!(
+        a.advance(call("read_list", json!({"list":2}))),
+        Effect::Observe { image: false }
+    );
+    let detail = messages(a.advance(frame(
         "A",
         vec![list("left", 35, true), list("right", 1, true)],
     )));
-    assert!(prompt.contains("列表 2") && prompt.contains("1-5") && prompt.contains("60"));
-    let p = plan(a.advance(reply("do(action=ScrollTo,list=2,position=37)")));
+    assert!(detail.contains("项目1") && !detail.contains("项目35"));
+    let p = plan(a.advance(call("scroll_to", json!({"list": 2, "position": 37}))));
     assert_eq!(p["id"], 2);
     assert_eq!(p["key"], "right");
     assert_eq!(p["position"], 37);
@@ -118,12 +144,13 @@ fn missing_position_support_pages_only_the_chosen_list_until_target_is_visible()
 fn no_progress_or_replaced_list_cannot_be_reported_as_success_or_replayed() {
     for key in ["right", "replacement"] {
         let mut a = start("查找指定项目");
-        messages(a.advance(frame(
-            "A",
-            vec![list("left", 1, true), list("right", 1, false)],
-        )));
-        plan(a.advance(reply(
-            "do(action=ScrollTo,list=2,text=项目37,direction=down)",
+        read(
+            &mut a,
+            frame("A", vec![list("left", 1, true), list("right", 1, false)]),
+        );
+        plan(a.advance(call(
+            "scroll_to",
+            json!({"list": 2, "text": "项目37", "direction": "down"}),
         )));
         a.advance(sent());
         let end = settled(
@@ -133,17 +160,11 @@ fn no_progress_or_replaced_list_cannot_be_reported_as_success_or_replayed() {
                 vec![list("left", 36, true), list(key, 1, false)],
             ),
         );
+        assert!(messages(end).contains("list_blocked"));
         assert!(
-            matches!(
-                end,
-                Effect::Done {
-                    status: Terminal::Stop,
-                    ..
-                }
-            ),
-            "{end:?}"
+            messages(a.advance(call("finish", json!({"message":"已成功"}))))
+                .contains("not_verified")
         );
-        assert_eq!(a.advance(reply("finish(message=已成功)")), end);
         assert_eq!(a.steps, 1);
     }
 }
@@ -153,13 +174,13 @@ fn a_dispatched_but_unmoved_swipe_cannot_be_completed_by_the_model() {
     let mut a = start("在文章里找一个标题");
     messages(a.advance(frame("A", vec![])));
     assert!(matches!(
-        a.advance(reply("Swipe(direction=up)")),
+        a.advance(call("swipe", json!({"direction": "up"}))),
         Effect::Dispatch { .. }
     ));
     a.advance(sent());
     messages(a.advance(frame("A", vec![])));
     assert!(!matches!(
-        a.advance(reply("finish(message=成功)")),
+        a.advance(call("finish", json!({"message": "成功"}))),
         Effect::Done {
             status: Terminal::ModelReportedComplete | Terminal::Succeeded,
             ..
@@ -219,24 +240,36 @@ fn direct_command_only_matches_the_whole_instruction_and_already_visible_is_free
 #[test]
 fn ambiguous_missing_conflicting_and_out_of_range_targets_never_inject() {
     for raw in [
-        "ScrollTo(position=37)",
-        "ScrollTo(list=0,position=1)",
-        "ScrollTo(list=3,position=4)",
-        "ScrollTo(list=1,position=0)",
-        "ScrollTo(list=1,position=61)",
-        "ScrollTo(list=1,row=2,column=2)",
-        "ScrollTo(list=1,position=3,text=项目3)",
-        "ScrollTo(list=1,position=3,row=2)",
-        "ScrollTo(list=2,position=37,direction=down)",
-        "ScrollTo(list=2,position=37,key=left)",
-        "ScrollTo(list=2,direction=down)",
-        "ScrollTo(list=2,text=\"\")",
-        "Scroll(list=1,direction=down,start=[0,0])",
+        call("scroll_to", json!({"position": 37})),
+        call("scroll_to", json!({"list": 0, "position": 1})),
+        call("scroll_to", json!({"list": 3, "position": 4})),
+        call("scroll_to", json!({"list": 1, "position": 0})),
+        call("scroll_to", json!({"list": 1, "position": 61})),
+        call("scroll_to", json!({"list": 1, "row": 2, "column": 2})),
+        call(
+            "scroll_to",
+            json!({"list": 1, "position": 3, "text": "项目3"}),
+        ),
+        call("scroll_to", json!({"list": 1, "position": 3, "row": 2})),
+        call(
+            "scroll_to",
+            json!({"list": 2, "position": 37, "direction": "down"}),
+        ),
+        call(
+            "scroll_to",
+            json!({"list": 2, "position": 37, "key": "left"}),
+        ),
+        call("scroll_to", json!({"list": 2, "direction": "down"})),
+        call("scroll_to", json!({"list": 2, "text": ""})),
+        call(
+            "scroll",
+            json!({"list": 1, "direction": "down", "start": [0, 0]}),
+        ),
     ] {
         let mut a = start("浏览项目");
         let o = frame("a", vec![list("left", 1, true), list("right", 1, true)]);
-        messages(a.advance(o));
-        let e = a.advance(reply(raw));
+        read(&mut a, o);
+        let e = a.advance(raw);
         assert!(
             matches!(
                 e,
@@ -247,7 +280,7 @@ fn ambiguous_missing_conflicting_and_out_of_range_targets_never_inject() {
                         ..
                     }
             ),
-            "{raw} -> {e:?}"
+            "{e:?}"
         );
         assert_eq!(a.steps, 0);
     }
@@ -270,8 +303,11 @@ fn grid_requires_the_exact_column_and_directional_events_do_not_prove_arrival() 
         l["visible"][2]["column"] = json!(col);
         frame("a", vec![l])
     };
-    messages(a.advance(grid(1)));
-    let p = plan(a.advance(reply("ScrollTo(list=1,position=37,column=2)")));
+    read(&mut a, grid(1));
+    let p = plan(a.advance(call(
+        "scroll_to",
+        json!({"list": 1, "position": 37, "column": 2}),
+    )));
     assert_eq!(p["column"], 2);
     assert_eq!(p["position"], 37);
     a.advance(Event::Executed {
@@ -280,7 +316,18 @@ fn grid_requires_the_exact_column_and_directional_events_do_not_prove_arrival() 
     assert!(matches!(a.advance(grid(1)), Effect::Wait { .. }));
     a.advance(Event::Wake);
     assert!(messages(a.advance(grid(2))).contains("第37行第2列已可见"));
-    stopped(a.advance(reply("ScrollTo(list=1,position=37,column=2)")));
+    assert_eq!(
+        a.advance(call("read_screen", json!({}))),
+        Effect::Observe { image: false }
+    );
+    messages(a.advance(grid(2)));
+    assert!(
+        messages(a.advance(call(
+            "scroll_to",
+            json!({"list":1,"position":37,"column":2})
+        )))
+        .contains("already_visible")
+    );
     assert_eq!(a.steps, 1);
 }
 
@@ -338,14 +385,17 @@ fn cancelled_ambiguous_and_wrong_way_movements_are_never_replayed() {
 #[test]
 fn content_search_is_exact_bounded_and_does_not_replan_each_page() {
     let mut a = start("往下找项目");
-    messages(a.advance(frame("a", vec![list("right", 11, false)])));
-    let p = plan(a.advance(reply("ScrollTo(list=1,text=项目1,direction=down)")));
+    read(&mut a, frame("a", vec![list("right", 11, false)]));
+    let p = plan(a.advance(call(
+        "scroll_to",
+        json!({"list": 1, "text": "项目1", "direction": "down"}),
+    )));
     assert_eq!(p["direction"], "down");
     for from in 12..24 {
         a.advance(sent());
         let e = a.advance(frame("a", vec![list("right", from, false)]));
         if from == 23 {
-            stopped(e);
+            assert!(messages(e).contains("list_blocked"));
         } else {
             plan(e);
         }
@@ -356,11 +406,16 @@ fn content_search_is_exact_bounded_and_does_not_replan_each_page() {
 #[test]
 fn a_new_page_is_a_valid_scroll_target_after_verified_progress() {
     let mut a = start("翻两页找到信息");
-    let down = || reply("Scroll(list=1,direction=down)");
-    messages(a.advance(frame("a", vec![list("r", 1, false)])));
+    let down = || call("scroll", json!({"list": 1, "direction": "down"}));
+    read(&mut a, frame("a", vec![list("r", 1, false)]));
     for n in [6, 11] {
         plan(a.advance(down()));
         a.advance(sent());
+        messages(a.advance(frame("b", vec![list("r", n, false)])));
+        assert_eq!(
+            a.advance(call("read_screen", json!({}))),
+            Effect::Observe { image: false }
+        );
         messages(a.advance(frame("b", vec![list("r", n, false)])));
     }
     assert_eq!(a.steps, 2);
@@ -376,8 +431,12 @@ fn a_single_swipe_uses_the_bound_viewport_if_android_drops_the_event() {
             frame("tree", vec![list("right", x, false), left])
         };
         messages(a.advance(o(1, 1)));
+        image(&mut a, o(1, 1));
         assert!(matches!(
-            a.advance(reply("Swipe(start=[750,760],end=[750,260])")),
+            a.advance(call(
+                "swipe",
+                json!({"start": [750, 760], "end": [750, 260]})
+            )),
             Effect::Dispatch { .. }
         ));
         a.advance(sent());
@@ -401,7 +460,7 @@ fn a_row_and_its_indented_children_do_not_count_as_movement() {
         {"row":1,"column":1,"label":"同一行的副标题","top":140}
     ]);
     messages(a.advance(frame("before", vec![rows.clone()])));
-    plan(a.advance(reply("Scroll(list=1,direction=down)")));
+    plan(a.advance(call("scroll", json!({"list": 1, "direction": "down"}))));
     a.advance(sent());
     rows["visible"][2]["label"] = json!("仅副标题刷新");
     stopped(settled(&mut a, frame("changed", vec![rows])));
@@ -411,13 +470,13 @@ fn a_row_and_its_indented_children_do_not_count_as_movement() {
 #[test]
 fn one_swipe_cannot_finish_before_input_or_from_a_different_direction() {
     for raw in [
-        "finish(message=ok)",
-        "Swipe(direction=down)",
-        "Scroll(list=1,direction=up)",
+        call("finish", json!({"message": "ok"})),
+        call("swipe", json!({"direction": "down"})),
+        call("scroll", json!({"list": 1, "direction": "up"})),
     ] {
         let mut a = start("上滑一下");
         messages(a.advance(frame("a", vec![list("left", 1, true)])));
-        stopped(a.advance(reply(raw)));
+        stopped(a.advance(raw));
         assert_eq!(a.steps, 0);
     }
 }
@@ -428,13 +487,17 @@ fn no_frame_reuse_after_unconfirmed_swipe_with_small_coordinate_jitter() {
     let o = frame("same", vec![]);
     messages(a.advance(o.clone()));
     assert!(matches!(
-        a.advance(reply("Swipe(direction=up)")),
+        a.advance(call("swipe", json!({"direction": "up"}))),
         Effect::Dispatch { .. }
     ));
     a.advance(sent());
-    messages(a.advance(o));
+    messages(a.advance(o.clone()));
+    image(&mut a, o);
     assert!(!matches!(
-        a.advance(reply("Swipe(start=[504,758],end=[503,263])")),
+        a.advance(call(
+            "swipe",
+            json!({"start": [504, 758], "end": [503, 263]})
+        )),
         Effect::Dispatch { .. }
     ));
     assert_eq!(a.steps, 1);

@@ -45,6 +45,11 @@ public final class ChannelFixtureActivity extends Activity {
         // In the driver tests this view emits real content updates while approval is pending.
         clock = new TextView(this);
         column.addView(clock);
+        if (getIntent().getBooleanExtra("alarmListFixture", false)) {
+            showAlarmList(column, null);
+            setContentView(column);
+            return;
+        }
         if (getIntent().getBooleanExtra("alarmFixture", false)) {
             addAlarmFixture(column, button);
             setContentView(column);
@@ -81,6 +86,32 @@ public final class ChannelFixtureActivity extends Activity {
         setContentView(column);
     }
 
+    private void showAlarmList(LinearLayout column, String saved) {
+        column.removeAllViews();
+        TextView name = new TextView(this);
+        name.setText("闹钟");
+        column.addView(name);
+        Button add = new Button(this);
+        add.setText("添加闹钟");
+        column.addView(add);
+        add.setOnClickListener(v -> {
+            column.removeAllViews();
+            Button title = new Button(this);
+            column.addView(title);
+            column.addView(clock);
+            addAlarmFixture(column, title);
+        });
+        if (saved != null) {
+            android.widget.Switch row = new android.widget.Switch(this);
+            row.setText(saved + " 只响一次");
+            row.setChecked(true);
+            column.addView(row);
+            TextView count = new TextView(this);
+            count.setText("Saved x" + clicks);
+            column.addView(count);
+        }
+    }
+
     // A real NumberPicker exposes virtual accessibility children. No system alarm is scheduled.
     private void addAlarmFixture(LinearLayout column, Button title) {
         title.setOnClickListener(null);
@@ -112,6 +143,11 @@ public final class ChannelFixtureActivity extends Activity {
         save.setText("确定");
         save.setOnClickListener(view -> {
             int h = hour.getValue() % 12 + period.getValue() * 12;
+            if (getIntent().getBooleanExtra("alarmListFixture", false)) {
+                clicks++;
+                showAlarmList(column, String.format(Locale.ROOT, "%02d:%02d", h, minute.getValue()));
+                return;
+            }
             save.setText(String.format(Locale.ROOT, "Saved %02d:%02d x%d", h,
                     minute == null ? 0 : minute.getValue(), ++clicks));
         });

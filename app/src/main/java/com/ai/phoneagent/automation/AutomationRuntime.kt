@@ -16,7 +16,10 @@ import com.ai.phoneagent.core.tools.AppPackageManager
 import com.ai.phoneagent.data.preferences.AutomationResultsRepository
 import com.ai.phoneagent.data.preferences.VirtualDisplayConfigRepository
 import com.ai.phoneagent.data.preferences.VirtualDisplayConfigRepository.AutomationSettings
-import com.ai.phoneagent.net.AutoGlmClient
+import com.ai.phoneagent.net.AutomationToolClient
+import com.ai.phoneagent.core.automation.ReasoningEffort
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import com.ai.phoneagent.net.LocalMnnInferenceEngine
 import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
@@ -104,6 +107,7 @@ class AutomationRuntime(
     fun changeOptions(options: AutomationSettings) {
         if (owner != null || preferences.value == null) return
         if (AutomationLevel.entries.none { it.name == options.level }) return
+        if (ReasoningEffort.from(options.reasoningEffort).wire != options.reasoningEffort) return
         preferences.value = options
         changes.trySend(options)
     }
@@ -215,13 +219,14 @@ class AutomationRuntime(
                     TaskStatus.SUCCEEDED -> R.string.ui_v2_success
                     TaskStatus.CANCELLED -> R.string.ui_v2_cancelled
                     TaskStatus.STOP -> R.string.ui_v2_stopped
+                    TaskStatus.TIMEOUT -> R.string.automation_engine_timeout
                     else -> R.string.ui_v2_failed
                 })
                 mutableTask.value = final
                 if (spec.mirrorToChat) {
                     val line = when (final.status) {
                         TaskStatus.CANCELLED -> context.getString(R.string.automation_engine_log_cancel)
-                        TaskStatus.FAILED, TaskStatus.STOP -> context.getString(R.string.automation_engine_log_error, title)
+                        TaskStatus.FAILED, TaskStatus.STOP, TaskStatus.TIMEOUT -> context.getString(R.string.automation_engine_log_error, title)
                         else -> context.getString(R.string.automation_engine_log_finish, title)
                     }
                     AutomationLogBridge.publish(context, line)
@@ -248,18 +253,30 @@ class AutomationRuntime(
         withContext(Dispatchers.Main.immediate) {
             overlay.attach(service, initial, spec.config.maxSteps, ::submit)
         }
-        val model = AutomationModel { messages ->
-            check(spec.reviewedAlarm == null) // A local clock continuation cannot make model requests.
-            if (spec.local) {
-                val coroutine = currentCoroutineContext()
-                local.sendChatResult(context, messages) { !coroutine.isActive }.getOrThrow()
+        val client = if (spec.local || !spec.modelRequired) null else AutomationToolClient(
+            spec.apiKey, spec.baseUrl, spec.model, spec.config, spec.reasoningEffort,
+        )
+        val model = AutomationModel { request ->
+            check(spec.modelRequired)
+            if (client != null) {
+                client.request(request)
             } else {
-                AutoGlmClient.requestAutomationAction(spec.apiKey, spec.baseUrl, spec.model, messages, spec.config)
+                val coroutine = currentCoroutineContext()
+                val text = local.sendChatResult(context, request.asTextMessages()) { !coroutine.isActive }.getOrThrow()
+                buildJsonObject {
+                    put("role", "assistant")
+                    put("content", text)
+                }
             }
+        }
+        fun modelNotices() = buildList {
+            if (client?.reasoningUnsupported == true) add(R.string.automation_reasoning_unsupported)
+            if (client?.reasoningToggleOnly == true) add(R.string.automation_reasoning_toggle_only)
+            if (client?.usingTextFallback == true) add(R.string.automation_engine_log_text_tools)
         }
         var savedStep = 0
         AndroidTaskDevice(context, service, spec, apps, overlay, guard, SystemClock.elapsedRealtime(), ::isStopping).use { device ->
-            return AndroidTaskHost(context.resources, spec, device, model, queue).run(initial) { frame ->
+            return AndroidTaskHost(context.resources, spec, device, model, queue, ::modelNotices).run(initial) { frame ->
                 mutableTask.value = frame
                 if (frame.steps != savedStep) {
                     // A checkpoint contains progress, never a replayable prompt or the user's response.

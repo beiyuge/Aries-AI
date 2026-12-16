@@ -1,8 +1,9 @@
 //! The portable task loop. Android implements one cancellable I/O operation per
 //! turn. No task state, continuations or JNI references live beyond run().
-use super::{Agent, done, failed};
+use super::{Agent, Workflow, done, failed};
 use aries_core::{Config, Dispatch, Effect, Event, Prompt, Terminal};
 use aries_model::route::{self, Route};
+use aries_model::{Receipt, Scope};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Deserialize)]
@@ -75,19 +76,17 @@ fn status(effect: &Effect) -> Status {
 enum Trigger {
     User,
     Retry,
-    Reply { prior_repairs: u32 },
+    Tool,
     Executed(Dispatch),
     Other,
 }
 
 impl Trigger {
-    fn from_event(event: &Event, agent: &Agent) -> Self {
+    fn from_event(event: &Event) -> Self {
         match event {
             Event::Answer { accepted: true, .. } | Event::Resume => Self::User,
             Event::RequestFailed { .. } => Self::Retry,
-            Event::Reply { .. } => Self::Reply {
-                prior_repairs: agent.repairs,
-            },
+            Event::Model { .. } => Self::Tool,
             Event::Executed { result } => Self::Executed(*result),
             _ => Self::Other,
         }
@@ -100,20 +99,23 @@ fn progress(effect: &Effect, trigger: Trigger, session: &Session) -> &'static st
     match effect {
         Effect::Request { .. } if matches!(trigger, Trigger::Retry) => "retry",
         Effect::Request { .. } if matches!(session.phase, Phase::Select) => "route",
-        Effect::Request { .. }
-            if matches!(trigger, Trigger::Reply { .. }) && session.agent.parse_repairs > 0 =>
-        {
-            "format"
-        }
+        Effect::Request { .. } if session.agent.planner.rejected() => "tool_error",
         Effect::Request { .. } => "model",
         Effect::Prepare { background: true } => "background",
         Effect::Prepare { background: false } => "foreground",
-        Effect::Observe { .. } | Effect::Wait { .. } if session.agent.edit.is_some() => {
+        Effect::Observe { .. } | Effect::Wait { .. }
+            if matches!(
+                session.agent.flow,
+                Workflow::Clock(_) | Workflow::VerifyAlarm { .. }
+            ) =>
+        {
             "clock_verify"
         }
         Effect::Dispatch { action, .. } if action.name == "adjust_time" => "clock_adjust",
         Effect::Dispatch { action, .. } if action.name == "save_alarm" => "clock_save",
-        Effect::Observe { .. } | Effect::Wait { .. } if session.agent.navigation.is_some() => {
+        Effect::Observe { .. } | Effect::Wait { .. }
+            if matches!(session.agent.flow, Workflow::List(_)) =>
+        {
             "list_verify"
         }
         Effect::Observe { image } => match trigger {
@@ -121,8 +123,8 @@ fn progress(effect: &Effect, trigger: Trigger, session: &Session) -> &'static st
             Trigger::Executed(Dispatch::OutcomeUnknown) => "unknown",
             Trigger::Executed(Dispatch::Scrolled) => "scrolled",
             Trigger::Executed(Dispatch::Dispatched) => "verify",
-            Trigger::Executed(_) => "repair",
-            Trigger::Reply { prior_repairs } if session.agent.repairs > prior_repairs => "repair",
+            Trigger::Executed(_) => "tool_error",
+            _ if matches!(session.agent.flow, Workflow::Read(_)) && !image => "tool_read",
             _ if *image => "image",
             _ => "read",
         },
@@ -148,17 +150,20 @@ struct Deadlines {
     last_activity: u64,
     idle: u64,
     decision: Option<u64>,
+    model_ms: u64,
 }
 
 impl Deadlines {
     fn budget(&mut self, now: u64, trigger: Trigger, effect: &Effect) -> Option<u64> {
         if matches!(
             trigger,
-            Trigger::User | Trigger::Executed(Dispatch::Dispatched | Dispatch::Scrolled)
+            Trigger::User
+                | Trigger::Tool
+                | Trigger::Executed(Dispatch::Dispatched | Dispatch::Scrolled)
         ) {
             self.last_activity = now;
         }
-        if !matches!(effect, Effect::Request { .. }) {
+        if !matches!(trigger, Trigger::Retry) || !matches!(effect, Effect::Request { .. }) {
             self.decision = None;
         }
         let idle = if self.idle == 0 {
@@ -173,7 +178,7 @@ impl Deadlines {
             Effect::Request { .. } => {
                 let end = self
                     .decision
-                    .get_or_insert_with(|| now.saturating_add(45_000));
+                    .get_or_insert_with(|| now.saturating_add(self.model_ms));
                 Some(idle.min(end.saturating_sub(now)))
             }
             _ => (idle != u64::MAX).then_some(idle),
@@ -194,8 +199,6 @@ struct Session {
     route: Option<Route>,
     phase: Phase,
     paused: bool,
-    correction: Option<&'static str>,
-    repairs: u32,
 }
 
 impl Session {
@@ -208,7 +211,8 @@ impl Session {
         }
         let Some(route) = &self.route else {
             return Effect::Request {
-                messages: route::messages(&self.agent.config.goal, self.available, self.correction),
+                messages: route::messages(&self.agent.config.goal, self.available),
+                tools: Scope::Route.schemas(),
                 image: false,
                 delay_ms,
             };
@@ -240,7 +244,7 @@ impl Session {
         let config = &self.agent.config;
         match event {
             Event::Cancel => done(Terminal::Cancelled, "用户已停止任务"),
-            Event::Timeout => done(Terminal::Stop, "任务等待超时，已停止"),
+            Event::Timeout => done(Terminal::Timeout, "任务等待超时，已停止"),
             Event::Pause => {
                 self.paused = true;
                 Effect::Paused
@@ -265,20 +269,26 @@ impl Session {
                     None => failed("模型未能选择执行屏幕"),
                 }
             }
-            Event::Reply { text } if matches!(self.phase, Phase::Select) => {
-                self.agent.retries = 0;
-                match route::parse_route(&text) {
+            Event::Model { message } if matches!(self.phase, Phase::Select) => {
+                self.agent.planner.retries = 0;
+                match self
+                    .agent
+                    .planner
+                    .conversation
+                    .begin(&message)
+                    .and_then(route::select)
+                {
                     Ok(route) => {
                         self.route = Some(route);
                         self.phase = Phase::Prepare;
+                        self.agent.planner.record(Receipt::ok(
+                            "display_bound",
+                            "执行屏幕已固定，请按需调用工具读取当前页",
+                        ));
+                        self.startup(0)
                     }
-                    Err(error) if self.repairs < config.max_parse_repairs => {
-                        self.correction = Some(error);
-                        self.repairs += 1;
-                    }
-                    Err(_) => return failed("模型未提供有效的前后台参数，未操作设备"),
+                    Err(reason) => failed(format!("未能选择执行屏幕，未操作设备。{reason}")),
                 }
-                self.startup(0)
             }
             Event::Prepared { ready } if matches!(self.phase, Phase::Prepare) => {
                 let Some(route) = &self.route else {
@@ -300,7 +310,10 @@ impl Session {
             }
             Event::Resolved { package } if matches!(self.phase, Phase::Resolve) => {
                 if package.is_empty() {
-                    self.agent.feedback = "未找到指定应用，请核实名称并重新选择".into();
+                    self.agent.planner.record(Receipt::error(
+                        "app_not_found",
+                        "未找到指定应用，请核实名称并重新选择",
+                    ));
                 }
                 self.activate(package)
             }
@@ -316,22 +329,26 @@ pub fn run<H: Host>(task: Task, host: &mut H) -> Result<Turn, H::Error> {
         last_activity: host.now_ms(),
         idle: task.idle_timeout_ms,
         decision: None,
+        model_ms: task.config.model_timeout_ms.clamp(1000, 300_000),
     };
+    // An exact local clock procedure is already bound to a system app. A
+    // caller-specified display still takes precedence, including background.
+    let background = task.background.or_else(|| {
+        (task.config.verify_alarm_list && task.config.clock_goal.is_some()).then_some(false)
+    });
     let mut session = Session {
         agent: Agent::new(task.config),
-        route: task.background.map(|background| Route {
+        route: background.map(|background| Route {
             background,
             app: None,
         }),
         available: task.background_available,
-        phase: if task.background.is_some() {
+        phase: if background.is_some() {
             Phase::Prepare
         } else {
             Phase::Select
         },
         paused: false,
-        correction: None,
-        repairs: 0,
     };
     let mut event = Event::Start;
     let mut sequence = 0;
@@ -339,7 +356,7 @@ pub fn run<H: Host>(task: Task, host: &mut H) -> Result<Turn, H::Error> {
         sequence += 1;
         // Drop the observation, model text or private user input as soon as
         // the reducer consumes it. Scheduling only needs the type of event.
-        let trigger = Trigger::from_event(&event, &session.agent);
+        let trigger = Trigger::from_event(&event);
         let mut effect = session.advance(event);
         let background = session.route.as_ref().map(|r| r.background);
         let mut timeout_ms = deadlines.budget(host.now_ms(), trigger, &effect);

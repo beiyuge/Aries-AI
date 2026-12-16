@@ -12,9 +12,11 @@ import com.ai.phoneagent.core.automation.AutomationModel
 import com.ai.phoneagent.core.automation.TaskSnapshot
 import com.ai.phoneagent.core.automation.TaskStatus
 import com.ai.phoneagent.core.config.AgentConfiguration
-import com.ai.phoneagent.data.model.ChatContent
-import com.ai.phoneagent.data.model.ContentPart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.put
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -33,14 +35,14 @@ import org.koin.core.context.GlobalContext
 /** Real JNI, overlay, accessibility service and a separate app. Only the model is scripted. */
 @RunWith(AndroidJUnit4::class)
 class SwipeChannelDeviceTest {
-    @Test fun scrollMovesTheListWithoutTouch() = exercise("do(action=Scroll,list=1,direction=down)", "Moved by list")
+    @Test fun scrollMovesTheListWithoutTouch() = exercise("scroll", "Moved by list")
     @Test fun explicitSwipeStillUsesTouchOnAScrollableList() =
-        exercise("do(action=Swipe,start_x=500,start_y=760,end_x=500,end_y=260)", "Moved by gesture")
+        exercise("swipe", "Moved by gesture")
     @Test fun selectSecondListAndPositionWithoutModelRepairs() = exercise(null, "Right 37", pair = true)
     @Test fun pageToTheNamedSideAndRowWhenPositionIsUnavailable() =
         exercise(null, "Right 37", pair = true, pageOnly = true)
     @Test fun pageInTheSecondListWhenPositionIsUnavailable() =
-        exercise("ScrollTo(list=2,text=\"Right 37\",direction=down)", "Right 37", pair = true, pageOnly = true)
+        exercise("scroll_to", "Right 37", pair = true, pageOnly = true)
 
     private fun exercise(command: String?, expected: String, pair: Boolean = false, pageOnly: Boolean = false): Unit = runBlocking {
         val selection = InstrumentationRegistry.getArguments().getString("previewChannels")
@@ -66,24 +68,44 @@ class SwipeChannelDeviceTest {
         }
         val spec = RunSpec(
             "scroll-fixture", goal, AgentConfiguration.DEFAULT, AutomationLevel.BALANCED,
-            "", "", "script", local = false, enforceDescription = true, mirrorToChat = false,
+            "", "", "script", local = false, mirrorToChat = false,
             background = false,
         )
         var calls = 0
-        val model = AutomationModel { messages ->
-            val text = when (val content = messages.last().content) {
-                is ChatContent.Text -> content.text
-                is ChatContent.Multimodal -> content.parts.filterIsInstance<ContentPart.TextPart>().single().text
-            }
-            check(text.contains("当前应用：" + fixture + "，"))
-            if (++calls == 1) {
-                check(visible(ready))
-                check(text.contains(if (pair) "列表 2" else "列表 1"))
-                checkNotNull(command)
-            } else {
-                check(pageOnly && calls == 2 && visible(expected))
-                check(text.contains("目标文字已可见"))
-                "finish(message=found)"
+        val model = AutomationModel { request ->
+            when (++calls) {
+                1 -> {
+                    check(visible(ready))
+                    checkNotNull(command)
+                    request.fixtureTool(if (command == "swipe") "observe_image" else "read_screen")
+                }
+                2 -> {
+                    if (command == "swipe") {
+                        check(request.messages.last().jsonObject["content"] is JsonArray)
+                        request.fixtureTool("swipe") {
+                            put("start", buildJsonArray { add(500); add(760) })
+                            put("end", buildJsonArray { add(500); add(260) })
+                        }
+                    } else {
+                        val data = request.receipt().getValue("data").jsonObject
+                        check(data.string("package") == fixture)
+                        check(data.getValue("lists").jsonArray.size >= if (pair) 2 else 1)
+                        request.fixtureTool(checkNotNull(command)) {
+                            put("list", if (pair) 2 else 1)
+                            put("direction", "down")
+                            if (pair) put("text", expected)
+                        }
+                    }
+                }
+                3 -> {
+                    check(pageOnly && request.receipt().string("code") == "list_reached")
+                    request.fixtureTool("read_screen")
+                }
+                else -> {
+                    check(pageOnly && calls == 4 && visible(expected))
+                    check(expected in request.receipt().toString())
+                    request.fixtureTool("finish") { put("message", "found") }
+                }
             }
         }
         ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
@@ -142,13 +164,13 @@ class SwipeChannelDeviceTest {
                 if (pageOnly) {
                     val byRow = command == null
                     assertEquals(detail, if (byRow) TaskStatus.SUCCEEDED else TaskStatus.MODEL_REPORTED_COMPLETE, result.status)
-                    assertEquals(if (byRow) 0 else 2, calls)
+                    assertEquals(if (byRow) 0 else 4, calls)
                     assertTrue(detail, result.steps in 1..12 && actions.all { it == "\"down\"" })
                 } else {
                     assertEquals(detail, TaskStatus.SUCCEEDED, result.status)
                     if (pair) assertEquals(detail, listOf("37"), actions)
                     assertEquals(1, result.steps)
-                    assertEquals(if (pair) 0 else 1, calls)
+                    assertEquals(if (pair) 0 else 2, calls)
                 }
                 if (pair) {
                     assertTrue("left list moved", visible("Left 1"))

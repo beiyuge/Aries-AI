@@ -10,7 +10,11 @@ import java.time.LocalTime
  * An explicit, one-off alarm. Missing times stay unset until the person chooses one.
  * A supplied day is fixed when parsing, even if the confirmation crosses midnight.
  */
-class AlarmRequest private constructor(val initialTime: LocalTime?, val date: LocalDate?) {
+class AlarmRequest private constructor(
+    val initialTime: LocalTime?,
+    val date: LocalDate?,
+    internal val verifyList: Boolean = false,
+) {
     companion object {
         // Preserve an explicit clock launch or a requested background display. Bind only a
         // complete, one-off create request, never a stray time from a longer instruction.
@@ -18,6 +22,13 @@ class AlarmRequest private constructor(val initialTime: LocalTime?, val date: Lo
             if (goal.length > 128) return null
             val text = Normalizer.normalize(goal, Normalizer.Form.NFKC).filterNot(Char::isWhitespace)
             val request = text.replaceFirst(openClock, "")
+            // Bind the entire workflow, not an isolated time or the word "新建".
+            // Extra actions, modifications, negations and repeating days fail closed.
+            createAndVerify.matchEntire(request)?.let { match ->
+                val whenText = match.groupValues[1]
+                val parsed = parse("新建一个${whenText}的闹钟", today) ?: return null
+                return AlarmRequest(parsed.initialTime ?: return null, parsed.date, verifyList = true)
+            }
             return parse(request, today)?.takeIf { it.initialTime != null }
         }
 
@@ -62,7 +73,13 @@ private const val periodPart = "(?:凌晨|早上|早晨|上午|中午|下午|傍
 private const val timePhrase = "(?:今天|明天)?$periodPart?$clockPart?"
 private val whenPattern = Regex("(今天|明天)?($periodPart)?($clockPart)?")
 private val openClock = Regex(
-    "^请?(?:帮我|给我)?(?:打开|进入)(?:手机|系统)?(?:时钟|闹钟)(?:应用)?(?:后)?[,]?(?:然后|并且|并|再)?",
+    "^请?(?:帮我|给我)?(?:打开|进入)(?:(?:手机|系统)(?:自带)?的?)?(?:时钟|闹钟)(?:应用|App|APP)?(?:后)?[,]?(?:然后|并且|并|再)?",
+)
+private val createAndVerify = Regex(
+    "(?:进入闹钟(?:页面|列表|页)?,?)?(?:新建|添加|创建)(?:一个|个)?闹钟,?" +
+        "(?:时间)?(?:设置为|设为|为|定在|设置在)?((?:今天|明天)?$periodPart?$clockPart),?" +
+        "(?:重复(?:方式)?(?:设置为|设为|为)?(?:仅一次|只响一次|仅响一次|不重复)(?:\\(不重复\\))?,?)?" +
+        "保存(?:后|并|,)?(?:返回|回到)闹钟列表,?(?:再|并|并且)?(?:确认|核实)(?:该|这个)?闹钟已(?:创建|添加|保存)(?:成功)?[。!]*",
 )
 private const val clockApp = "(?:(?:用|使用|在)(?:系统|手机(?:自带的?)?)?时钟(?:应用)?(?:里|中)?)?"
 private val commandPattern = Regex(

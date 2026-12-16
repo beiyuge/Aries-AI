@@ -28,12 +28,16 @@ private fun Context.systemClockPackage(): String? = try {
 }
 
 /** A parsed goal is a hint for the clock editor, never authorization to press Save. */
-internal data class ClockGoal(val packageName: String, val occurrence: LocalDateTime) {
+internal data class ClockGoal(
+    val packageName: String,
+    val occurrence: LocalDateTime,
+    val verifyList: Boolean = false,
+) {
     companion object {
-        fun from(context: Context, goal: String, now: LocalDateTime = LocalDateTime.now()): ClockGoal? {
-            val request = AlarmRequest.forEditor(goal, now.toLocalDate()) ?: return null
+        fun from(context: Context, request: AlarmRequest?, now: LocalDateTime = LocalDateTime.now()): ClockGoal? {
+            if (request == null) return null
             val occurrence = request.nextOccurrence(request.initialTime ?: return null, now) ?: return null
-            return ClockGoal(context.systemClockPackage() ?: return null, occurrence)
+            return ClockGoal(context.systemClockPackage() ?: return null, occurrence, request.verifyList)
         }
     }
 

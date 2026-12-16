@@ -2,25 +2,35 @@ package com.ai.phoneagent.automation
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import com.ai.phoneagent.R
 import com.ai.phoneagent.PhoneAgentAccessibilityService
+import com.ai.phoneagent.R
 import com.ai.phoneagent.core.automation.AutomationModel
+import com.ai.phoneagent.core.automation.AutomationRequest
+import com.ai.phoneagent.core.automation.AutomationRequestFailure
 import com.ai.phoneagent.core.automation.ListPlan
+import com.ai.phoneagent.core.automation.ReasoningEffort
 import com.ai.phoneagent.core.automation.ScreenMode
 import com.ai.phoneagent.core.automation.ScrollDirection
 import com.ai.phoneagent.core.automation.SwipePlan
-import kotlinx.serialization.json.Json
 import com.ai.phoneagent.core.automation.TaskSnapshot
 import com.ai.phoneagent.core.automation.TaskStatus
 import com.ai.phoneagent.core.config.AgentConfiguration
-import com.ai.phoneagent.data.model.ChatContent
+import java.io.IOException
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.long
 import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -28,389 +38,793 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
+/** Real JNI session and Android host. Only the model and physical device are scripted. */
 @RunWith(AndroidJUnit4::class)
 class AndroidTaskHostDeviceTest {
     private val strings = InstrumentationRegistry.getInstrumentation().targetContext.resources
 
     private class Device : TaskDevice {
-        var reads = 0
-        var captures = 0
-        var sent = 0
+        val observations = mutableListOf<Boolean>()
+        val actions = mutableListOf<JsonObject>()
+        val resolved = mutableListOf<String>()
+        val reads get() = observations.size
+        val captures get() = observations.count { it }
+        var images = 0
+        var ready = true
         var closed = false
-        var result = "DISPATCHED"
-        var dispatchFailure: Exception? = null
         var surface: Boolean? = null
+        var revision = 0
+        var advanceOnDispatch = true
+        var packageName = "example.fixture"
+        var protectedPage = false
+        var result = "DISPATCHED"
+        var failure: Exception? = null
+        var lists: (() -> JsonArray)? = null
+        private var lastKey = ""
+
         override suspend fun prepare(background: Boolean): Boolean {
-            check(surface == null || surface == background)
+            check(surface == null)
             surface = background
-            return true
+            return ready
         }
-        override fun resolve(target: String) = ""
-        override suspend fun observe(image: Boolean) = buildJsonObject {
-            reads++
-            if (image) captures++
-            put("type", "observed")
-            put("observation", buildJsonObject {
-                put("package", "example.fixture")
-                put("text", "private-page-text")
-                put("key", "frame-$sent")
-                put("width", 1080)
-                put("height", 2400)
-                put("hasImage", image)
-                put("targets", buildJsonObject {
-                    put("1", "详情")
-                    put("2", "提交")
+
+        override fun resolve(target: String): String {
+            resolved += target
+            return when (target) {
+                "地图", "example.maps" -> "example.maps"
+                else -> ""
+            }
+        }
+
+        override suspend fun observe(image: Boolean): JsonObject {
+            check(surface != null && !closed)
+            observations += image
+            val content = "frame-$revision"
+            lastKey = "$content-$image"
+            return buildJsonObject {
+                put("type", "observed")
+                put("observation", buildJsonObject {
+                    put("package", packageName)
+                    put("text", "private-page-text")
+                    put("protected", protectedPage)
+                    put("key", lastKey)
+                    put("contentKey", content)
+                    put("width", 1080)
+                    put("height", 2400)
+                    put("hasImage", image)
+                    put("targets", buildJsonObject {
+                        put("1", "详情")
+                        put("2", "提交")
+                    })
+                    lists?.invoke()?.let { put("lists", it) }
                 })
-            })
+            }
         }
+
         override suspend fun dispatch(effect: JsonObject): JsonObject {
-            assertEquals("frame-$sent", effect.string("key"))
-            assertEquals("tap", effect.getValue("action").jsonObject.string("name"))
-            sent++
-            dispatchFailure?.let { throw it }
-            return buildJsonObject { put("type", "executed"); put("result", result) }
+            check(surface != null && !closed)
+            assertEquals(lastKey, effect.string("key"))
+            actions += effect
+            failure?.let { throw it }
+            val action = effect.getValue("action").jsonObject
+            if (result == "DISPATCHED") {
+                if (advanceOnDispatch) revision++
+                if (action.string("name") == "launch") {
+                    packageName = action.getValue("fields").jsonObject.string("package")
+                }
+            }
+            return dispatchEvent(result)
         }
-        override fun image() = PhoneAgentAccessibilityService.ScreenshotData(10, 10, "Zml4dHVyZQ==")
+
+        override fun image(): PhoneAgentAccessibilityService.ScreenshotData {
+            check(observations.last() && !closed)
+            images++
+            return PhoneAgentAccessibilityService.ScreenshotData(10, 10, "Zml4dHVyZQ==")
+        }
+
         override fun close() { closed = true }
     }
 
-    private fun spec(mode: ScreenMode, idle: Long = 180_000L, level: AutomationLevel = AutomationLevel.BALANCED) = RunSpec(
-        "jni-fixture", "测试任务", AgentConfiguration(
-            screenMode = mode, idleTimeoutMs = idle,
-        ), level, "", "", "offline-script", false, false, false, background = mode == ScreenMode.VIRTUAL,
-    )
-    private val initial = TaskSnapshot("jni-fixture", "测试任务", 1L)
+    private class Turn(val request: AutomationRequest, val number: Int) {
+        val tools = request.tools.map { it.jsonObject.getValue("function").jsonObject.string("name") }
+        val messages = request.messages.map { it.jsonObject }
+        val hasImage = messages.last()["content"] is JsonArray
 
-    @Test fun fullRunsTheSameSubmitButtonWithoutAConsentEvent(): Unit = runBlocking {
-        val device = Device()
-        var decisions = 0
-        val spec = spec(ScreenMode.ACCESSIBILITY, level = AutomationLevel.FULL)
-        val model = AutomationModel {
-            if (++decisions == 1) "do(action=Tap,id=2)" else "finish(message=提交完成)"
-        }
-        val result = withTimeout(30_000) {
-            AndroidTaskHost(strings, spec, device, model, Channel(4)).run(initial.copy(level = "FULL")) {
-                assertEquals(it.message, 0L, it.promptId)
-                assertEquals(TaskStatus.RUNNING, it.status)
+        init {
+            assertEquals("system", messages.first().string("role"))
+            assertEquals(tools.size, tools.distinct().size)
+            val ids = mutableSetOf<String>()
+            for ((index, message) in messages.withIndex()) {
+                when (message.string("role")) {
+                    "assistant" -> {
+                        val call = message.getValue("tool_calls").jsonArray.single().jsonObject
+                        assertEquals("function", call.string("type"))
+                        assertTrue(ids.add(call.string("id")))
+                        val next = messages[index + 1]
+                        assertEquals("tool", next.string("role"))
+                        assertEquals(call.string("id"), next.string("tool_call_id"))
+                    }
+                    "tool" -> assertEquals("assistant", messages[index - 1].string("role"))
+                }
             }
         }
-        assertEquals(1, device.sent)
-        assertEquals(2, decisions)
-        assertEquals(TaskStatus.MODEL_REPORTED_COMPLETE, result.status)
+
+        fun receipt(code: String, ok: Boolean = true): JsonObject {
+            val message = messages.last { it.string("role") == "tool" }
+            val result = Json.parseToJsonElement(message.string("content")).jsonObject
+            assertEquals(code, result.string("code"))
+            assertEquals(ok, result.getValue("ok").jsonPrimitive.boolean)
+            return result
+        }
+
+        fun call(name: String, args: String = "{}", id: String = "call-$number"): JsonObject {
+            assertTrue("Missing tool $name in $tools", name in tools)
+            return buildJsonObject {
+                put("role", "assistant")
+                put("tool_calls", buildJsonArray {
+                    add(buildJsonObject {
+                        put("id", id)
+                        put("type", "function")
+                        put("function", buildJsonObject {
+                            put("name", name)
+                            put("arguments", args)
+                        })
+                    })
+                })
+            }
+        }
+
+        fun finish() = call("finish", """{"message":"已核对"}""")
+        fun tap(id: Int = 1) = call("tap", """{"id":$id}""")
     }
 
-    @Test fun allDriversUseTheRealRustSessionAndKeepTheSameRunAcrossPrompts(): Unit = runBlocking {
+    private fun spec(
+        mode: ScreenMode = ScreenMode.ACCESSIBILITY,
+        level: AutomationLevel = AutomationLevel.BALANCED,
+        goal: String = "测试任务",
+        background: Boolean? = mode == ScreenMode.VIRTUAL,
+        idle: Long = 180_000L,
+        effort: ReasoningEffort = ReasoningEffort.DEFAULT,
+    ) = RunSpec(
+        "jni-fixture", goal, AgentConfiguration(screenMode = mode, idleTimeoutMs = idle),
+        level, "", "", "offline-script", false, false, background = background, reasoningEffort = effort,
+    )
+
+    private suspend fun task(
+        device: Device,
+        run: RunSpec = spec(),
+        controls: Channel<ControlEvent> = Channel(4),
+        notices: () -> List<Int> = { emptyList() },
+        onFrame: suspend (TaskSnapshot) -> Unit = { assertEquals(TaskStatus.RUNNING, it.status) },
+        respond: suspend Turn.() -> JsonObject,
+    ): TaskSnapshot = withTimeout(15_000) {
+        var number = 0
+        val model = AutomationModel { Turn(it, ++number).respond() }
+        val initial = TaskSnapshot(run.runId, run.goal, 1L, sequence = 7L, level = run.level.name)
+        var sequence = initial.sequence
+        val terminal = device.use {
+            AndroidTaskHost(strings, run, it, model, controls, notices).run(initial) { frame ->
+                assertFalse(device.closed)
+                assertEquals(run.runId, frame.runId)
+                assertEquals(++sequence, frame.sequence)
+                assertEquals(frame.status in setOf(TaskStatus.WAITING_CONFIRM, TaskStatus.WAITING_INPUT,
+                    TaskStatus.VERIFY, TaskStatus.TAKE_OVER), frame.promptId > 0)
+                onFrame(frame)
+            }
+        }
+        assertTrue(device.closed)
+        assertEquals(sequence + 1, terminal.sequence)
+        assertEquals(run.runId, terminal.runId)
+        assertTrue(terminal.status.isTerminal)
+        assertFalse(terminal.log.contains("private-"))
+        assertFalse(terminal.log.contains("Zml4dHVyZQ"))
+        terminal
+    }
+
+    @Test fun allDriversKeepOneSessionAndPairToolResultsAcrossUserPrompts(): Unit = runBlocking {
         for (mode in ScreenMode.entries) {
-            val controls = Channel<ControlEvent>(4)
             val device = Device()
-            var calls = 0
-            val model = AutomationModel { messages ->
-                val content = messages.last().content
-                when (++calls) {
-                    1 -> "do(action=note,text=private-note)"
-                    2 -> "do(action=interact,message=日期)"
+            val controls = Channel<ControlEvent>(4)
+            val prompts = mutableListOf<TaskStatus>()
+            val terminal = task(device, spec(mode), controls, onFrame = { frame ->
+                if (frame.promptId != 0L) prompts += frame.status
+                when (frame.status) {
+                    TaskStatus.WAITING_INPUT -> {
+                        controls.send(ControlEvent("accept", "old-answer", frame.promptId - 1))
+                        controls.send(ControlEvent("accept", "private-answer", frame.promptId))
+                    }
+                    TaskStatus.WAITING_CONFIRM -> controls.send(ControlEvent("accept", token = frame.promptId))
+                    else -> assertEquals(TaskStatus.RUNNING, frame.status)
+                }
+            }) {
+                assertFalse(hasImage)
+                assertFalse("select_display" in tools)
+                when (number) {
+                    1 -> {
+                        assertFalse(request.messages.toString().contains("private-page-text"))
+                        call("note", """{"text":"private-note"}""")
+                    }
+                    2 -> {
+                        receipt("noted")
+                        call("interact", """{"message":"日期"}""")
+                    }
                     3 -> {
-                        assertTrue(content.toString().contains("private-answer"))
-                        "do(action=call_api,name=unregistered)"
+                        val data = receipt("answered").getValue("data").jsonObject
+                        assertEquals("private-answer", data.string("answer"))
+                        call("tap", """{"id":"not-an-integer"}""")
                     }
                     4 -> {
-                        assertTrue(content.toString().contains("未注册"))
-                        "do(action=observe_image)"
+                        receipt("invalid_arguments", false)
+                        assertFalse(request.messages.toString().contains("private-answer"))
+                        call("read_screen")
                     }
                     5 -> {
-                        assertTrue(content is ChatContent.Multimodal)
-                        "do(action=Tap,id=2)"
+                        val data = receipt("screen").getValue("data").jsonObject
+                        assertEquals("private-page-text", data.string("text"))
+                        assertEquals(2, data.getValue("elements").jsonArray.size)
+                        tap(2)
                     }
-                    6 -> "finish(message=测试完成)"
+                    6 -> {
+                        receipt("dispatched")
+                        assertFalse(request.messages.toString().contains("private-page-text"))
+                        call("read_screen")
+                    }
+                    7 -> { receipt("screen"); finish() }
                     else -> error("unexpected model request")
                 }
             }
-            val frames = mutableListOf<TaskSnapshot>()
-            val terminal = withTimeout(30_000) {
-                device.use {
-                    AndroidTaskHost(strings, spec(mode), it, model, controls).run(initial) { frame ->
-                        frames += frame
-                        assertFalse(device.closed)
-                        when (frame.status) {
-                            TaskStatus.WAITING_INPUT -> {
-                                controls.trySend(ControlEvent("accept", "old", frame.promptId - 1))
-                                controls.trySend(ControlEvent("accept", "private-answer", frame.promptId))
-                            }
-                            TaskStatus.WAITING_CONFIRM -> controls.trySend(ControlEvent("accept", token = frame.promptId))
-                            else -> Unit
-                        }
-                    }
-                }
-            }
-            assertTrue(device.closed)
+            assertEquals(listOf(TaskStatus.WAITING_INPUT, TaskStatus.WAITING_CONFIRM), prompts)
             assertEquals(TaskStatus.MODEL_REPORTED_COMPLETE, terminal.status)
             assertEquals(1, terminal.steps)
-            assertEquals(1, device.sent)
-            assertEquals(6, calls)
-            assertTrue(frames.all { it.runId == initial.runId })
-            assertTrue(frames.zipWithNext().all { (a, b) -> b.sequence > a.sequence })
-            assertFalse(terminal.log.contains("private-"))
-            assertFalse(terminal.log.contains("Zml4dHVyZQ"))
+            assertEquals("tap", device.actions.single().getValue("action").jsonObject.string("name"))
+            assertEquals(mode == ScreenMode.VIRTUAL, device.captures > 0)
+            assertEquals(0, device.images)
+            assertTrue(terminal.log.contains(strings.getString(R.string.automation_engine_log_tool_error)))
+        }
+    }
+
+    @Test fun fullSkipsConsentButRequiresVisibleElementsAndFreshCompletionEvidence(): Unit = runBlocking {
+        val device = Device()
+        val result = task(device, spec(level = AutomationLevel.FULL)) {
+            when (number) {
+                1 -> tap(2)
+                2 -> { receipt("read_required", false); call("find_element", """{"query":"提交"}""") }
+                3 -> {
+                    val matches = receipt("matches").getValue("data").jsonObject.getValue("matches").jsonArray
+                    assertEquals(2, matches.single().jsonObject.getValue("id").jsonPrimitive.int)
+                    tap(1)
+                }
+                4 -> { receipt("read_required", false); tap(2) }
+                5 -> { receipt("dispatched"); finish() }
+                6 -> { receipt("not_verified", false); call("read_screen") }
+                7 -> { receipt("screen"); finish() }
+                else -> error("unexpected model request")
+            }
+        }
+        assertEquals(TaskStatus.MODEL_REPORTED_COMPLETE, result.status)
+        assertEquals(1, device.actions.size)
+        assertEquals(1, result.steps)
+        assertEquals(0, device.captures)
+    }
+
+    @Test fun onlyExplicitImageToolExposesOneFrameAndAuthorizesCoordinates(): Unit = runBlocking {
+        for (mode in listOf(ScreenMode.ACCESSIBILITY, ScreenMode.VIRTUAL)) {
+            val device = Device()
+            val result = task(device, spec(mode, AutomationLevel.FULL)) {
+                val point = """{"element":[500,500]}"""
+                assertEquals(number == 3 || number == 6, hasImage)
+                assertEquals(hasImage, request.messages.toString().contains("Zml4dHVyZQ=="))
+                when (number) {
+                    1 -> call("tap", point)
+                    2 -> { receipt("image_required", false); call("observe_image") }
+                    3 -> {
+                        receipt("image")
+                        assertEquals("user", messages.last().string("role"))
+                        val image = messages.last().getValue("content").jsonArray.first().jsonObject
+                        assertEquals("data:image/jpeg;base64,Zml4dHVyZQ==", image.getValue("image_url").jsonObject.string("url"))
+                        // The isolated display binds the same local frame during read_screen.
+                        // That frame must not keep the previous image authorization alive.
+                        call("read_screen")
+                    }
+                    4 -> { receipt("screen"); call("tap", point) }
+                    5 -> { receipt("image_required", false); call("observe_image") }
+                    6 -> { receipt("image"); call("tap", point) }
+                    7 -> { receipt("dispatched"); call("tap", point) }
+                    8 -> { receipt("image_required", false); call("read_screen") }
+                    9 -> { receipt("screen"); finish() }
+                    else -> error("unexpected model request")
+                }
+            }
+            assertEquals(TaskStatus.MODEL_REPORTED_COMPLETE, result.status)
+            assertEquals(2, device.images)
+            assertEquals(mode == ScreenMode.VIRTUAL, device.captures > 2)
+            val point = device.actions.single().getValue("point").jsonObject
+            assertEquals(540, point.getValue("x").jsonPrimitive.int)
+            assertEquals(1200, point.getValue("y").jsonPrimitive.int)
         }
     }
 
     @Test fun approvedQueryOnlyReturnsMetadataFromTheRecheckedVirtualPage(): Unit = runBlocking {
         val device = Device()
         val controls = Channel<ControlEvent>(4)
-        var calls = 0
-        val task = withTimeout(15_000) {
-            AndroidTaskHost(strings, spec(ScreenMode.VIRTUAL), device, AutomationModel { messages ->
-                if (++calls == 1) "do(action=call_api,name=get_page_info)" else {
-                    assertTrue(messages.last().content.toString().contains("get_page_info 返回：example.fixture"))
-                    "finish(message=done)"
+        val result = task(device, spec(ScreenMode.VIRTUAL), controls, onFrame = { frame ->
+            if (frame.status == TaskStatus.WAITING_CONFIRM) {
+                assertTrue(frame.message.contains("example.fixture"))
+                controls.send(ControlEvent("accept", token = frame.promptId))
+            }
+        }) {
+            assertFalse(hasImage)
+            when (number) {
+                1 -> call("get_page_info")
+                2 -> {
+                    val data = receipt("metadata").getValue("data").jsonObject
+                    assertEquals(setOf("package", "width", "height", "elements"), data.keys)
+                    assertEquals("example.fixture", data.string("package"))
+                    assertEquals(2, device.captures)
+                    call("read_screen")
                 }
-            }, controls).run(initial) { frame ->
-                if (frame.status == TaskStatus.WAITING_CONFIRM) {
-                    assertTrue(frame.message.contains("example.fixture"))
-                    controls.send(ControlEvent("accept", token = frame.promptId))
-                }
-            }
-        }
-        assertEquals(TaskStatus.MODEL_REPORTED_COMPLETE, task.status)
-        assertEquals(2, device.captures)
-        assertEquals(2, calls)
-        assertEquals(0, device.sent)
-        assertEquals(0, task.steps)
-    }
-
-    @Test fun unknownOutcomeReadsBeforeVerificationAndNeverResubmits(): Unit = runBlocking {
-        val device = Device().also { it.result = "OUTCOME_UNKNOWN" }
-        val controls = Channel<ControlEvent>(4)
-        val task = withTimeout(10_000) {
-            AndroidTaskHost(strings, spec(ScreenMode.ACCESSIBILITY), device, AutomationModel { "do(action=Tap,id=1)" }, controls)
-                .run(initial) {
-                    if (it.status == TaskStatus.VERIFY) {
-                        assertEquals(2, device.reads)
-                        controls.trySend(ControlEvent("reject", token = it.promptId))
-                    }
-                }
-        }
-        assertEquals(TaskStatus.CANCELLED, task.status)
-        assertEquals(1, device.sent)
-    }
-
-    @Test fun recoverableRefusalReplansWithoutSpendingAnInputStep(): Unit = runBlocking {
-        val device = Device().also { it.result = "FOCUS_REQUIRED" }
-        var calls = 0
-        val model = AutomationModel { messages ->
-            if (++calls == 1) "do(action=Tap,id=1)" else {
-                assertTrue(messages.last().content.toString().contains("输入框未正确聚焦"))
-                "finish(message=已检查)"
-            }
-        }
-        val task = withTimeout(10_000) {
-            AndroidTaskHost(strings, spec(ScreenMode.ACCESSIBILITY), device, model, Channel(4)).run(initial) {}
-        }
-        assertEquals(2, calls)
-        assertEquals(2, device.reads)
-        assertEquals(0, task.steps)
-        assertTrue(task.log.contains(strings.getString(R.string.automation_engine_log_repair)))
-        assertFalse(task.log.contains("private-page-text"))
-    }
-
-    @Test fun exceptionAfterDispatchRequiresVerificationButPermissionDenialStops(): Unit = runBlocking {
-        for (failure in listOf(java.io.IOException("private-transport-detail"), SecurityException("private-permission"))) {
-            val device = Device().also { it.dispatchFailure = failure }
-            val controls = Channel<ControlEvent>(4)
-            var verified = false
-            val result = withTimeout(10_000) {
-                AndroidTaskHost(strings, spec(ScreenMode.ACCESSIBILITY), device, AutomationModel { "do(action=Tap,id=1)" }, controls)
-                    .run(initial) { frame ->
-                        if (frame.status == TaskStatus.VERIFY) {
-                            verified = true
-                            controls.send(ControlEvent("reject", token = frame.promptId))
-                        }
-                    }
-            }
-            assertEquals(failure is java.io.IOException, verified)
-            assertEquals(if (verified) TaskStatus.CANCELLED else TaskStatus.FAILED, result.status)
-            assertEquals(1, device.sent)
-            assertFalse((result.log + result.message).contains("private-"))
-        }
-    }
-
-    @Test fun pauseCancelsAnInFlightModelAndResumeUsesANewObservation(): Unit = runBlocking {
-        val controls = Channel<ControlEvent>(4)
-        val device = Device()
-        var cancelled = false
-        var calls = 0
-        val model = AutomationModel {
-            if (++calls == 1) {
-                try {
-                    controls.send(ControlEvent("pause"))
-                    awaitCancellation()
-                } finally {
-                    cancelled = true
-                }
-            }
-            "finish(message=done)"
-        }
-        val task = withTimeout(10_000) {
-            AndroidTaskHost(strings, spec(ScreenMode.ACCESSIBILITY), device, model, controls).run(initial) {
-                if (it.status == TaskStatus.PAUSED) {
-                    assertTrue(cancelled)
-                    controls.trySend(ControlEvent("resume"))
-                }
-            }
-        }
-        assertEquals(2, device.reads)
-        assertEquals(TaskStatus.MODEL_REPORTED_COMPLETE, task.status)
-    }
-
-    @Test fun waitRespectsIdleDeadline(): Unit = runBlocking {
-        val task = withTimeout(5000) {
-            AndroidTaskHost(strings, spec(ScreenMode.ACCESSIBILITY, 400), Device(),
-                AutomationModel { "do(action=wait,duration=60s)" }, Channel(4)).run(initial) {}
-        }
-        assertEquals(TaskStatus.STOP, task.status)
-    }
-
-    @Test fun rustPlansAPixelSwipeAndAcceptsAConfirmedScrollWithAnUnchangedTree(): Unit = runBlocking {
-        val base = Device()
-        var count = 0
-        val device = object : TaskDevice by base {
-            override suspend fun dispatch(effect: JsonObject): JsonObject {
-                val swipe = Json.decodeFromJsonElement(SwipePlan.serializer(), effect.getValue("swipe"))
-                assertEquals(SwipePlan(540,1824,540,624,400,ScrollDirection.DOWN), swipe)
-                count++
-                return dispatchEvent("SCROLLED")
-            }
-        }
-        var calls = 0
-        val model = AutomationModel {
-            if (++calls <= 2) "do(action=Scroll,direction=down)" else "finish(message=done)"
-        }
-        val result = withTimeout(10_000) {
-            AndroidTaskHost(strings,spec(ScreenMode.ACCESSIBILITY),device,model,Channel(4)).run(initial) {
-                assertEquals(TaskStatus.RUNNING, it.status)
+                3 -> { receipt("screen"); finish() }
+                else -> error("unexpected model request")
             }
         }
         assertEquals(TaskStatus.MODEL_REPORTED_COMPLETE, result.status)
-        assertEquals(2, count)
+        assertEquals(0, device.images)
+        assertEquals(0, result.steps)
+        assertTrue(device.actions.isEmpty())
+    }
+
+    @Test fun approvalIsInvalidatedIfThePageChangesBeforeDispatch(): Unit = runBlocking {
+        val device = Device()
+        val controls = Channel<ControlEvent>(4)
+        val result = task(device, controls = controls, onFrame = { frame ->
+            if (frame.status == TaskStatus.WAITING_CONFIRM) {
+                device.revision++
+                controls.send(ControlEvent("accept", token = frame.promptId))
+            }
+        }) {
+            when (number) {
+                1 -> call("read_screen")
+                2 -> tap(2)
+                3 -> { receipt("stale", false); call("read_screen") }
+                4 -> { receipt("screen"); finish() }
+                else -> error("unexpected model request")
+            }
+        }
+        assertEquals(TaskStatus.MODEL_REPORTED_COMPLETE, result.status)
+        assertTrue(device.actions.isEmpty())
+        assertEquals(0, result.steps)
+    }
+
+    @Test fun unknownOutcomeIsObservedAndVerifiedButNeverReplayed(): Unit = runBlocking {
+        val device = Device().apply { result = "OUTCOME_UNKNOWN" }
+        val controls = Channel<ControlEvent>(4)
+        val result = task(device, controls = controls, onFrame = { frame ->
+            if (frame.status == TaskStatus.VERIFY) {
+                assertEquals(3, device.reads)
+                controls.send(ControlEvent("accept", token = frame.promptId))
+            }
+        }) {
+            when (number) {
+                1 -> call("read_screen")
+                2 -> tap()
+                3 -> { receipt("verified_by_user"); call("read_screen") }
+                4 -> tap()
+                5 -> { receipt("replay_blocked", false); call("read_screen") }
+                6 -> finish()
+                else -> error("unexpected model request")
+            }
+        }
+        assertEquals(TaskStatus.MODEL_REPORTED_COMPLETE, result.status)
+        assertEquals(1, device.actions.size)
+        assertEquals(1, result.steps)
+    }
+
+    @Test fun unchangedPageCannotBeReportedCompleteOrTappedRepeatedly(): Unit = runBlocking {
+        val device = Device().apply { advanceOnDispatch = false }
+        val result = task(device) {
+            when (number) {
+                1 -> call("read_screen")
+                2 -> tap()
+                3 -> { receipt("unchanged", false); call("read_screen") }
+                4 -> finish()
+                5 -> { receipt("not_verified", false); tap() }
+                6 -> {
+                    receipt("replay_blocked", false)
+                    device.advanceOnDispatch = true
+                    call("back")
+                }
+                7 -> { receipt("dispatched"); call("read_screen") }
+                8 -> finish()
+                else -> error("unexpected model request")
+            }
+        }
+        assertEquals(TaskStatus.MODEL_REPORTED_COMPLETE, result.status)
+        assertEquals(listOf("tap", "back"), device.actions.map { it.getValue("action").jsonObject.string("name") })
         assertEquals(2, result.steps)
-        assertEquals(3, base.reads)
+    }
+
+    @Test fun recoverableRefusalNeedsFreshEvidenceAndDoesNotSpendAnInputStep(): Unit = runBlocking {
+        val device = Device().apply { result = "FOCUS_REQUIRED" }
+        val result = task(device) {
+            when (number) {
+                1 -> call("read_screen")
+                2 -> tap()
+                3 -> {
+                    receipt("focus_required", false)
+                    assertEquals(3, device.reads)
+                    device.result = "DISPATCHED"
+                    finish()
+                }
+                4 -> { receipt("not_verified", false); call("read_screen") }
+                5 -> tap()
+                6 -> { receipt("dispatched"); call("read_screen") }
+                7 -> finish()
+                else -> error("unexpected model request")
+            }
+        }
+        assertEquals(TaskStatus.MODEL_REPORTED_COMPLETE, result.status)
+        assertEquals(2, device.actions.size)
+        assertEquals(1, result.steps)
+    }
+
+    @Test fun transportFailureRequiresVerificationButPermissionDenialStopsImmediately(): Unit = runBlocking {
+        for (failure in listOf(IOException("private-transport"), SecurityException("private-permission"))) {
+            val device = Device().also { it.failure = failure }
+            val controls = Channel<ControlEvent>(4)
+            var verified = false
+            val result = task(device, controls = controls, onFrame = { frame ->
+                if (frame.status == TaskStatus.VERIFY) {
+                    verified = true
+                    assertEquals(3, device.reads)
+                    controls.send(ControlEvent("reject", token = frame.promptId))
+                }
+            }) {
+                when (number) {
+                    1 -> call("read_screen")
+                    2 -> tap()
+                    else -> error("unexpected request after dispatch failure")
+                }
+            }
+            assertEquals(failure is IOException, verified)
+            assertEquals(if (verified) TaskStatus.CANCELLED else TaskStatus.FAILED, result.status)
+            assertEquals(if (verified) 1 else 0, result.steps)
+            assertEquals(1, device.actions.size)
+            assertFalse(result.message.contains("private-"))
+        }
+    }
+
+    @Test fun evenFullNeverExposesProtectedScreensToTheModel(): Unit = runBlocking {
+        val device = Device().apply { protectedPage = true }
+        val controls = Channel<ControlEvent>(4)
+        val result = task(device, spec(ScreenMode.VIRTUAL, AutomationLevel.FULL), controls, onFrame = { frame ->
+            if (frame.status == TaskStatus.TAKE_OVER) {
+                controls.send(ControlEvent("reject", token = frame.promptId))
+            }
+        }) { error("protected page reached model") }
+        assertEquals(TaskStatus.CANCELLED, result.status)
+        assertEquals(0, device.captures)
+        assertTrue(device.actions.isEmpty())
+    }
+
+    @Test fun pauseCancelsPendingModelWorkAndResumeReobservesBeforeContinuing(): Unit = runBlocking {
+        val device = Device()
+        val controls = Channel<ControlEvent>(4)
+        var cancelled = false
+        val result = task(device, controls = controls, onFrame = { frame ->
+            if (frame.status == TaskStatus.PAUSED) {
+                assertTrue(cancelled)
+                controls.send(ControlEvent("resume"))
+            }
+        }) {
+            when (number) {
+                1 -> call("read_screen")
+                2 -> {
+                    receipt("screen")
+                    try {
+                        controls.send(ControlEvent("pause"))
+                        awaitCancellation()
+                    } finally {
+                        cancelled = true
+                    }
+                }
+                3 -> {
+                    assertEquals(3, device.reads)
+                    tap()
+                }
+                4 -> { receipt("read_required", false); call("read_screen") }
+                5 -> { receipt("screen"); finish() }
+                else -> error("unexpected model request")
+            }
+        }
+        assertEquals(TaskStatus.MODEL_REPORTED_COMPLETE, result.status)
+        assertEquals(4, device.reads)
+        assertTrue(device.actions.isEmpty())
+    }
+
+    @Test fun cancelStopsInFlightModelWithoutRetryOrDispatch(): Unit = runBlocking {
+        val device = Device()
+        val controls = Channel<ControlEvent>(4)
+        var cancelled = false
+        val result = task(device, controls = controls) {
+            assertEquals(1, number)
+            try {
+                controls.send(ControlEvent("cancel"))
+                awaitCancellation()
+            } finally {
+                cancelled = true
+            }
+        }
+        assertTrue(cancelled)
+        assertEquals(TaskStatus.CANCELLED, result.status)
+        assertTrue(device.actions.isEmpty())
+    }
+
+    @Test fun retryableRequestFailureReusesTheReceiptWithoutRepeatingTheAction(): Unit = runBlocking {
+        val device = Device()
+        var failedRequest: AutomationRequest? = null
+        val notice = R.string.automation_reasoning_unsupported
+        val result = task(device, spec(effort = ReasoningEffort.HIGH), notices = { listOf(notice) }) {
+            when (number) {
+                1 -> call("read_screen")
+                2 -> tap()
+                3 -> {
+                    receipt("dispatched")
+                    failedRequest = request
+                    throw AutomationRequestFailure(true, 1, "private-transport")
+                }
+                4 -> {
+                    assertEquals(failedRequest, request)
+                    call("read_screen")
+                }
+                5 -> finish()
+                else -> error("unexpected model request")
+            }
+        }
+        assertEquals(TaskStatus.MODEL_REPORTED_COMPLETE, result.status)
+        assertEquals(1, device.actions.size)
+        assertTrue(result.log.contains(strings.getString(R.string.automation_engine_log_retry)))
+        assertEquals(1, result.log.lines().count { it == strings.getString(notice) })
+    }
+
+    @Test fun reusedCallIdAndParallelCallsAreRejectedBeforeAnyInput(): Unit = runBlocking {
+        for (parallel in listOf(false, true)) {
+            val device = Device()
+            val result = task(device) {
+                when (number) {
+                    1 -> call("read_screen")
+                    2 -> if (parallel) {
+                        val first = tap().getValue("tool_calls").jsonArray.single()
+                        val second = call("back", id = "second").getValue("tool_calls").jsonArray.single()
+                        buildJsonObject { put("tool_calls", JsonArray(listOf(first, second))) }
+                    } else {
+                        call("tap", """{"id":1}""", id = "call-1")
+                    }
+                    else -> error("invalid protocol must not be retried")
+                }
+            }
+            assertEquals(TaskStatus.FAILED, result.status)
+            assertTrue(device.actions.isEmpty())
+        }
+    }
+
+    @Test fun repeatedInvalidToolArgumentsStopWithoutPhysicalInputOrTimeout(): Unit = runBlocking {
+        val device = Device()
+        var requests = 0
+        val result = task(device) {
+            if (number > 1) receipt("invalid_arguments", false)
+            assertTrue(++requests <= 4)
+            call("tap", """{"id":-1}""")
+        }
+        assertEquals(TaskStatus.STOP, result.status)
+        assertEquals(4, requests)
+        assertEquals(0, result.steps)
+        assertTrue(device.actions.isEmpty())
+    }
+
+    @Test fun waitRespectsIdleDeadline(): Unit = runBlocking {
+        val result = withTimeout(5_000) {
+            task(Device(), spec(idle = 400)) {
+                assertEquals(1, number)
+                call("wait", """{"duration_ms":60000}""")
+            }
+        }
+        assertEquals(TaskStatus.TIMEOUT, result.status)
+        assertEquals(1, result.steps)
+    }
+
+    @Test fun reasoningBudgetIsIndependentOfIdleDeadlineAndBoundsNativeRequests() {
+        for ((effort, expected) in mapOf(
+            ReasoningEffort.DEFAULT to 45_000L,
+            ReasoningEffort.NONE to 45_000L,
+            ReasoningEffort.LOW to 60_000L,
+            ReasoningEffort.MEDIUM to 90_000L,
+            ReasoningEffort.HIGH to 150_000L,
+        )) {
+            val config = spec(background = null, effort = effort).configJson()
+            assertEquals(expected, config.getValue("modelTimeoutMs").jsonPrimitive.long)
+            assertEquals(180_000L, config.getValue("idleTimeoutMs").jsonPrimitive.long)
+            val terminal = NativeAgent.run(config.toString(), NativePort { payload ->
+                val turn = Json.parseToJsonElement(payload).jsonObject
+                assertEquals("request", turn.getValue("effect").jsonObject.string("type"))
+                assertEquals(expected, turn.getValue("timeoutMs").jsonPrimitive.long)
+                buildJsonObject {
+                    put("runId", turn.getValue("runId"))
+                    put("sequence", turn.getValue("sequence"))
+                    put("event", signal("cancel"))
+                }.toString()
+            })
+            assertEquals("CANCELLED", Json.parseToJsonElement(checkNotNull(terminal)).jsonObject.string("status"))
+        }
+    }
+
+    @Test fun confirmedScrollCanProgressDespiteUnchangedTree(): Unit = runBlocking {
+        val device = Device().apply { result = "SCROLLED" }
+        val result = task(device) {
+            when (number) {
+                1 -> call("read_screen")
+                2 -> call("scroll", """{"direction":"down"}""")
+                3 -> { receipt("scrolled"); call("read_screen") }
+                4 -> call("scroll", """{"direction":"down"}""")
+                5 -> { receipt("scrolled"); call("read_screen") }
+                6 -> finish()
+                else -> error("unexpected model request")
+            }
+        }
+        assertEquals(TaskStatus.MODEL_REPORTED_COMPLETE, result.status)
+        assertEquals(2, result.steps)
+        assertEquals(2, device.actions.size)
+        for (effect in device.actions) {
+            val swipe = Json.decodeFromJsonElement(SwipePlan.serializer(), effect.getValue("swipe"))
+            assertEquals(SwipePlan(540, 1824, 540, 624, 400, ScrollDirection.DOWN), swipe)
+        }
+        assertEquals(0, device.captures)
     }
 
     @Test fun nativeListAnimationConsumesNoExtraActionOrModelTurn(): Unit = runBlocking {
-        val base = Device()
-        var count = 0
-        val device = object : TaskDevice by base {
-            override suspend fun observe(image: Boolean): JsonObject {
-                val row = listOf(1, 7, 19, 37)[base.reads++]
-                return Json.parseToJsonElement("""
-                    {"type":"observed","observation":{
-                        "package":"example.fixture","key":"frame-$row","width":1080,"height":2400,
-                        "lists":[
-                            {"key":"left","visible":[{"row":37}]},
-                            {"key":"right","canPosition":true,"rows":60,"columns":1,"down":true,
-                             "visible":[{"row":$row,"column":1}]}
-                        ]
-                    }}
-                """).jsonObject
-            }
-            override suspend fun dispatch(effect: JsonObject): JsonObject {
-                assertEquals(1, ++count)
-                val action = effect.getValue("action").jsonObject
-                assertEquals("scroll", action.string("name"))
-                assertEquals(ListPlan(2, "right", position = 37),
-                    Json.decodeFromJsonElement(ListPlan.serializer(), action.getValue("list")))
-                assertFalse(effect.containsKey("swipe"))
-                return dispatchEvent("DISPATCHED")
-            }
+        val device = Device()
+        var animationReads = 0
+        device.lists = {
+            val row = if (device.actions.isEmpty()) 1 else listOf(7, 19, 37)[(animationReads++).coerceAtMost(2)]
+            Json.parseToJsonElement("""
+                [
+                    {"key":"left","visible":[{"row":37}]},
+                    {"key":"right","canPosition":true,"rows":60,"columns":1,"down":true,
+                     "visible":[{"row":$row,"column":1}]}
+                ]
+            """).jsonArray
         }
-        var calls = 0
-        val model = AutomationModel {
-            when (++calls) {
-                1 -> "do(action=ScrollTo,list=2,position=37)"
+        val result = task(device) {
+            when (number) {
+                1 -> call("read_screen")
                 2 -> {
-                    assertEquals(4, base.reads)
-                    "finish(message=done)"
+                    val data = receipt("screen").getValue("data").jsonObject
+                    assertEquals(2, data.getValue("lists").jsonArray.size)
+                    call("scroll_to", """{"list":2,"position":37}""")
+                }
+                3 -> {
+                    receipt("list_reached")
+                    assertEquals(3, animationReads)
+                    call("read_list", """{"list":2}""")
+                }
+                4 -> {
+                    val items = receipt("list").getValue("data").jsonObject.getValue("items").jsonArray
+                    assertEquals(37, items.single().jsonObject.getValue("row").jsonPrimitive.int)
+                    finish()
                 }
                 else -> error("unexpected model request")
             }
         }
-        val result = withTimeout(15_000) {
-            AndroidTaskHost(strings, spec(ScreenMode.ACCESSIBILITY), device, model, Channel(4)).run(initial) {
-                assertEquals(TaskStatus.RUNNING, it.status)
-            }
-        }
         assertEquals(TaskStatus.MODEL_REPORTED_COMPLETE, result.status)
-        assertEquals(1, count)
         assertEquals(1, result.steps)
-        assertEquals(2, calls)
+        val effect = device.actions.single()
+        val action = effect.getValue("action").jsonObject
+        assertEquals("scroll", action.string("name"))
+        assertEquals(ListPlan(2, "right", position = 37),
+            Json.decodeFromJsonElement(ListPlan.serializer(), action.getValue("list")))
+        assertFalse(effect.containsKey("swipe"))
     }
 
-    @Test fun aBadSwipeIsCorrectedBeforeDispatchOnTheOriginalDisplay(): Unit = runBlocking {
+    @Test fun explicitSwipeRequiresCurrentImageAndStaysBoundToOriginalDisplay(): Unit = runBlocking {
         for (background in listOf(false, true)) {
-            val base = Device()
-            val spec = RunSpec(
-                "jni-fixture", "向上滑动", AgentConfiguration(screenMode = ScreenMode.SHIZUKU),
-                AutomationLevel.BALANCED, "", "", "fixture", local = false,
-                enforceDescription = true, mirrorToChat = false, background = background,
-            )
-            val device = object : TaskDevice by base {
-                override suspend fun dispatch(effect: JsonObject): JsonObject {
-                    assertEquals(background, base.surface)
-                    assertEquals(1, ++base.sent)
-                    assertEquals(SwipePlan(540, 1824, 540, 624, 400, ScrollDirection.DOWN),
-                        Json.decodeFromJsonElement(SwipePlan.serializer(), effect.getValue("swipe")))
-                    return dispatchEvent("SCROLLED")
+            val device = Device().apply { result = "SCROLLED" }
+            val result = task(device, spec(ScreenMode.SHIZUKU, background = background)) {
+                val path = """{"start":[500,760],"end":[500,260],"duration_ms":400}"""
+                when (number) {
+                    1 -> call("swipe", path)
+                    2 -> { receipt("image_required", false); call("observe_image") }
+                    3 -> {
+                        receipt("image")
+                        assertTrue(hasImage)
+                        call("swipe", path)
+                    }
+                    4 -> { receipt("scrolled"); call("read_screen") }
+                    5 -> finish()
+                    else -> error("unexpected model request")
                 }
             }
-            var calls = 0
-            val model = AutomationModel {
-                when (++calls) {
-                    1 -> "do(action=Swipe,start=[500,760],end=[500,260],direction=up)"
-                    2 -> "do(action=Swipe,start_x=500,start_y=760,end_x=500,end_y=260)"
-                    else -> "finish(message=done)"
-                }
-            }
-            val result = withTimeout(15_000) {
-                AndroidTaskHost(strings, spec, device, model, Channel(4)).run(initial) {
-                    assertEquals(TaskStatus.RUNNING, it.status)
-                }
-            }
-            assertEquals(TaskStatus.SUCCEEDED, result.status)
-            assertEquals(2, calls)
-            assertEquals(1, base.sent)
+            assertEquals(background, device.surface)
+            assertEquals(background, result.isolated)
+            assertEquals(TaskStatus.MODEL_REPORTED_COMPLETE, result.status)
             assertEquals(1, result.steps)
-            assertTrue(result.log.contains(strings.getString(R.string.automation_engine_log_format)))
+            val swipe = device.actions.single().getValue("swipe")
+            assertEquals(SwipePlan(540, 1824, 540, 624, 400, ScrollDirection.DOWN),
+                Json.decodeFromJsonElement(SwipePlan.serializer(), swipe))
         }
     }
 
-    @Test fun chatAndDirectEntryAgreeOnTheBackgroundFlag(): Unit = runBlocking {
+    @Test fun singleDirectionalSwipeNeedsMovementReceiptAndNeverRepeats(): Unit = runBlocking {
+        for (receipt in listOf("DISPATCHED", "SCROLLED")) {
+            val device = Device().apply { result = receipt }
+            val result = task(device, spec(goal = "向上滑动")) {
+                assertEquals(1, number)
+                call("swipe", """{"direction":"up"}""")
+            }
+            assertEquals(if (receipt == "SCROLLED") TaskStatus.SUCCEEDED else TaskStatus.STOP, result.status)
+            assertEquals(1, device.actions.size)
+            assertEquals(1, result.steps)
+        }
+    }
+
+    @Test fun chatAndDirectEntryAgreeOnBackgroundAndLaunchResolvesNameOrPackage(): Unit = runBlocking {
         val handoff = checkNotNull(chatHandoff("""好的。
 [[AUTO_EXECUTE:{"instruction":"打开地图","background":true}]]"""))
         assertEquals("打开地图", handoff.instruction)
         assertEquals(true, handoff.background)
         assertEquals(null, chatHandoff("""[[AUTO_EXECUTE:{"instruction":"打开地图","background":"false"}]]"""))
-        val device = Device()
-        val spec = RunSpec("jni-fixture", "查看天气", AgentConfiguration(screenMode = ScreenMode.SHIZUKU),
-            AutomationLevel.BALANCED, "", "", "fixture", false, false, false)
-        var calls = 0
-        val model = AutomationModel { messages ->
-            if (++calls == 1) {
-                assertEquals(0, device.reads)
-                assertEquals(null, device.surface)
-                assertTrue(messages.last().content is ChatContent.Text)
-                "do(action=Start,background=true)"
-            } else {
-                assertEquals(true, device.surface)
-                assertTrue(messages.last().content is ChatContent.Multimodal)
-                "finish(message=done)"
+        for (direct in listOf(true, false)) {
+            val device = Device()
+            val run = spec(ScreenMode.SHIZUKU, goal = handoff.instruction,
+                background = if (direct) null else handoff.background)
+            val target = if (direct) "地图" else "example.maps"
+            val result = task(device, run) {
+                assertFalse(hasImage)
+                if (direct && number == 1) {
+                    assertEquals(listOf("select_display"), tools)
+                    assertEquals(0, device.reads)
+                    assertEquals(null, device.surface)
+                    call("select_display", """{"background":true}""")
+                } else {
+                    assertEquals(true, device.surface)
+                    assertFalse("select_display" in tools)
+                    when (number - if (direct) 1 else 0) {
+                        1 -> {
+                            if (direct) receipt("display_bound")
+                            call("launch", """{"app":"$target"}""")
+                        }
+                        2 -> {
+                            receipt("dispatched")
+                            call("read_screen")
+                        }
+                        3 -> {
+                            val data = receipt("screen").getValue("data").jsonObject
+                            assertEquals("example.maps", data.string("package"))
+                            finish()
+                        }
+                        else -> error("unexpected model request")
+                    }
+                }
             }
+            assertEquals(TaskStatus.MODEL_REPORTED_COMPLETE, result.status)
+            assertTrue(result.isolated)
+            assertEquals(listOf(target), device.resolved)
+            assertEquals("launch", device.actions.single().getValue("action").jsonObject.string("name"))
+            assertEquals(0, device.images)
         }
-        val result = withTimeout(10_000) {
-            AndroidTaskHost(strings,spec,device,model,Channel(4)).run(initial) {}
+    }
+
+    @Test fun unavailableBackgroundNeverFallsBackToForeground(): Unit = runBlocking {
+        for (mode in listOf(ScreenMode.ACCESSIBILITY, ScreenMode.SHIZUKU)) {
+            val device = Device().apply { ready = false }
+            val result = task(device, spec(mode, background = null)) {
+                assertEquals(1, number)
+                assertEquals(listOf("select_display"), tools)
+                call("select_display", """{"background":true}""")
+            }
+            assertEquals(TaskStatus.FAILED, result.status)
+            assertEquals(if (mode == ScreenMode.ACCESSIBILITY) null else true, device.surface)
+            assertEquals(0, device.reads)
+            assertTrue(device.actions.isEmpty())
         }
-        assertEquals(TaskStatus.MODEL_REPORTED_COMPLETE, result.status)
-        assertTrue(result.isolated)
-        assertEquals(2,calls)
     }
 
     @Test fun nativeCountdownNeverAnswersSensitiveOperations() {

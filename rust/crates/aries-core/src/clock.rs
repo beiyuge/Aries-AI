@@ -38,6 +38,19 @@ pub struct ClockGoal {
     pub time: Time,
 }
 
+/// Local facts for an exact one-off alarm request. Android derives these only from
+/// the bound system clock. No model-provided value can authorize a save.
+#[derive(Debug, Default, Clone, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct AlarmScene {
+    pub editor: bool,
+    pub list: bool,
+    pub add_id: Option<u32>,
+    pub tab_id: Option<u32>,
+    pub target_visible: bool,
+    pub verified: bool,
+}
+
 /// Host-only continuation of a confirmed, one-off SET_ALARM request.
 /// Neither model text nor a screen label can opt into this path.
 #[derive(Debug, Clone, Deserialize)]

@@ -15,4 +15,6 @@
     <string name="alarm_clock_denied">系统拒绝了闹钟请求，请检查时钟应用的权限。</string>
     <string name="alarm_editor_unverified">系统时钟打开了编辑页，未能核实 %1$s 或保存按钮。请在时钟里检查，未重复提交。</string>
     <string name="alarm_clock_unknown">无法确认闹钟请求是否送达，请在时钟里核实。</string>
+    <string name="alarm_wrong_occurrence">单次闹钟只能设置下一次响铃，与你指定的日期不符，未创建闹钟。</string>
+    <string name="alarm_clock_unresolved">无法确认系统时钟或指定的响铃时间，未创建闹钟。</string>
 </resources>

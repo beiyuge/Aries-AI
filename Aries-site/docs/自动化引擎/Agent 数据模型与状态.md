@@ -6,7 +6,7 @@
 
 1. `AutomationViewModel` 接收本次目标、可选的 `background` 参数和确认档位。`ExecutionPlan.resolve` 检查单次系统闹钟入口和设备能力。
 2. `AutomationRuntime.reserve` 取得唯一的任务占用权。同时提交的第二条任务会收到忙碌提示。模型、配置和档位在启动时固定。
-3. 一次 `NativeAgent.run` 调用持有一个 Rust 会话。`background` 缺失时先让模型选屏，随后只绑定这一块屏幕。`AndroidTaskHost` 为每次请求返回一个事件，接受暂停、答复和取消。
+3. 一次 `NativeAgent.run` 调用持有一个 Rust 会话。普通任务缺少 `background` 时先调用 `select_display`，随后只绑定这一块屏幕。`AndroidTaskHost` 为每次请求返回一个事件，接受暂停、答复和取消。
 4. 结果保存后销毁悬浮窗、关闭命令队列、释放设备。系统时钟的本地请求使用同一项任务占用权，通过 `AlarmPrompt` 收取一次时间答复。
 
 ## 界面读取哪些字段
@@ -39,12 +39,12 @@ Flutter 通过 `flutter_module/pigeons/task_api.dart` 定义的接口同步快�
 
 - `SUCCEEDED` 表示引擎已确认成功。`MODEL_REPORTED_COMPLETE` 表示模型发出 `finish`，界面单独标明结果来自模型。
 - `SUBMITTED` 表示请求已交给 Android 时钟。系统没有提供保存回执，请在时钟应用核实。
-- `CANCELLED`、`STOP`、`FAILED` 分别表示用户取消、停止和失败。`INTERRUPTED` 表示进程退出前没有保存最终结果。
+- `CANCELLED`、`STOP`、`FAILED` 分别表示用户取消、停止和失败。只有 `TIMEOUT` 显示已超时。`INTERRUPTED` 表示进程退出前没有保存最终结果。
 
 `AutomationResultsRepository` 保存进度和结果。重新打开应用时，未结束的记录只用于显示中断状态。应用不会从持久化记录恢复待点击按钮、用户授权或待提交文字。
 
 ## 调整配置
 
-用户可以在「设置 → 自动化设置 → 操作确认方式」选择谨慎、均衡、便捷或完全。修改在下一次任务生效。运行时配置由 `core/config/AgentConfiguration.kt` 和 `automation/NativeAgent.kt` 传给 `rust/crates/aries-core`。默认最多 100 步，模型请求最多重试 3 次，解析修正和动作修正单独计数。设备暂时没有画面时使用 `aries-agent/src/recovery.rs` 中的等待序列。
+用户可以在「设置 → 自动化设置 → 操作确认方式」选择谨慎、均衡、便捷或完全。修改在下一次任务生效。运行时配置由 `core/config/AgentConfiguration.kt` 和 `automation/NativeAgent.kt` 传给 `rust/crates/aries-core`。默认最多 100 步，模型请求最多重试 3 次，网络重试共用同一轮时限。思考强度随任务固定。读取工具不消耗设备步数，调用 ID 和最近的配对历史仅在任务内有效。设备暂时没有画面时使用 `aries-agent/src/recovery.rs` 中的等待序列。
 
 参见[自动化 Agent 主循环](./自动化%20Agent%20主循环.md)了解日常用法和各阶段的恢复条件。

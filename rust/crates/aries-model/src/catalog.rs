@@ -1,0 +1,226 @@
+//! A tool has one contract for generation and admission. Fields outside the
+//! current scope (including host-only alarm and display commands) are rejected.
+use crate::Call;
+use aries_core::{Action, Observation};
+use serde_json::{Map, Value, json};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Scope {
+    Route,
+    Start,
+    Surface,
+    Picker,
+}
+
+impl Scope {
+    pub fn for_screen(o: &Observation) -> Self {
+        if o.host || o.package.is_empty() {
+            Self::Start
+        } else if o.picker.is_some() || o.alarm.as_ref().is_some_and(|a| a.editor) {
+            Self::Picker
+        } else {
+            Self::Surface
+        }
+    }
+
+    fn tools(self) -> impl Iterator<Item = Tool> {
+        CATALOG
+            .iter()
+            .copied()
+            .filter(move |tool| match tool.group {
+                Route => self == Self::Route,
+                Always => self != Self::Route,
+                Screen => matches!(self, Self::Surface | Self::Picker),
+                Browse => self == Self::Surface,
+                Clock => self == Self::Picker,
+            })
+    }
+
+    pub fn schemas(self) -> Vec<Value> {
+        self.tools().map(Tool::schema).collect()
+    }
+
+    pub fn action(self, call: &Call) -> Result<Action, &'static str> {
+        let spec = self
+            .tools()
+            .find(|s| s.name == call.name)
+            .ok_or("当前没有此工具，请根据返回的工具列表重新选择")?;
+        let mut action = Action::new(spec.name);
+        for key in call.arguments.keys() {
+            if !spec.args.iter().any(|(k, _, _)| k == key) {
+                return Err("存在未声明的参数");
+            }
+        }
+        for (key, kind, required) in spec.args {
+            if let Some(value) = call.arguments.get(*key) {
+                let field = if *key == "duration_ms" {
+                    "duration"
+                } else {
+                    *key
+                };
+                action.fields.insert(field.into(), kind.read(value)?);
+            } else if *required {
+                return Err("缺少工具必填参数");
+            }
+        }
+        let has = |key: &str| call.arguments.contains_key(key);
+        match spec.name {
+            "tap" if has("id") == has("element") => return Err("点击只选 id 或 element 之一"),
+            "swipe" if has("start") != has("end") || has("start") == has("direction") => {
+                return Err("手指方向和完整坐标轨迹二选一");
+            }
+            "swipe" => crate::swipe::normalize(&mut action, false)?,
+            "scroll_to"
+                if has("position") == has("text")
+                    || (has("position") && has("direction"))
+                    || (has("text") && has("column")) =>
+            {
+                return Err("列表按行列或按文字定位，两种方式不能混用");
+            }
+            "long_press" => action.name = "longpress".into(),
+            "double_tap" => action.name = "doubletap".into(),
+            _ => {}
+        }
+        Ok(action)
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Group {
+    Route,
+    Always,
+    Screen,
+    Browse,
+    Clock,
+}
+use Group::*;
+
+#[derive(Clone, Copy)]
+enum Kind {
+    Text(usize),
+    Integer(u64, u64),
+    Choice(&'static [&'static str]),
+    Flag,
+    Point,
+}
+use Kind::*;
+
+impl Kind {
+    fn schema(self) -> Value {
+        match self {
+            Text(n) => json!({"type":"string", "minLength":1, "maxLength":n}),
+            Integer(min, max) => json!({"type":"integer","minimum":min,"maximum":max}),
+            Choice(v) => json!({"type":"string","enum":v}),
+            Flag => json!({"type":"boolean"}),
+            Point => {
+                json!({"type":"array","items":{"type":"number","minimum":0,"maximum":1000},"minItems":2,"maxItems":2})
+            }
+        }
+    }
+
+    fn read(self, value: &Value) -> Result<String, &'static str> {
+        match self {
+            Text(n) => value
+                .as_str()
+                .filter(|s| !s.trim().is_empty() && s.chars().take(n + 1).count() <= n)
+                .map(String::from)
+                .ok_or("文字为空或超出长度"),
+            Integer(min, max) => value
+                .as_u64()
+                .filter(|n| (min..=max).contains(n))
+                .map(|n| n.to_string())
+                .ok_or("请输入范围内的整数"),
+            Choice(items) => value
+                .as_str()
+                .filter(|v| items.contains(v))
+                .map(String::from)
+                .ok_or("选项不在工具声明的范围内"),
+            Flag => value
+                .as_bool()
+                .map(|v| v.to_string())
+                .ok_or("前后台选择必须为布尔值"),
+            Point => {
+                let pair = value
+                    .as_array()
+                    .filter(|v| {
+                        v.len() == 2
+                            && v.iter()
+                                .all(|n| n.as_f64().is_some_and(|x| (0.0..=1000.0).contains(&x)))
+                    })
+                    .ok_or("坐标需要两个 0 至 1000 的数值")?;
+                Ok(format!("{},{}", pair[0], pair[1]))
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Tool {
+    group: Group,
+    name: &'static str,
+    description: &'static str,
+    args: &'static [(&'static str, Kind, bool)],
+}
+
+impl Tool {
+    fn schema(self) -> Value {
+        let mut properties = Map::new();
+        let mut required = vec![];
+        for (name, kind, mandatory) in self.args {
+            properties.insert((*name).into(), kind.schema());
+            if *mandatory {
+                required.push(*name);
+            }
+        }
+        json!({"type":"function","function":{"name":self.name,"description":self.description,
+            "parameters":{"type":"object","properties":properties,"required":required,"additionalProperties":false}}})
+    }
+}
+
+const INDEX: Kind = Integer(1, 1_000_000);
+const ID: Kind = Integer(0, 1_000_000);
+const DIRECTION: Kind = Choice(&["up", "down"]);
+
+macro_rules! tool {
+    ($group:ident, $name:literal, $desc:literal $(, $key:literal: $kind:expr => $required:literal)* $(,)?) => {
+        Tool { group: $group, name: $name, description: $desc, args: &[$(($key,$kind,$required)),*] }
+    }
+}
+
+const CATALOG: &[Tool] = &[
+    tool!(Route,"select_display","选择执行屏幕。只在任务明确要求时用后台，可同时提供明确的启动应用。",
+        "background": Flag => true, "app": Text(200) => false),
+    tool!(Always,"launch","按明确应用名或包名打开应用。","app": Text(200) => true),
+    tool!(Screen,"read_screen","读取当前页文字、元素 ID、列表及焦点。offset 为起始偏移，按 next_offset 续读。",
+        "offset": ID => false),
+    tool!(Screen,"find_element","按部分文字查找当前可见元素。","query": Text(120) => true),
+    tool!(Screen, "observe_image", "在无障碍信息不足时查看本屏截图。"),
+    tool!(Screen, "get_current_package", "只查询当前应用包名。"),
+    tool!(
+        Screen,
+        "get_page_info",
+        "只查询当前应用、页面尺寸和元素数。"
+    ),
+    tool!(Browse,"read_list","读取指定列表当前可见的行列和文本，list 从 1 开始。","list": INDEX => true),
+    tool!(Clock, "read_clock", "读取已选 24 小时时间和单次响铃状态。"),
+    tool!(Clock,"set_time","逐列调整到指定时间并回读，不保存。","hour": Integer(0,23) => true,"minute": Integer(0,59) => true),
+    tool!(Screen,"tap","单击。优先用本屏元素 id，否则用 [x,y] 坐标，两者只选一个。",
+        "id": ID => false, "element": Point => false),
+    tool!(Screen,"long_press","长按坐标。","element": Point => true),
+    tool!(Screen,"double_tap","双击坐标。","element": Point => true),
+    tool!(Screen,"type","向已聚焦的输入框输入文字。","text": Text(4096) => true, "id": ID => false),
+    tool!(Browse,"swipe","按手指方向滑动一次，或提供 start 和 end 两点，时长为毫秒。",
+        "direction": Choice(&["up","down","left","right"]) => false,
+        "start": Point => false, "end": Point => false, "duration_ms": Integer(1,5000) => false),
+    tool!(Browse,"scroll","按内容方向翻一页，down 查看下方。多个列表时指定 list。",
+        "list": INDEX => false,"direction": DIRECTION => true),
+    tool!(Browse,"scroll_to","定位行 position（可加 column）或完整文字 text（可加 direction）。行列、列表编号从 1 开始。",
+        "list": INDEX => false, "position": INDEX => false, "column": INDEX => false, "text": Text(80) => false, "direction": DIRECTION => false),
+    tool!(Screen, "back", "返回上一级。"),
+    tool!(Screen, "home", "返回系统桌面。"),
+    tool!(Always,"wait","等待指定毫秒后重新观察。","duration_ms": Integer(1,60000) => true),
+    tool!(Always,"note","仅在本次任务内保存简短笔记。","text": Text(512) => true),
+    tool!(Always,"interact","向用户询问完成任务所缺的信息。","message": Text(512) => true),
+    tool!(Always,"take_over","仅在需要人工处理时请求接管。","message": Text(512) => true),
+    tool!(Screen,"finish","在观察证据确认目标已达成后汇报结果。","message": Text(1024) => true),
+];

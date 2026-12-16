@@ -50,6 +50,11 @@ data class ScreenElement(
     val sensitiveWord: String?,
     /** A visible, enabled control can bind an action independently of unrelated pixels. */
     val actionAnchor: Boolean = false,
+    /** Local evidence only. These tree paths and switch states never leave the device. */
+    val nodePath: List<Int> = emptyList(),
+    val checked: Boolean? = null,
+    val visible: Boolean = true,
+    val selected: Boolean = false,
 )
 
 /** 一次结构化屏幕读取：紧凑文本（直接给模型）+ 可操作的元素列表。 */
@@ -126,6 +131,10 @@ private val clockDisplay = Regex(
 )
 private val elapsedClock = Regex("""(?:\d+:)?[0-5]?\d:[0-5]\d""")
 
+@Suppress("DEPRECATION")
+private fun AccessibilityNodeInfo.checkState(): Int =
+    if (Build.VERSION.SDK_INT >= 36) getChecked() else if (isChecked) 1 else 0
+
 private fun AccessibilityNodeInfo.interactive() =
     isClickable || isLongClickable || isEditable || isCheckable || isSelected || isFocused || isPassword
 
@@ -201,9 +210,7 @@ private class TreeWalker(
         // Recycled rows can have identical text and geometry at different indices.
         node.collectionInfo?.let { add("collection/${it.rowCount}/${it.columnCount}") }
         node.collectionItemInfo?.let { add("cell/${it.rowIndex}/${it.columnIndex}") }
-        @Suppress("DEPRECATION")
-        val checked = if (Build.VERSION.SDK_INT >= 36) node.getChecked() else if (node.isChecked) 1 else 0
-        hash.update(checked.toByte())
+        hash.update(node.checkState().toByte())
         for (flag in booleanArrayOf(node.isEnabled, node.isVisibleToUser, node.isClickable, node.isLongClickable,
                 node.isCheckable, node.isSelected, node.isEditable, node.isPassword, node.isFocused, node.isScrollable)) {
             hash.update(if (flag) 1.toByte() else 0.toByte())
@@ -276,6 +283,10 @@ private class TreeWalker(
                     editable = child.isEditable,
                     password = child.isPassword,
                     checkable = child.isCheckable,
+                    nodePath = if (digest == null) emptyList() else path.toList(),
+                    checked = if (child.isCheckable) child.checkState() == 1 else null,
+                    visible = child.isVisibleToUser && !bounds.isEmpty && Rect.intersects(display, bounds),
+                    selected = child.isSelected,
                     scrollable = child.isScrollable,
                     viewId = child.viewIdResourceName,
                     actionAnchor = child.isEnabled && child.isVisibleToUser && !child.isPassword &&
@@ -319,6 +330,10 @@ private class Item(
     val scrollable: Boolean,
     val viewId: String?,
     val actionAnchor: Boolean,
+    val nodePath: List<Int>,
+    val checked: Boolean?,
+    val visible: Boolean,
+    val selected: Boolean,
 ) {
     fun observationKey(): String = buildString {
         append("w|")
@@ -351,6 +366,7 @@ private class Item(
             viewId = viewId,
             sensitiveWord = null,
             actionAnchor = actionAnchor,
+            nodePath = nodePath, checked = checked, visible = visible, selected = selected,
         )
     }
 }

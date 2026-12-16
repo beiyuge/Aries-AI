@@ -56,7 +56,7 @@
     <string name="automation_engine_log_verify">操作已发出，正在检查结果</string>
     <string name="automation_engine_log_image">正在补充截图</string>
     <string name="automation_engine_log_read">正在读取界面</string>
-    <string name="automation_engine_log_model">正在分析下一步</string>
+    <string name="automation_engine_log_model">模型正在选择工具</string>
     <string name="automation_engine_log_retry">模型暂时不可用，正在等待重试</string>
     <string name="automation_engine_log_resolve">正在定位应用</string>
     <string name="automation_engine_log_dispatch">正在执行操作</string>
@@ -66,8 +66,12 @@
     <string name="automation_engine_log_end">任务已结束</string>
     <string name="automation_engine_log_unknown">上一步结果不明，正在重新读取界面以便核实</string>
     <string name="automation_engine_log_stale">目标已变化，正在重新定位</string>
-    <string name="automation_engine_log_repair">操作未派发，正在根据新界面重新规划</string>
-    <string name="automation_engine_log_format">操作未执行，正在让模型修正动作格式</string>
+    <string name="automation_engine_log_tool_error">工具返回限制，正在选择其他操作</string>
+    <string name="automation_engine_log_tool_read">正在按需读取界面内容</string>
+    <string name="automation_engine_log_text_tools">当前模型使用 JSON 文本调用工具</string>
+    <string name="automation_reasoning_unsupported">当前模型不支持思考调节，本次沿用模型默认设置</string>
+    <string name="automation_reasoning_toggle_only">当前模型仅支持开关，本次已开启思考，无法指定强度</string>
+    <string name="automation_engine_timeout">已超时</string>
     <string name="automation_engine_log_line">第 %1$d 步　%2$s</string>
     <string name="automation_engine_log_cancel">已停止</string>
     <string name="automation_engine_log_error">异常：%1$s</string>

@@ -1,30 +1,134 @@
-//! The agent has its own read-only allowlist. Android's global tool registry
-//! can read other displays, access files and issue network requests, so it must
-//! never receive arbitrary model calls from this reducer.
+//! Read capabilities use only the currently bound, policy-approved frame.
+//! They cannot address another display, hit the network or invoke Android's
+//! general tool registry. Opaque window keys are never included in a result.
 use aries_core::{Action, Observation};
+use aries_model::Receipt;
+use serde_json::{Value, json};
+
+pub(super) enum Read {
+    Screen(usize),
+    Find(String),
+    List(usize),
+    Clock,
+    Image(String),
+}
+
+fn clock(o: &Observation) -> Option<Value> {
+    let picker = o.picker.as_ref()?;
+    let time = picker.selected()?;
+    Some(
+        json!({"hour":time.hour,"minute":time.minute,"adding":picker.adding,
+        "can_save_once":picker.can_save_once}),
+    )
+}
+
+fn lists(o: &Observation) -> Vec<Value> {
+    o.lists
+        .iter()
+        .take(24)
+        .enumerate()
+        .map(|(i, l)| {
+            json!({"list":i+1,"bounds":l.bounds,"rows":l.rows,"columns":l.columns,
+            "visible_range":l.range(),"can_position":l.can_position,"up":l.up,"down":l.down})
+        })
+        .collect()
+}
+
+fn limited(s: &str, n: usize) -> String {
+    s.chars().take(n).collect()
+}
+
+impl Read {
+    pub fn parse(a: &Action, o: &Observation) -> Option<Self> {
+        match a.name.as_str() {
+            "read_screen" => Some(Self::Screen(a.field("offset").parse().unwrap_or(0))),
+            "find_element" => Some(Self::Find(a.field("query").trim().to_lowercase())),
+            "read_list" => Some(Self::List(a.field("list").parse().ok()?)),
+            "read_clock" => Some(Self::Clock),
+            "observe_image" => Some(Self::Image(o.package.clone())),
+            _ => None,
+        }
+    }
+
+    pub fn result(&self, o: &Observation) -> Receipt {
+        if o.host || o.protected || o.package.is_empty() {
+            return Receipt::error("no_surface", "没有可读取的目标应用");
+        }
+        match self {
+            Self::Screen(offset) => {
+                const PAGE: usize = 48;
+                let mut targets: Vec<_> = o
+                    .targets
+                    .iter()
+                    .filter_map(|(k, v)| Some((k.parse::<u32>().ok()?, v)))
+                    .collect();
+                targets.sort_by_key(|(id, _)| *id);
+                let elements: Vec<_> = targets
+                    .iter()
+                    .skip(*offset)
+                    .take(PAGE)
+                    .map(|(id, label)| json!({"id":id,"label":limited(label,160)}))
+                    .collect();
+                let next = offset.saturating_add(elements.len());
+                Receipt::ok("screen", "已读取当前页，元素 ID 仅本次画面有效").data(json!({
+                    "package":o.package, "focused":o.focused,"elements":elements,
+                    "next_offset":(next<targets.len()).then_some(next),
+                    "text":if *offset==0 {limited(&o.text,3500)} else {String::new()},
+                    "lists":lists(o),"clock":clock(o),"poor_tree":o.poor_tree,
+                }))
+            }
+            Self::Find(query) => {
+                let hits: Vec<_> = o
+                    .targets
+                    .iter()
+                    .filter(|(_, v)| v.to_lowercase().contains(query))
+                    .take(32)
+                    .filter_map(|(k, v)| {
+                        Some(json!({"id":k.parse::<u32>().ok()?,"label":limited(v,160)}))
+                    })
+                    .collect();
+                Receipt::ok("matches", "已查询当前可见元素").data(json!({"matches":hits}))
+            }
+            Self::List(id) => {
+                let Some(list) = id.checked_sub(1).and_then(|i| o.lists.get(i)) else {
+                    return Receipt::error(
+                        "list_not_found",
+                        "指定列表不存在，请读取当前页列表编号",
+                    );
+                };
+                let items: Vec<_> = list
+                    .visible
+                    .iter()
+                    .take(64)
+                    .map(|v| json!({"row":v.row,"column":v.column,"label":limited(&v.label,120)}))
+                    .collect();
+                Receipt::ok("list", "可见列表项，行列为 0 表示应用没有提供编号").data(json!({
+                    "list":id,"rows":list.rows,"columns":list.columns,"up":list.up,"down":list.down,
+                    "can_position":list.can_position,"items":items
+                }))
+            }
+            Self::Clock => match clock(o) {
+                Some(value) => Receipt::ok("clock", "当前选中的闹钟时间").data(value),
+                None => Receipt::error("clock_unavailable", "无法读取滚轮选中值，未调整时间"),
+            },
+            Self::Image(package) if o.has_image && *package == o.package => {
+                Receipt::ok("image", "附图为本次读取的当前页面，坐标使用 0 至 1000")
+            }
+            Self::Image(_) => Receipt::error(
+                "image_unavailable",
+                "截图不可用或应用已切换，请读取界面文字",
+            ),
+        }
+    }
+}
 
 #[derive(Clone, Copy)]
-pub enum Query {
+pub(super) enum Query {
     CurrentPackage,
     PageInfo,
 }
 
 impl Query {
-    pub fn parse(action: &Action) -> Result<Self, &'static str> {
-        if action
-            .fields
-            .keys()
-            .any(|key| !matches!(key.as_str(), "name" | "desc" | "description"))
-        {
-            return Err("未注册的工具或参数，不能请求网址或指定其他目标");
-        }
-        match action.field("name") {
-            "get_current_package" => Ok(Self::CurrentPackage),
-            "get_page_info" => Ok(Self::PageInfo),
-            _ => Err("工具未注册，请改用提示中列出的能力"),
-        }
-    }
-
     pub fn confirmation(self, package: &str) -> String {
         let scope = match self {
             Self::CurrentPackage => "当前应用的包名",
@@ -33,16 +137,13 @@ impl Query {
         format!("允许本次工具查询 {package} 的{scope}并返回给模型？")
     }
 
-    pub fn result(self, obs: &Observation) -> String {
-        match self {
-            Self::CurrentPackage => format!("get_current_package 返回：{}", obs.package),
-            Self::PageInfo => format!(
-                "get_page_info 返回：{}，{}×{}，{} 个可见元素",
-                obs.package,
-                obs.width,
-                obs.height,
-                obs.targets.len()
-            ),
-        }
+    pub fn result(self, o: &Observation) -> Receipt {
+        let data = match self {
+            Self::CurrentPackage => json!({"package":o.package}),
+            Self::PageInfo => {
+                json!({"package":o.package,"width":o.width,"height":o.height,"elements":o.targets.len()})
+            }
+        };
+        Receipt::ok("metadata", "已读取当前页元数据").data(data)
     }
 }

@@ -60,7 +60,7 @@ class AndroidScrollDriverTest {
         val overlay = AutomationOverlay(AutomationLiveNotification(context))
         val spec = RunSpec(
             "scroll", "浏览下方内容", AgentConfiguration.DEFAULT, AutomationLevel.BALANCED,
-            "", "", "fixture", false, false, false, background = false,
+            "", "", "fixture", false, false, background = false,
         )
         val device = AndroidTaskDevice(
             context, service, spec, AppPackageManager(ExtendedAppMapping()), overlay,

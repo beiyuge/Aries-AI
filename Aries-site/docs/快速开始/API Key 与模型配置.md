@@ -289,8 +289,8 @@ suspend fun getActiveAriesApiKey(): String {
 | `modelRetryBaseDelayMs` | `Long` | `700` | 重试基础延迟（毫秒） |
 | `maxContextTokens` | `Int` | `20000` | 最大上下文 token 数（本地裁剪阈值） |
 | `maxHistoryTurns` | `Int` | `6` | 最多保留对话轮数 |
-| `maxParseRepairs` | `Int` | `2` | 解析修复最大次数 |
-| `maxActionRepairs` | `Int` | `1` | 动作执行修复最大次数 |
+
+自动化使用 `AutomationToolClient` 发送工具请求。可从首页的「思考」按钮选择默认、关闭、低、中、高。默认不覆盖服务端的思考设置。接口仅支持开关或明确拒绝调节时，执行记录会说明实际采用的设置。详见[自动化 Agent 主循环](../自动化引擎/自动化%20Agent%20主循环.md)。
 
 ### AutoGLM 客户端默认值
 
@@ -299,8 +299,8 @@ suspend fun getActiveAriesApiKey(): String {
 | 参数 | 默认值 | 说明 |
 |------|--------|------|
 | `DEFAULT_BASE_URL` | `https://open.bigmodel.cn/api/paas/v4/` | 智谱官方 API 地址 |
-| `DEFAULT_MODEL` | `glm-4.6v-flash` | 默认对话模型 |
-| `PHONE_MODEL` | `autoglm-phone` | 手机自动化专用模型 |
+| `DEFAULT_MODEL` | `glm-4.6v-flash` | 智谱默认对话和自动化模型，自动化使用原生工具协议 |
+| `PHONE_MODEL` | `autoglm-phone` | 手动指定时使用 JSON 文本兼容路径，无法调整思考 |
 | 默认温度 | `0.0f` | 高确定性 |
 | 默认 top_p | `0.85f` | - |
 | 默认 frequency_penalty | `0.2f` | - |

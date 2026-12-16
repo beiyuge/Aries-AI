@@ -7,6 +7,7 @@ import com.ai.phoneagent.ShizukuBridge
 import com.ai.phoneagent.core.automation.AndroidScreenDriver
 import com.ai.phoneagent.core.automation.DeviceAction
 import com.ai.phoneagent.core.automation.alarm.PickerInfo
+import com.ai.phoneagent.core.automation.alarm.alarmScene
 import com.ai.phoneagent.core.automation.ListInfo
 import com.ai.phoneagent.core.automation.ListPlan
 import com.ai.phoneagent.core.automation.DispatchResult
@@ -107,6 +108,9 @@ internal class AndroidTaskDevice(
                 put("width", o.width)
                 put("height", o.height)
                 if (!host && !sensitive && o.target != null && screen != null) {
+                    spec.clockGoal?.takeIf { it.verifyList && it.packageName == o.target.packageName }?.let { goal ->
+                        put("alarm", screen.alarmScene(goal))
+                    }
                     screen.alarmPicker?.let { put("picker", Json.encodeToJsonElement(PickerInfo.serializer(), it.info)) }
                     put("lists", buildJsonArray {
                         for (region in screen.scrollRegions) {

@@ -4,6 +4,7 @@ use super::*;
 fn launch_is_pinned_through_consent_and_capture_until_the_first_usable_frame() {
     let mut a = Agent::new(Config {
         launch: "com.tencent.mm".into(),
+        isolated: true,
         ..config()
     });
     dispatched(a.advance(Event::Start), "launch");
@@ -32,14 +33,15 @@ fn launch_is_pinned_through_consent_and_capture_until_the_first_usable_frame() {
         a.advance(observed(target.clone())),
         Effect::Observe { image: true }
     );
-    let input = messages(
+    let input = request(
         a.advance(observed(Observation {
             has_image: true,
             ..target
         })),
-        true,
+        false,
     );
-    assert!(input.contains("com.tencent.mm"));
+    assert!(input[1].content.contains("com.tencent.mm"));
+    assert!(!input[1].content.contains("sample.reader"));
     assert_eq!(a.steps, 1);
 }
 
@@ -55,7 +57,7 @@ fn empty_isolated_display_after_back_can_replan_without_using_a_main_screen() {
             ..screen("A")
         },
     );
-    dispatched(a.advance(reply("do(action=back)")), "back");
+    dispatched(a.advance(call("back", json!({}))), "back");
     reobserve(a.advance(executed(Dispatch::Dispatched)));
     let empty = Observation {
         key: "no-virtual-target".into(),
@@ -64,11 +66,13 @@ fn empty_isolated_display_after_back_can_replan_without_using_a_main_screen() {
     for delay in FRAME_DELAYS {
         frame_retry(&mut a, empty.clone(), delay);
     }
-    assert!(messages(a.advance(observed(empty.clone())), false).contains("尚无目标"));
-    reobserve(a.advance(reply(TAP)));
-    messages(a.advance(observed(empty)), false);
+    let messages = request(a.advance(observed(empty)), false);
+    let current: Value = serde_json::from_str(&messages[1].content).unwrap();
+    assert_eq!(current["background"], true);
+    assert!(current["surface"].is_null());
+    rejected(a.advance(tap(1)), "invalid_arguments");
     assert_eq!(
-        a.advance(reply("do(action=Launch,app=时钟)")),
+        a.advance(call("launch", json!({"app":"时钟"}))),
         Effect::Resolve {
             app: "时钟".into()
         }
@@ -81,17 +85,22 @@ fn brief_window_gaps_do_not_accumulate_across_decisions() {
     let mut a = ready();
     for step in 1..=5 {
         prompt(
-            a.advance(reply("do(action=interact,message=时间)")),
+            a.advance(call("interact", json!({"message":"时间"}))),
             Prompt::Input,
         );
         reobserve(a.advance(answer("07:30")));
         for delay in FRAME_DELAYS {
             frame_retry(&mut a, Observation::default(), delay);
         }
-        let input = messages(a.advance(observed(screen(&step.to_string()))), false);
-        assert!(input.contains("07:30"));
+        let input = result(
+            a.advance(observed(screen(&step.to_string()))),
+            true,
+            "answered",
+        );
+        assert_eq!(input["data"]["answer"], "07:30");
     }
-    dispatched(a.advance(reply(TAP)), "tap");
+    read(&mut a, screen("5"));
+    dispatched(a.advance(tap(1)), "tap");
     assert_eq!(a.steps, 0);
 }
 
@@ -99,7 +108,7 @@ fn brief_window_gaps_do_not_accumulate_across_decisions() {
 fn target_replanning_and_frame_retries_are_independent_and_bounded() {
     let mut a = ready();
     for (i, millis) in [0, 150, 300, 600].into_iter().enumerate() {
-        dispatched(a.advance(reply(TAP)), "tap");
+        dispatched(a.advance(tap(1)), "tap");
         let next = a.advance(executed(Dispatch::Stale));
         if millis == 0 {
             reobserve(next);
@@ -110,48 +119,73 @@ fn target_replanning_and_frame_retries_are_independent_and_bounded() {
         for delay in FRAME_DELAYS {
             frame_retry(&mut a, Observation::default(), delay);
         }
-        let input = messages(a.advance(observed(screen(&i.to_string()))), false);
-        assert!(input.contains("重新定位"));
+        let o = screen(&i.to_string());
+        rejected(a.advance(observed(o.clone())), "stale");
+        // A new user answer resets the model's progress budget, not the stale target budget.
+        prompt(
+            a.advance(call("interact", json!({"message":"目标"}))),
+            Prompt::Input,
+        );
+        reobserve(a.advance(answer("详情")));
+        result(a.advance(observed(o.clone())), true, "answered");
+        read(&mut a, o);
     }
-    dispatched(a.advance(reply(TAP)), "tap");
-    prompt(a.advance(executed(Dispatch::Stale)), Prompt::TakeOver);
+    dispatched(a.advance(tap(1)), "tap");
+    terminal(a.advance(executed(Dispatch::Stale)), Terminal::Stop);
     assert_eq!(a.steps, 0);
-    reobserve(a.advance(answer("")));
-    messages(a.advance(observed(screen("new"))), false);
-    dispatched(a.advance(reply(TAP)), "tap");
-    reobserve(a.advance(executed(Dispatch::Stale)));
 }
 
 #[test]
-fn missing_frames_do_not_consume_action_repairs_or_lose_the_error() {
+fn missing_frames_do_not_consume_steps_or_lose_the_tool_error() {
     let mut a = ready();
-    dispatched(a.advance(reply(TAP)), "tap");
+    dispatched(a.advance(tap(1)), "tap");
     reobserve(a.advance(executed(Dispatch::TargetNotFound)));
     for delay in FRAME_DELAYS {
         frame_retry(&mut a, Observation::default(), delay);
     }
-    assert!(messages(a.advance(observed(screen("B"))), false).contains("目标不存在"));
-    dispatched(a.advance(reply(SCROLL)), "swipe");
+    rejected(a.advance(observed(screen("B"))), "not_found");
+    dispatched(a.advance(scroll()), "swipe");
     reobserve(a.advance(executed(Dispatch::Dispatched)));
     frame_retry(&mut a, Observation::default(), 100);
-    messages(a.advance(observed(screen("C"))), false);
-    reobserve(a.advance(reply("do(action=tap,id=42)")));
+    result(a.advance(observed(screen("C"))), true, "dispatched");
+    read(&mut a, screen("C"));
+    rejected(a.advance(finish()), "not_verified");
+    rejected(a.advance(tap(42)), "read_required");
     assert_eq!(a.steps, 1);
 }
 
 #[test]
 fn unavailable_frame_invalidates_prior_approval_even_if_same_window_returns() {
-    for request in [SUBMIT, "do(action=call_api,name=get_current_package)"] {
+    for query in [false, true] {
+        let op = || {
+            if query {
+                call("get_current_package", json!({}))
+            } else {
+                tap(2)
+            }
+        };
         let mut a = ready();
-        prompt(a.advance(reply(request)), Prompt::Confirm);
+        prompt(a.advance(op()), Prompt::Confirm);
         reobserve(a.advance(answer("")));
         reobserve(a.advance(observed(Observation::default())));
-        let input = messages(a.advance(observed(screen("A"))), false);
-        assert!(input.contains("授权失效"));
-        assert!(!input.contains("get_current_package 返回"));
-        prompt(a.advance(reply(request)), Prompt::Confirm);
+        rejected(a.advance(observed(screen("A"))), "stale");
+        read(&mut a, screen("A"));
+        prompt(a.advance(op()), Prompt::Confirm);
         assert_eq!(a.steps, 0);
     }
+}
+
+#[test]
+fn pause_after_approval_and_before_recheck_does_not_dispatch() {
+    let mut a = ready();
+    prompt(a.advance(tap(2)), Prompt::Confirm);
+    reobserve(a.advance(answer("")));
+    assert_eq!(a.advance(Event::Pause), Effect::Paused);
+    reobserve(a.advance(Event::Resume));
+    rejected(a.advance(observed(screen("A"))), "interrupted");
+    read(&mut a, screen("A"));
+    prompt(a.advance(tap(2)), Prompt::Confirm);
+    assert_eq!(a.steps, 0);
 }
 
 #[test]
@@ -180,11 +214,16 @@ fn visible_target_and_image_are_rechecked_even_with_matching_host_signature() {
             width: 123,
             ..old.clone()
         },
+        Observation {
+            host: true,
+            ..old.clone()
+        },
     ] {
-        let mut a = requested(config(), old.clone());
-        prompt(a.advance(reply(SUBMIT)), Prompt::Confirm);
+        let mut a = bound(config(), old.clone());
+        prompt(a.advance(tap(2)), Prompt::Confirm);
         assert_eq!(a.advance(answer("")), Effect::Observe { image: true });
         reobserve(a.advance(observed(new)));
+        rejected(a.advance(observed(screen("B"))), "stale");
         assert_eq!(a.steps, 0);
     }
 }
@@ -192,7 +231,7 @@ fn visible_target_and_image_are_rechecked_even_with_matching_host_signature() {
 #[test]
 fn interrupted_image_request_repeats_read_policy_before_capture() {
     let mut a = ready();
-    assert_eq!(a.advance(reply(IMAGE)), Effect::Observe { image: true });
+    assert_eq!(a.advance(image()), Effect::Observe { image: true });
     frame_retry(&mut a, Observation::default(), 100);
     assert_eq!(
         a.advance(observed(screen("A"))),
@@ -206,13 +245,13 @@ fn interrupted_image_request_repeats_read_policy_before_capture() {
     prompt(a.advance(observed(private.clone())), Prompt::Confirm);
     reobserve(a.advance(answer("")));
     // The old screenshot request cannot follow the user to a different app.
-    messages(a.advance(observed(private)), false);
+    rejected(a.advance(observed(private)), "image_unavailable");
     assert_eq!(a.steps, 0);
 }
 
 #[test]
 fn transient_missing_isolated_frame_neither_switches_surfaces_nor_relaunches() {
-    let mut a = requested(
+    let mut a = bound(
         Config {
             isolated: true,
             ..config()
@@ -222,7 +261,7 @@ fn transient_missing_isolated_frame_neither_switches_surfaces_nor_relaunches() {
             ..screen("A")
         },
     );
-    dispatched(a.advance(reply(TAP)), "tap");
+    dispatched(a.advance(tap(1)), "tap");
     reobserve(a.advance(executed(Dispatch::Dispatched)));
     frame_retry(
         &mut a,
@@ -241,12 +280,13 @@ fn transient_missing_isolated_frame_neither_switches_surfaces_nor_relaunches() {
         a.advance(observed(screen("B"))),
         Effect::Observe { image: true }
     );
-    messages(
+    result(
         a.advance(observed(Observation {
             has_image: true,
             ..screen("B")
         })),
         true,
+        "dispatched",
     );
     assert_eq!(a.steps, 1);
 }
@@ -277,19 +317,20 @@ fn recovery_wait_can_be_paused_cancelled_or_timed_out_without_input() {
         b.advance(observed(Observation::default())),
         Effect::Wait { millis: 100 }
     );
-    terminal(b.advance(Event::Timeout), Terminal::Stop);
+    terminal(b.advance(Event::Timeout), Terminal::Timeout);
     assert_eq!(b.steps, 0);
 }
 
 #[test]
 fn unknown_outcomes_require_verification_even_when_capture_fails() {
     let mut a = ready();
-    dispatched(a.advance(reply(TAP)), "tap");
+    dispatched(a.advance(tap(1)), "tap");
     reobserve(a.advance(executed(Dispatch::OutcomeUnknown)));
     prompt(a.advance(observed(Observation::default())), Prompt::Verify);
     reobserve(a.advance(answer("")));
     frame_retry(&mut a, Observation::default(), 100);
-    assert!(messages(a.advance(observed(screen("A"))), false).contains("核查"));
-    prompt(a.advance(reply(TAP)), Prompt::TakeOver);
+    result(a.advance(observed(screen("A"))), true, "verified_by_user");
+    read(&mut a, screen("A"));
+    rejected(a.advance(tap(1)), "replay_blocked");
     assert_eq!(a.steps, 1);
 }

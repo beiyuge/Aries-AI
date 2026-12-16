@@ -217,6 +217,20 @@ void main() {
       expect(find.text('继续'), findsNothing);
     },
   );
+  for (final entry in {'STOP': '已停止', 'TIMEOUT': '已超时'}.entries) {
+    testWidgets('displays the distinct terminal reason ${entry.key}', (
+      tester,
+    ) async {
+      final host = FakeHost(frame(entry.key, message: '列表不能继续向指定方向滚动'));
+      await tester.pumpWidget(AriesTasks(host: host));
+      await tester.pumpAndSettle();
+      expect(find.text(entry.value), findsOneWidget);
+      expect(find.text(host.current.message), findsOneWidget);
+      expect(find.text('开始新任务'), findsOneWidget);
+      expect(find.text('停止任务'), findsNothing);
+      expect(host.events, isEmpty);
+    });
+  }
   testWidgets('an alarm handoff is final without claiming the alarm was set', (
     tester,
   ) async {

@@ -3,6 +3,7 @@ package com.ai.phoneagent.automation
 import androidx.annotation.Keep
 import com.ai.phoneagent.core.config.AgentConfiguration
 import com.ai.phoneagent.core.automation.ScreenMode
+import com.ai.phoneagent.core.automation.ReasoningEffort
 import com.ai.phoneagent.core.automation.alarm.ClockGoal
 import com.ai.phoneagent.core.automation.alarm.ReviewedAlarm
 import kotlinx.serialization.Serializable
@@ -55,12 +56,13 @@ internal class RunSpec(
     val baseUrl: String,
     val model: String,
     val local: Boolean,
-    val enforceDescription: Boolean,
     val mirrorToChat: Boolean,
     val background: Boolean? = null,
     val reviewedAlarm: ReviewedAlarm? = null,
     val clockGoal: ClockGoal? = null,
+    val reasoningEffort: ReasoningEffort = ReasoningEffort.DEFAULT,
 ) {
+    val modelRequired: Boolean get() = reviewedAlarm == null && clockGoal?.verifyList != true
     val config = if (level == AutomationLevel.FULL) {
         config.copy(sensitiveKeywords = AgentConfiguration.credentials)
     } else config
@@ -82,11 +84,15 @@ internal class RunSpec(
         put("backgroundAvailable", config.screenMode != ScreenMode.ACCESSIBILITY)
         put("idleTimeoutMs", config.idleTimeoutMs)
         put("level", level.name)
-        put("cloud", !local)
-        put("requireDescription", enforceDescription)
+        put("cloud", modelRequired && !local)
+        put("verifyAlarmList", clockGoal?.verifyList == true)
+        put("modelTimeoutMs", when (reasoningEffort) {
+            ReasoningEffort.HIGH -> 150_000
+            ReasoningEffort.MEDIUM -> 90_000
+            ReasoningEffort.LOW -> 60_000
+            ReasoningEffort.NONE, ReasoningEffort.DEFAULT -> 45_000
+        })
         put("maxSteps", config.maxSteps)
-        put("maxActionRepairs", config.maxActionRepairs)
-        put("maxParseRepairs", config.maxParseRepairs)
         put("maxModelRetries", config.maxModelRetries)
         put("retryDelayMs", config.modelRetryBaseDelayMs)
         put("maxHistoryTurns", config.maxHistoryTurns)

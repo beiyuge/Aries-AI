@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.test.core.app.ApplicationProvider
+import com.ai.phoneagent.core.automation.ReasoningEffort
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
@@ -61,6 +62,31 @@ class AutomationResultIdentityTest {
         assertEquals(true, store.data.first()[shizuku])
         assertEquals(false, store.data.first()[virtual])
         assertFalse(repository.automationSettings.first().countdown)
+    }
+
+    @Test fun reasoningDefaultsToProviderAndRoundTripsIndependentlyOfSafetySettings() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val store = context.virtualDisplayConfigDataStore
+        val repository = VirtualDisplayConfigRepository(context)
+        val key = stringPreferencesKey("automation_reasoning_effort")
+        val before = store.data.first()
+        try {
+            store.edit { it.remove(key) }
+            val original = repository.automationSettings.first()
+            assertEquals("default", original.reasoningEffort)
+            store.edit { it[key] = "unsupported" }
+            assertEquals(original, repository.automationSettings.first())
+            assertEquals("unsupported", store.data.first()[key])
+            for (wire in listOf("none", "low", "medium", "high", "default")) {
+                assertEquals(wire, ReasoningEffort.from(wire).wire)
+                val selection = original.copy(reasoningEffort = wire)
+                repository.saveAutomationSettings(selection)
+                assertEquals(selection, VirtualDisplayConfigRepository(context).automationSettings.first())
+            }
+            assertNull(store.data.first()[key])
+        } finally {
+            store.updateData { before }
+        }
     }
 
     @Test fun displaySettingsPreserveLegacySizesAndReadWithoutRewriting() = runBlocking {

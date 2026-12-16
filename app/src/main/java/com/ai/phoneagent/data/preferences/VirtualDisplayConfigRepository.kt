@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.ai.phoneagent.core.automation.ReasoningEffort
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
@@ -22,19 +23,31 @@ class VirtualDisplayConfigRepository(context: Context) {
         val height = intPreferencesKey("virtual_display_height")
         val countdown = booleanPreferencesKey("auto_approve_automation")
         val approvalLevel = stringPreferencesKey("rust_preview_level")
+        val reasoningEffort = stringPreferencesKey("automation_reasoning_effort")
     }
 
-    data class AutomationSettings(val level: String = "BALANCED", val countdown: Boolean = true)
+    data class AutomationSettings(
+        val level: String = "BALANCED",
+        val countdown: Boolean = true,
+        val reasoningEffort: String = ReasoningEffort.DEFAULT.wire,
+    )
     data class Display(val width: Int = 1088, val height: Int = 1920, val dpi: Int = 480)
 
     val automationSettings = store.data.map {
-        AutomationSettings(it[Keys.approvalLevel] ?: "BALANCED", it[Keys.countdown] ?: true)
+        AutomationSettings(
+            level = it[Keys.approvalLevel] ?: "BALANCED",
+            countdown = it[Keys.countdown] ?: true,
+            reasoningEffort = ReasoningEffort.from(it[Keys.reasoningEffort].orEmpty()).wire,
+        )
     }
 
     suspend fun saveAutomationSettings(settings: AutomationSettings) {
         store.edit {
             it[Keys.approvalLevel] = settings.level
             if ((it[Keys.countdown] ?: true) != settings.countdown) it[Keys.countdown] = settings.countdown
+            val effort = ReasoningEffort.from(settings.reasoningEffort)
+            if (effort == ReasoningEffort.DEFAULT) it.remove(Keys.reasoningEffort)
+            else it[Keys.reasoningEffort] = effort.wire
         }
     }
 

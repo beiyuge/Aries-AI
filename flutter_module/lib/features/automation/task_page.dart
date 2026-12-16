@@ -16,7 +16,8 @@ const _status = {
   'MODEL_REPORTED_COMPLETE': '模型报告已完成',
   'FAILED': '执行失败',
   'CANCELLED': '已停止',
-  'STOP': '已超时',
+  'STOP': '已停止',
+  'TIMEOUT': '已超时',
   'INTERRUPTED': '任务已中断',
   'UNAVAILABLE': '找不到本次任务',
 };
@@ -27,6 +28,7 @@ const _terminal = {
   'FAILED',
   'CANCELLED',
   'STOP',
+  'TIMEOUT',
   'INTERRUPTED',
   'UNAVAILABLE',
 };
@@ -106,7 +108,12 @@ class _TaskPageState extends State<TaskPage> {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final status = frame.status;
-    final isError = {'FAILED', 'STOP', 'INTERRUPTED'}.contains(status);
+    final isError = {
+      'FAILED',
+      'STOP',
+      'TIMEOUT',
+      'INTERRUPTED',
+    }.contains(status);
     final accent = isError ? colors.error : colors.primary;
     final title = _status[status] ?? '等待连接';
     final show = showLog ?? !done;

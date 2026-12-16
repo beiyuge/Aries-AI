@@ -205,8 +205,10 @@ import org.koin.android.ext.android.inject
 import org.koin.androidx.viewmodel.ext.android.viewModel
 import com.ai.phoneagent.core.automation.DeviceCapabilities
 import com.ai.phoneagent.core.automation.ExecutionPlan
+import com.ai.phoneagent.core.automation.ReasoningEffort
 import com.ai.phoneagent.core.automation.alarm.AlarmRequest
 import com.ai.phoneagent.ui.automation.AutomationDialogs
+import com.ai.phoneagent.ui.automation.AutomationReasoningControl
 
 class MainActivity : AppCompatActivity() {
 
@@ -2922,6 +2924,21 @@ class MainActivity : AppCompatActivity() {
             onModelSelect = {
                 openModelPage = true
                 navigateToRoute(Routes.Settings.route)
+            },
+            reasoningControl = {
+                val options by automationRuntime.options.collectAsState()
+                val task by automationRuntime.task.collectAsState()
+                val idle = state == InputState.Idle || state == InputState.Typing || state == InputState.VoiceIdle
+                options?.let { settings ->
+                    AutomationReasoningControl(
+                        effort = ReasoningEffort.from(settings.reasoningEffort),
+                        localModel = useLocalModel,
+                        enabled = idle && task?.status?.isTerminal != false,
+                        compact = true,
+                    ) { effort ->
+                        automationRuntime.changeOptions(settings.copy(reasoningEffort = effort.wire))
+                    }
+                }
             },
             onModeChange = { isVoice ->
                 vibrateLight()

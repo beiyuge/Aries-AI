@@ -32,9 +32,11 @@ import com.ai.phoneagent.core.automation.alarm.AlarmPrompt
 import com.ai.phoneagent.core.automation.alarm.AlarmRequest
 import com.ai.phoneagent.core.automation.alarm.ClockGoal
 import com.ai.phoneagent.core.config.AgentConfiguration
+import com.ai.phoneagent.core.automation.ReasoningEffort
 import com.ai.phoneagent.data.preferences.AppPreferencesRepository
 import com.ai.phoneagent.net.AriesApiClient
 import com.ai.phoneagent.net.AutoGlmClient
+import com.ai.phoneagent.net.ChatModelResolver
 import com.ai.phoneagent.net.ModelScopeModelDownloader
 import com.ai.phoneagent.ui.automation.AutomationStatusTone
 import java.lang.ref.WeakReference
@@ -155,12 +157,15 @@ class AutomationViewModel(
                     val spec = withContext(Dispatchers.IO) {
                         val local = isLocalModelEnabled()
                         RunSpec(runId, goal, plan.config, level, if (local) "" else getApiKey(),
-                            resolveApiBaseUrl(), resolveAutomationModel(), local,
-                            appPrefsRepository.getApiUseThirdPartyBlocking(), mirror, args.background,
-                            clockGoal = ClockGoal.from(appContext, goal))
+                            resolveApiBaseUrl(), resolveAutomationModel(local), local,
+                            mirror, args.background, clockGoal = ClockGoal.from(appContext, plan.editor),
+                            reasoningEffort = if (local) ReasoningEffort.DEFAULT else ReasoningEffort.from(settings.reasoningEffort))
                     }
-                    if (!spec.local && spec.apiKey.isBlank()) return@launch toast(R.string.settings_api_key_missing_entry)
-                    if (spec.local && !modelScopeModelDownloader.isQwen35ModelReady(appContext)) {
+                    if (plan.editor?.verifyList == true && spec.clockGoal == null) {
+                        return@launch toast(R.string.alarm_clock_unresolved)
+                    }
+                    if (spec.modelRequired && !spec.local && spec.apiKey.isBlank()) return@launch toast(R.string.settings_api_key_missing_entry)
+                    if (spec.modelRequired && spec.local && !modelScopeModelDownloader.isQwen35ModelReady(appContext)) {
                         return@launch toast(R.string.m3t_sidebar_local_model_not_ready)
                     }
                     if (!runtime.reserve(initial.copy(isolated = args.background == true))) {
@@ -195,7 +200,7 @@ class AutomationViewModel(
             if (handoff.sent && watch != null) {
                 watch.awaitEditor()?.let { alarm ->
                     runtime.start(RunSpec(initial.runId, initial.goal, AgentConfiguration.DEFAULT, level,
-                        "", "", "", local = true, enforceDescription = false, mirrorToChat = mirror,
+                        "", "", "", local = true, mirrorToChat = mirror,
                         background = false, reviewedAlarm = alarm))
                     continuing = true
                     return
@@ -361,16 +366,13 @@ class AutomationViewModel(
         return rawUrl.ifBlank { AutoGlmClient.DEFAULT_BASE_URL }
     }
 
-    private fun resolveAutomationModel(): String {
-        if (appPrefsRepository.getUseAriesApiBlocking()) {
-            return AriesApiClient.ARIES_AUTOMATION_MODEL
-        }
-        val useLocalModel = appPrefsRepository.getApiUseLocalModelBlocking()
-        val useThirdParty = appPrefsRepository.getApiUseThirdPartyBlocking()
-        if (useLocalModel) return ModelScopeModelDownloader.QWEN35_MODEL_NAME
-        if (!useThirdParty) return AutoGlmClient.PHONE_MODEL
-
-        val rawModel = appPrefsRepository.getApiThirdPartyModelBlocking().trim()
-        return rawModel.ifBlank { AutoGlmClient.DEFAULT_MODEL }
+    private fun resolveAutomationModel(local: Boolean): String {
+        val thirdParty = appPrefsRepository.getApiUseThirdPartyBlocking()
+        return ChatModelResolver.automation(
+            local = local,
+            aries = appPrefsRepository.getUseAriesApiBlocking(),
+            thirdParty = thirdParty,
+            custom = if (thirdParty) appPrefsRepository.getApiThirdPartyModelBlocking() else "",
+        )
     }
 }

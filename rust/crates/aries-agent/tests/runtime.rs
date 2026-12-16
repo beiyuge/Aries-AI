@@ -32,10 +32,19 @@ fn request(background: Option<bool>, available: bool) -> Task {
     }))
     .unwrap()
 }
-fn reply(text: &str) -> Event {
-    Event::Reply {
-        text: text.to_owned(),
-    }
+mod common;
+use common::call;
+fn route(background: bool) -> Event {
+    call("select_display", json!({"background":background}))
+}
+fn finish() -> Event {
+    call("finish", json!({"message":"done"}))
+}
+fn image() -> Event {
+    call("observe_image", json!({}))
+}
+fn read() -> Event {
+    call("read_screen", json!({}))
 }
 fn ready() -> Event {
     Event::Prepared { ready: true }
@@ -57,8 +66,12 @@ fn script(task: Task, events: Vec<Event>) -> (Vec<Value>, Turn) {
         replies: events.into(),
         ..Default::default()
     };
-    let end = runtime::run(task, &mut host)
-        .unwrap_or_else(|_| panic!("unexpected host request {:?}", host.turns.last()));
+    let end = runtime::run(task, &mut host).unwrap_or_else(|_| {
+        panic!(
+            "unexpected host request {:?}",
+            host.turns.last().unwrap()["progress"]
+        )
+    });
     assert!(host.replies.is_empty());
     assert_eq!(end.sequence as usize, host.turns.len() + 1);
     (host.turns, end)
@@ -71,14 +84,18 @@ fn chat_selects_either_display_without_a_keyword_or_extra_request() {
         if background {
             events.push(frame(true));
         }
-        events.push(reply("finish(message=done)"));
+        events.extend([read(), frame(false)]);
+        if background {
+            events.push(frame(true));
+        }
+        events.push(finish());
         let (turns, end) = script(request(Some(background), true), events);
         assert_eq!(
             turns[0]["effect"],
             json!({"type":"prepare","background":background})
         );
         assert!(turns.iter().all(|t| t["background"] == background));
-        assert_eq!(turns.last().unwrap()["effect"]["image"], background);
+        assert_eq!(turns.last().unwrap()["effect"]["image"], false);
         assert_eq!(
             serde_json::to_value(&end).unwrap()["status"],
             "MODEL_REPORTED_COMPLETE"
@@ -91,7 +108,7 @@ fn direct_task_selects_background_and_launches_once_before_observing() {
     let (turns, end) = script(
         request(None, true),
         vec![
-            reply(r#"do(action="Launch",app="阅读器",background=true)"#),
+            call("select_display", json!({"app":"阅读器","background":true})),
             ready(),
             Event::Resolved {
                 package: "example.reader".into(),
@@ -101,7 +118,9 @@ fn direct_task_selects_background_and_launches_once_before_observing() {
             },
             frame(false),
             frame(true),
-            reply("finish(message=done)"),
+            image(),
+            frame(true),
+            finish(),
         ],
     );
     let steps: Vec<_> = turns
@@ -116,6 +135,8 @@ fn direct_task_selects_background_and_launches_once_before_observing() {
             "resolve",
             "dispatch",
             "verify",
+            "image",
+            "model",
             "image",
             "model"
         ]
@@ -135,10 +156,7 @@ fn direct_task_selects_background_and_launches_once_before_observing() {
 fn unavailable_or_failed_virtual_display_never_reads_the_foreground() {
     for (task, events) in [
         (request(Some(true), false), vec![]),
-        (
-            request(None, false),
-            vec![reply("do(action=Start,background=true)")],
-        ),
+        (request(None, false), vec![route(true)]),
         (
             request(Some(true), true),
             vec![Event::Prepared { ready: false }],
@@ -156,18 +174,21 @@ fn unavailable_or_failed_virtual_display_never_reads_the_foreground() {
 }
 
 #[test]
-fn invalid_route_is_repaired_without_a_device_effect_or_default_display() {
-    let (turns, end) = script(
-        request(None, true),
-        vec![
-            reply("do(action=Tap,element=[12,13],background=true)"),
-            reply("do(action=Start,background=maybe)"),
-            reply("do(action=Launch,app=weather)"),
-        ],
-    );
-    assert!(turns.iter().all(|t| t["progress"] == "route"));
-    assert_eq!(end.status, Status::End(Terminal::Failed));
-    assert_eq!(end.steps, 0);
+fn invalid_route_cannot_select_a_default_display_or_repeat() {
+    for event in [
+        call("tap", json!({"element":[12,13],"background":true})),
+        call("select_display", json!({"background":"maybe"})),
+        call("select_display", json!({"app":"weather"})),
+    ] {
+        let (turns, end) = script(request(None, true), vec![event]);
+        assert_eq!(turns.len(), 1);
+        assert_eq!(
+            turns[0]["effect"]["tools"][0]["function"]["name"],
+            "select_display"
+        );
+        assert_eq!(end.status, Status::End(Terminal::Failed));
+        assert_eq!(end.steps, 0);
+    }
 }
 
 #[test]
@@ -178,18 +199,16 @@ fn a_screen_cannot_redirect_followup_input_to_another_display() {
             ready(),
             frame(false),
             frame(true),
-            reply("do(action=Tap,element=[1,2],background=false)"),
-            frame(false),
-            frame(true),
-            reply("finish(message=done)"),
+            call("tap", json!({"element":[1,2],"background":false})),
+            Event::Cancel,
         ],
     );
     assert_eq!(end.steps, 0);
     assert!(!turns.iter().any(|t| t["effect"]["type"] == "dispatch"));
     assert!(
-        turns.last().unwrap()["effect"]
+        turns.last().unwrap()["effect"]["messages"]
             .to_string()
-            .contains("不能切换前后台")
+            .contains("invalid_arguments")
     );
 }
 
@@ -204,10 +223,10 @@ fn decisions_share_a_budget_and_pausing_resets_it_without_reading_the_phone() {
             },
             Event::Pause,
             Event::Resume,
-            reply("do(action=Start,background=false)"),
+            route(false),
             ready(),
             frame(false),
-            reply("do(action=interact,message=which)"),
+            call("interact", json!({"message":"which"})),
             Event::Cancel,
         ],
     );
@@ -230,13 +249,20 @@ fn exhausted_idle_time_stops_before_requesting_another_effect() {
     task.idle_timeout_ms = 150;
     let (turns, end) = script(task, vec![ready(), frame(false)]);
     assert_eq!(turns[1]["timeoutMs"], 50);
-    assert_eq!(end.status, Status::End(Terminal::Stop));
+    assert_eq!(end.status, Status::End(Terminal::Timeout));
 }
 
 #[test]
 fn broken_host_aborts_without_replaying_a_dispatched_effect() {
     let mut host = Script {
-        replies: vec![ready(), frame(false), reply("do(action=Tap,element=[1,2])")].into(),
+        replies: vec![
+            ready(),
+            frame(false),
+            image(),
+            frame(true),
+            call("tap", json!({"element":[1,2]})),
+        ]
+        .into(),
         ..Default::default()
     };
     assert!(runtime::run(request(Some(false), false), &mut host).is_err());
@@ -244,99 +270,92 @@ fn broken_host_aborts_without_replaying_a_dispatched_effect() {
 }
 
 #[test]
-fn swipe_variants_dispatch_once_without_a_model_repair() {
-    for raw in [
-        "do(action=Swipe,start_x=500,start_y=760,end_x=500,end_y=260,desc=浏览)",
-        "do(action=Swipe,start=[500,760],end=[500,260])",
-        "do(action=Scroll,direction=down)",
-        "do(action=Swipe,direction=up)",
-        "Swipe(direction=向上)",
-        "Scroll(direction=DOWN)",
-        "do(action=Swipe,startX=500,startY=760,endX=500,endY=260,durationMs=400)",
-        "do(action=Swipe,start=(500,760),end=(500,260),duration=0.4)",
-        "do(action=Swipe,start=[50%,76%],end=[50%,26%],duration=400MS)",
-        "```python\ndo(action=Scroll,direction=down)\n```",
-        r#"do(action="Swipe",start="[500,760]",end="[500,260]",duration_ms=400)"#,
+fn directional_and_explicit_swipes_share_one_verified_pixel_plan() {
+    for args in [
+        json!({"direction":"up"}),
+        json!({"start":[500,760],"end":[500,260],"duration_ms":400}),
     ] {
-        let mut task = request(Some(false), false);
-        task.config.goal = "向上滑动一下".into();
-        task.config.require_description = true;
-        task.config.level = aries_core::Level::Balanced;
         let (turns, end) = script(
-            task,
+            request(Some(false), false),
             vec![
                 ready(),
                 frame(false),
-                reply(raw),
+                image(),
+                frame(true),
+                call("swipe", args),
                 Event::Executed {
                     result: Dispatch::Scrolled,
                 },
                 frame(false),
+                Event::Cancel,
             ],
         );
-        assert_eq!(turns[3]["progress"], "swipe", "{raw} {turns:?}");
+        let plans: Vec<_> = turns.iter().filter(|t| t["progress"] == "swipe").collect();
+        assert_eq!(plans.len(), 1);
         assert_eq!(
-            turns[3]["effect"]["swipe"],
+            plans[0]["effect"]["swipe"],
             json!({"startX":540,"startY":1824,"endX":540,"endY":624,"durationMs":400,"scroll":"down"})
         );
-        assert_eq!(turns[4]["progress"], "scrolled");
         assert_eq!(end.steps, 1);
-        assert_eq!(end.status, Status::End(Terminal::Succeeded));
     }
 }
 
 #[test]
-fn malformed_swipes_explain_what_failed_without_leaking_the_reply_or_injecting_input() {
-    let mut task = request(Some(false), false);
-    task.config.max_parse_repairs = 1;
-    let invalid =
-        || reply("do(action=Swipe,start=[500,760],end=[500,260],direction=up,desc=private)");
-    let (turns, end) = script(task, vec![ready(), frame(false), invalid(), invalid()]);
-    assert_eq!(turns[3]["progress"], "format");
-    assert_eq!(turns.len(), 4);
-    assert_eq!(end.steps, 0);
-    assert_eq!(end.status, Status::End(Terminal::Failed));
-    assert!(
-        matches!(end.effect, Effect::Done {message, ..} if message.contains("方向与坐标") && !message.contains("private"))
-    );
+fn unsupported_fields_and_conflicting_swipes_return_errors_without_dispatch() {
+    for args in [
+        json!({"direction":"up","start":[500,760],"end":[500,260]}),
+        json!({"direction":"up","extra":1}),
+    ] {
+        let (turns, end) = script(
+            request(Some(false), false),
+            vec![
+                ready(),
+                frame(false),
+                call("swipe", args),
+                call("swipe", json!({"direction":"up"})),
+                Event::Executed {
+                    result: Dispatch::Scrolled,
+                },
+                frame(false),
+                Event::Cancel,
+            ],
+        );
+        assert_eq!(turns[3]["progress"], "tool_error");
+        assert_eq!(turns[4]["progress"], "swipe");
+        assert_eq!(end.steps, 1);
+    }
 }
 
 #[test]
-fn unsupported_swipe_fields_are_repaired_once_before_dispatch() {
+fn high_effort_and_retries_are_bounded_per_model_turn() {
+    let mut task = request(Some(false), false);
+    task.config.model_timeout_ms = 150_000;
     let (turns, end) = script(
-        request(Some(false), false),
+        task,
         vec![
             ready(),
             frame(false),
-            reply("do(action=Swipe,direction=up,extra=4)"),
-            frame(false),
-            reply("do(action=Scroll,direction=down)"),
-            Event::Executed {
-                result: Dispatch::Scrolled,
+            Event::RequestFailed {
+                retryable: true,
+                retry_after_ms: None,
             },
-            frame(false),
-            reply("finish(message=done)"),
+            call("note", json!({"text":"memo"})),
+            Event::Timeout,
         ],
     );
-    assert_eq!(turns[3]["progress"], "repair");
-    assert_eq!(turns[4]["progress"], "model");
-    assert!(
-        turns[4]["effect"]["messages"]
-            .as_array()
-            .unwrap()
-            .last()
-            .unwrap()["content"]
-            .as_str()
-            .unwrap()
-            .contains("滑动参数冲突")
+    assert_eq!(turns[2]["timeoutMs"], 150000);
+    assert_eq!(turns[3]["timeoutMs"], 149900);
+    assert_eq!(turns[4]["timeoutMs"], 150000);
+    assert_eq!(end.status, Status::End(Terminal::Timeout));
+    assert_eq!(
+        turns[2]["effect"]["messages"],
+        turns[3]["effect"]["messages"]
     );
-    assert_eq!(turns[5]["progress"], "swipe");
-    assert_eq!(end.steps, 1);
 }
 
 #[test]
 fn recycled_rows_need_verified_movement_to_allow_the_same_scroll() {
-    let down = || reply("do(action=Scroll,direction=down)");
+    let down = || call("scroll", json!({"direction":"down"}));
     let (turns, end) = script(
         request(Some(false), false),
         vec![
@@ -363,22 +382,29 @@ fn recycled_rows_need_verified_movement_to_allow_the_same_scroll() {
     assert_eq!(turns[4]["progress"], "scrolled");
     assert_eq!(turns[6]["effect"]["swipe"], plan);
     assert_eq!(turns[7]["progress"], "verify");
-    assert_eq!(turns[9]["status"], "TAKE_OVER");
+    assert_eq!(turns[9]["progress"], "tool_error");
+    assert!(
+        turns[9]["effect"]["messages"]
+            .to_string()
+            .contains("replay_blocked")
+    );
     assert_eq!(end.steps, 2);
 }
 
 #[test]
 fn a_scroll_event_cannot_certify_an_unrelated_action() {
     for action in [
-        "do(action=Tap,element=[250,300])",
-        "do(action=Swipe,start=[100,200],end=[600,200])",
+        call("tap", json!({"element":[250,300]})),
+        call("swipe", json!({"start":[100,200],"end":[600,200]})),
     ] {
         let (_, end) = script(
             request(Some(false), false),
             vec![
                 ready(),
                 frame(false),
-                reply(action),
+                image(),
+                frame(true),
+                action,
                 Event::Executed {
                     result: Dispatch::Scrolled,
                 },
@@ -394,13 +420,15 @@ fn pausing_while_preparing_never_chooses_another_display() {
     let (turns, end) = script(
         request(None, true),
         vec![
-            reply("do(action=Start,background=true)"),
+            route(true),
             Event::Pause,
             Event::Resume,
             ready(),
             frame(false),
             frame(true),
-            reply("finish(message=done)"),
+            image(),
+            frame(true),
+            finish(),
         ],
     );
     assert_eq!(turns[2]["status"], "PAUSED");
@@ -422,11 +450,13 @@ fn selection_retries_are_bounded_and_independent_of_the_first_action() {
         task,
         vec![
             failure(),
-            reply("do(action=Start,background=false)"),
+            route(false),
             ready(),
             frame(false),
             failure(),
-            reply("finish(message=done)"),
+            read(),
+            frame(false),
+            finish(),
         ],
     );
     assert_eq!(turns[1]["effect"]["delayMs"], 700);
@@ -451,10 +481,12 @@ fn the_model_cannot_send_normalized_tap_coordinates_directly_to_android() {
         vec![
             ready(),
             frame(false),
-            reply("do(action=Tap,element=[1000,250])"),
+            image(),
+            frame(true),
+            call("tap", json!({"element":[1000,250]})),
             Event::Cancel,
         ],
     );
-    assert_eq!(turns[3]["effect"]["point"], json!({"x":1079,"y":600}));
-    assert!(turns[3]["effect"].get("swipe").is_none());
+    assert_eq!(turns[5]["effect"]["point"], json!({"x":1079,"y":600}));
+    assert!(turns[5]["effect"].get("swipe").is_none());
 }

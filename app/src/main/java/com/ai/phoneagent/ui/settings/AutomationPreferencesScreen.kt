@@ -18,9 +18,13 @@ import androidx.compose.ui.res.dimensionResource
 import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.ViewModelStoreOwner
 import com.ai.phoneagent.R
+import com.ai.phoneagent.core.automation.ReasoningEffort
+import com.ai.phoneagent.data.preferences.AppPreferencesRepository
+import com.ai.phoneagent.ui.automation.AutomationReasoningControl
 import com.ai.phoneagent.viewmodel.AutomationViewModel
 import com.ai.phoneagent.core.designsystem.theme.AriesSettingsSwitchItem
 import org.koin.androidx.compose.koinViewModel
+import org.koin.compose.koinInject
 
 /** 自动化偏好设置页：展示自动执行规则、权限状态与确认选项。 */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -36,6 +40,7 @@ fun AutomationPreferencesScreen(onBack: () -> Unit, onOpenControl: () -> Unit) {
     val vm: AutomationViewModel = koinViewModel(viewModelStoreOwner = owner)
     val task by vm.taskSnapshot.collectAsState()
     val options by vm.runtime.options.collectAsState()
+    val localModel by koinInject<AppPreferencesRepository>().apiUseLocalModelFlow.collectAsState(initial = null)
     // 无任务或任务已结束时才允许修改配置
     val editable = task == null || task?.status?.isTerminal == true
     val spacing = dimensionResource(com.ai.phoneagent.core.designsystem.R.dimen.aries_page_padding)
@@ -75,6 +80,15 @@ fun AutomationPreferencesScreen(onBack: () -> Unit, onOpenControl: () -> Unit) {
             }
             val config = options
             if (config != null) {
+                item {
+                    AutomationReasoningControl(
+                        effort = ReasoningEffort.from(config.reasoningEffort),
+                        localModel = localModel == true,
+                        enabled = editable && localModel != null,
+                    ) { effort ->
+                        vm.runtime.changeOptions(config.copy(reasoningEffort = effort.wire))
+                    }
+                }
                 item {
                     Text(stringResource(R.string.automation_engine_risk_level), style = MaterialTheme.typography.titleMedium)
                 }

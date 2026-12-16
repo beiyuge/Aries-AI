@@ -1,6 +1,9 @@
+use serde_json::json;
+mod common;
 use aries_agent::Agent;
 use aries_core::clock::{Picker, ReviewedAlarm, Time, Wheel};
 use aries_core::{Action, Config, Dispatch, Effect, Event, Level, Observation, Prompt, Terminal};
+use common::call;
 
 fn wheel(value: u8) -> Wheel {
     Wheel {
@@ -29,7 +32,6 @@ fn start(reviewed: Option<Time>, level: Level) -> Agent {
     let mut agent = Agent::new(Config {
         goal: "帮我添加晚上七点五十的闹钟".into(),
         level,
-        require_description: true,
         reviewed_alarm: reviewed.map(|time| ReviewedAlarm {
             key: "window/columns".into(),
             package: "com.android.deskclock".into(),
@@ -52,8 +54,15 @@ fn wake(agent: &mut Agent, frame: &Observation) -> Effect {
     assert_eq!(agent.advance(Event::Wake), Effect::Observe { image: false });
     observe(agent, frame)
 }
-fn reply(agent: &mut Agent, text: &str) -> Effect {
-    agent.advance(Event::Reply { text: text.into() })
+fn read_clock(a: &mut Agent, frame: &Observation) -> String {
+    assert_eq!(
+        a.advance(call("read_clock", json!({}))),
+        Effect::Observe { image: false }
+    );
+    let Effect::Request { messages, .. } = observe(a, frame) else {
+        panic!()
+    };
+    messages.last().unwrap().content.clone()
 }
 fn dispatched(effect: Effect, op: &str) -> Action {
     let Effect::Dispatch {
@@ -125,15 +134,17 @@ fn a_reviewed_add_page_uses_no_model_and_saves_only_after_two_matching_reads() {
 fn model_asks_for_complete_24h_time_once_with_one_confirmation_and_no_implicit_save() {
     let mut a = start(None, Level::Balanced);
     let frame = editor(7, 49, Some(1));
-    let Effect::Request { messages, .. } = observe(&mut a, &frame) else {
+    let Effect::Request { tools, .. } = observe(&mut a, &frame) else {
         panic!()
     };
-    let prompt = &messages.last().unwrap().content;
-    assert!(prompt.contains("滚轮当前选中 19:49") && prompt.contains("SetTime"));
+    assert!(tools.iter().any(|t| t["function"]["name"] == "set_time"));
+    assert!(!tools.iter().any(|t| t["function"]["name"] == "scroll_to"));
+    let prompt = read_clock(&mut a, &frame);
+    assert!(prompt.contains(r#""hour":19"#) && prompt.contains(r#""minute":49"#));
     let Effect::Ask {
         kind: Prompt::Confirm,
         message,
-    } = reply(&mut a, "do(action=SetTime,hour=19,minute=50)")
+    } = a.advance(call("set_time", json!({"hour": 19, "minute": 50})))
     else {
         panic!()
     };
@@ -158,7 +169,10 @@ fn model_asks_for_complete_24h_time_once_with_one_confirmation_and_no_implicit_s
             .content
             .contains("已核对滚轮时间为 19:50")
     );
-    stopped(reply(&mut a, "finish(message=已设置)"));
+    assert!(matches!(
+        a.advance(call("finish", json!({"message":"已设置"}))),
+        Effect::Request { .. }
+    ));
 }
 
 #[test]
@@ -246,24 +260,32 @@ fn a_changed_or_untrusted_add_page_never_receives_a_save() {
 #[test]
 fn model_cannot_inject_a_wheel_move_save_or_invalid_time() {
     for command in [
-        "do(action=adjust_time,part=hour,direction=forward,desc=x)",
-        "do(action=save_alarm,desc=x)",
-        "SetTime(hour=24,minute=10)",
-        "SetTime(hour=12,minute=60)",
-        "SetTime(hour=-1,minute=00)",
-        "SetTime(hour=08)",
-        "SetTime(hour=08,minute=50,id=1)",
-        "do(action=Scroll,direction=up)",
+        call(
+            "adjust_time",
+            json!({"part": "hour", "direction": "forward"}),
+        ),
+        call("save_alarm", json!({})),
+        call("set_time", json!({"hour": 24, "minute": 10})),
+        call("set_time", json!({"hour": 12, "minute": 60})),
+        call("set_time", json!({"hour": -1, "minute": 0})),
+        call("set_time", json!({"hour": 8})),
+        call("set_time", json!({"hour": 8, "minute": 50, "id": 1})),
+        call("scroll", json!({"direction": "up"})),
     ] {
         let mut a = start(None, Level::Full);
         assert!(matches!(
             observe(&mut a, &editor(8, 48, Some(0))),
             Effect::Request { .. }
         ));
-        assert_eq!(
-            reply(&mut a, command),
-            Effect::Observe { image: false },
-            "{command}"
+        let Effect::Request { messages, .. } = a.advance(command) else {
+            panic!("invalid command sent")
+        };
+        assert!(
+            messages
+                .last()
+                .unwrap()
+                .content
+                .contains("invalid_arguments")
         );
         assert_eq!(a.steps, 0);
     }
@@ -329,7 +351,7 @@ fn explicit_screen_alarm_uses_the_instruction_before_planning_without_approving_
     let mut other = editor(7, 47, Some(0));
     other.package = "other.clock".into();
     assert!(matches!(observe(&mut a, &other), Effect::Request { .. }));
-    stopped(reply(&mut a, "SetTime(hour=7,minute=50)"));
+    stopped(a.advance(call("set_time", json!({"hour": 7, "minute": 50}))));
     assert_eq!(a.steps, 0);
 }
 
@@ -361,8 +383,9 @@ fn viewing_the_add_alarm_screen_does_not_imply_a_request_to_save() {
         observe(&mut a, &editor(8, 48, Some(0))),
         Effect::Request { .. }
     ));
+    read_clock(&mut a, &editor(8, 48, Some(0)));
     assert!(matches!(
-        reply(&mut a, "finish(message=已打开)"),
+        a.advance(call("finish", json!({"message": "已打开"}))),
         Effect::Done {
             status: Terminal::ModelReportedComplete,
             ..

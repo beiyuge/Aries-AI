@@ -18,9 +18,10 @@ import com.ai.phoneagent.core.automation.ScreenMode
 import com.ai.phoneagent.core.automation.TaskSnapshot
 import com.ai.phoneagent.core.automation.TaskStatus
 import com.ai.phoneagent.core.config.AgentConfiguration
-import com.ai.phoneagent.data.model.ChatContent
-import com.ai.phoneagent.data.model.ContentPart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
@@ -60,7 +61,7 @@ class AutomationChannelDeviceTest {
         }
         val virtual = mode == ScreenMode.VIRTUAL
         val spec = RunSpec(
-            "channel-" + mode.name, if (virtual) "open $fixture" else "Run fixture", AgentConfiguration(screenMode = mode), AutomationLevel.BALANCED, "", "", "script", false, false, false,
+            "channel-" + mode.name, if (virtual) "open $fixture" else "Run fixture", AgentConfiguration(screenMode = mode), AutomationLevel.BALANCED, "", "", "script", false, false,
         )
         val controls = Channel<ControlEvent>(4)
         var confirmed = 0
@@ -68,27 +69,28 @@ class AutomationChannelDeviceTest {
         var sawOutcome = false
         var calls = 0
         var routed = false
-        val model = AutomationModel { messages ->
+        val model = AutomationModel { request ->
             if (!routed) {
                 routed = true
-                assertTrue(messages.last().content is ChatContent.Text)
-                return@AutomationModel if (virtual) "do(action=Launch,package=$fixture,background=true)"
-                    else "do(action=Start,background=false)"
+                check(request.tools.size == 1)
+                return@AutomationModel request.fixtureTool("select_display") {
+                    put("background", virtual)
+                    if (virtual) put("app", fixture)
+                }
             }
-            val content = messages.last().content
-            val text = when (content) {
-                is ChatContent.Text -> content.text
-                is ChatContent.Multimodal -> content.parts.filterIsInstance<ContentPart.TextPart>().single().text
-            }
-            assertTrue("Unexpected foreground application", text.contains("当前应用：" + fixture + "，"))
-            if (virtual) assertTrue("Missing virtual frame", content is ChatContent.Multimodal)
-            if (text.contains(expectedLabel)) {
+            val receipt = request.receipt()
+            if (receipt.string("code") != "screen") return@AutomationModel request.fixtureTool("read_screen")
+            val data = receipt.getValue("data").jsonObject
+            assertEquals(fixture, data.string("package"))
+            if (data.string("text").contains(expectedLabel)) {
                 sawOutcome = true
-                "finish(message=done)"
+                request.fixtureTool("finish") { put("message", "done") }
             } else {
                 check(++calls == 1) { "The original tap must never be requested twice" }
-                val id = checkNotNull(Regex("""\[(\d+)] Fixture button""").find(text)).groupValues[1]
-                "do(action=Tap,id=$id,desc=Fixture)"
+                val item = data.getValue("elements").jsonArray.single {
+                    it.jsonObject.string("label").removePrefix("+ ") == "Fixture button"
+                }.jsonObject
+                request.fixtureTool("tap") { put("id", item.getValue("id")) }
             }
         }
         ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->

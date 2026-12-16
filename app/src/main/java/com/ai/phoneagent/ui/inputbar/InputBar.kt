@@ -88,6 +88,7 @@ fun InputBar(
     onModeChange: (Boolean) -> Unit,
     voiceAmplitude: Float = 0f,
     modifier: Modifier = Modifier,
+    reasoningControl: @Composable () -> Unit = {},
     // 上滑取消手势上报：progress=上滑归一进度(0..1，阈值处=1)，isCancelling=是否已进入取消区
     onUpdateCancelState: (progress: Float, isCancelling: Boolean) -> Unit = { _, _ -> }
 ) {
@@ -205,11 +206,13 @@ fun InputBar(
                 Spacer(Modifier.width(spacingXs))
                 Text(stringResource(if (agentModeEnabled) R.string.ui_v2_agent_on else R.string.ui_v2_agent_off), style = MaterialTheme.typography.labelSmall)
             }
-            TextButton(onClick = onModelSelect, contentPadding = PaddingValues(horizontal = spacingXs),
+            TextButton(onClick = onModelSelect, modifier = Modifier.weight(1f, fill = false),
+                contentPadding = PaddingValues(horizontal = spacingXs),
                 colors = ButtonDefaults.textButtonColors(contentColor = colorScheme.onSurfaceVariant)) {
                 Text(modelName, modifier = Modifier.weight(1f, fill = false), style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Icon(Lucide.ChevronDown, null, Modifier.size(dimensionResource(com.ai.phoneagent.core.designsystem.R.dimen.aries_nav_icon)))
             }
+            reasoningControl()
         }
         Box(
             modifier = Modifier

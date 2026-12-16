@@ -1,252 +1,207 @@
 use aries_core::{Config, Observation};
-use aries_model::{History, parse, wait_ms};
+use aries_model::{Call, Conversation, Receipt, Scope, route};
+use serde_json::{Value, json};
+
+fn message(id: &str, name: &str, args: Value) -> Value {
+    json!({"role":"assistant","tool_calls":[{"type":"function","id":id,
+        "function":{"name":name,"arguments":args.to_string()}}]})
+}
+fn decode(name: &str, args: Value) -> Call {
+    Call::decode(&message("c", name, args), 1).unwrap()
+}
 
 #[test]
-fn reasoning_is_neither_an_action_nor_history() {
-    let wire = "<think><answer>do(action=Tap,id=77)</answer></think><answer>finish(message=\"ok\")</answer>";
-    assert_eq!(parse(wire, true).unwrap().name, "finish");
-    assert!(
-        parse(
-            "<think><answer>do(action=Tap,id=77)</answer></think>",
-            false
-        )
-        .is_err()
-    );
-    let mut memory = History::default();
-    let cfg = Config::default();
-    memory.remember("question".into(), wire, &cfg);
-    let messages = memory.messages(&cfg, &Observation::default(), "received");
-    assert!(!messages.iter().any(|m| m.content.contains("77")));
+fn only_one_function_may_cross_the_wire() {
+    let good = message("a", "tap", json!({"id":3}));
+    let call = &good["tool_calls"][0];
+    for bad in [
+        json!({"role":"user","tool_calls":[call]}),
+        json!({"tool_calls":[call,call]}),
+        json!({"tool_calls":[],"content":"{\"name\":\"back\",\"arguments\":{}}"}),
+        json!({"tool_calls":[{"id":"ok","type":"other","function":call["function"]}]}),
+        json!({"tool_calls":[{"type":"function","function":call["function"]}]}),
+        message("", "tap", json!({"id":1})),
+        message("id\ninjection", "tap", json!({"id":1})),
+        message("a", "tap", json!([{"id":1}])),
+        message("a", "", json!({})),
+    ] {
+        assert!(Call::decode(&bad, 0).is_err(), "{bad}");
+    }
+    for args in ["{\"id\":1,\"id\":2}", "{\"id\":1} {}", "[]", "null", "{"] {
+        let mut bad = good.clone();
+        bad["tool_calls"][0]["function"]["arguments"] = json!(args);
+        assert!(Call::decode(&bad, 0).is_err());
+    }
 }
+
 #[test]
-fn accepts_normal_model_variations() {
-    let action = parse(
-        r#"【回答开始】do(action="Click", element=[100, 900],desc="定位")【回答结束】"#,
-        true,
-    )
-    .unwrap();
-    assert_eq!(action.name, "tap");
-    assert_eq!(action.field("element"), "100, 900");
+fn text_compatibility_requires_a_complete_json_envelope() {
+    for text in [
+        "do(action=tap,id=1)",
+        "finish(message=ok)",
+        "<think>{}</think>",
+        r#"{"name":"tap","arguments":{"id":1,"id":2}}"#,
+        r#"{"name":"back","arguments":{},"id":"a"}"#,
+        r#"{"name":"back","arguments":{}} {}"#,
+        r#"执行 {"name":"home","arguments":{}}"#,
+    ] {
+        assert!(Call::decode(&json!({"content":text}), 5).is_err(), "{text}");
+    }
+    let call = Call::decode(&json!({"content":r#"<think>ignored</think>{"name":"type","arguments":{"text":"a,()=\"b\"\n🍎"}}"#}),5).unwrap();
+    assert_eq!(call.id, "local_5");
     assert_eq!(
-        parse("do(action='start_app',app='Settings')", false)
-            .unwrap()
-            .name,
-        "launch"
-    );
-    assert_eq!(
-        parse(r#"do(action="Input",text="a,()=\"b\"\n🍎")"#, false)
-            .unwrap()
-            .field("text"),
+        Scope::Surface.action(&call).unwrap().field("text"),
         "a,()=\"b\"\n🍎"
     );
 }
+
 #[test]
-fn rejects_multiple_incomplete_and_malformed_actions() {
-    for raw in [
-        "<think>do(action=tap)",
-        "<answer>do(action=Tap)",
-        "<answer>do(action=tap)</answer><answer>finish()</answer>",
-        "do(action=Tap,id=1) do(action=Home)",
-        "do(action=Tap,id=1,ID=2)",
-        "do(action=tap,element=[0,1001])",
-        "do(action=tap,element=[NaN,10])",
-        "do(action=Finish)",
-        "finish(action=tap)",
-        "do(action=Tap,id=\"1)",
-        "please do(action=home)",
-        "do(action=Tap,desc=test())",
-    ] {
-        assert!(parse(raw, false).is_err(), "{raw}");
+fn schema_and_validator_share_one_allowlist_per_phase() {
+    for scope in [Scope::Route, Scope::Start, Scope::Surface, Scope::Picker] {
+        let schemas = scope.schemas();
+        let mut names = std::collections::HashSet::new();
+        for s in &schemas {
+            assert_eq!(s["type"], "function");
+            let f = &s["function"];
+            assert!(names.insert(f["name"].as_str().unwrap()));
+            assert_eq!(f["parameters"]["additionalProperties"], false);
+            assert!(f["parameters"]["properties"].is_object());
+        }
+        for name in ["save_alarm", "adjust_time", "call_api", "shell", "fetch"] {
+            assert!(!names.contains(name));
+            assert!(scope.action(&decode(name, json!({}))).is_err());
+        }
+        assert_eq!(names.contains("select_display"), scope == Scope::Route);
+        assert_eq!(
+            names.contains("read_screen"),
+            matches!(scope, Scope::Surface | Scope::Picker)
+        );
+        assert_eq!(names.contains("set_time"), scope == Scope::Picker);
+        for op in ["swipe", "scroll", "scroll_to"] {
+            assert_eq!(names.contains(op), scope == Scope::Surface);
+        }
     }
-    assert!(parse(&"x".repeat(65537), false).is_err());
 }
+
 #[test]
-fn notes_and_turns_have_independent_caps() {
-    let mut history = History::default();
-    let cfg = Config {
-        max_history_turns: 2,
-        ..Config::default()
-    };
-    for i in 0..10 {
-        history.remember(format!("in-{i}"), "reply", &cfg);
-        history.note(&format!("memo-{i}"));
+fn rejects_extra_selectors_ranges_and_wrong_types_before_dispatch() {
+    for (name, args) in [
+        ("tap", json!({})),
+        ("tap", json!({"id":"1"})),
+        ("tap", json!({"id":1,"element":[1,2]})),
+        ("tap", json!({"id":1,"background":true})),
+        ("tap", json!({"element":[1,1001]})),
+        ("swipe", json!({"start":[1,2]})),
+        (
+            "swipe",
+            json!({"direction":"down","start":[1,2],"end":[3,4]}),
+        ),
+        ("swipe", json!({"start":[-1,2],"end":[3,4]})),
+        ("swipe", json!({"direction":"up","duration_ms":5001})),
+        ("scroll_to", json!({"position":10,"text":"no"})),
+        ("scroll_to", json!({"position":0})),
+        ("wait", json!({"duration_ms":"3s"})),
+        ("wait", json!({"duration_ms":0})),
+        ("get_page_info", json!({"url":"https://invalid.invalid"})),
+        ("note", json!({"text":"x".repeat(513)})),
+    ] {
+        assert!(
+            Scope::Surface.action(&decode(name, args.clone())).is_err(),
+            "{name}: {args}"
+        );
     }
-    let messages = history.messages(&cfg, &Observation::default(), "ready");
-    assert_eq!(messages.len(), 6);
-    assert_eq!(messages[1].content, "in-8");
-    assert!(messages.last().unwrap().content.contains("memo-2"));
-    assert!(!messages.last().unwrap().content.contains("memo-1"));
-    let zero = Config {
-        max_history_turns: 0,
-        ..cfg
-    };
-    history.remember("no-history".into(), "reply", &zero);
+}
+
+#[test]
+fn direction_and_precise_gesture_remain_distinct() {
+    let act = |name, args| Scope::Surface.action(&decode(name, args)).unwrap();
+    let finger = act("swipe", json!({"direction":"up"}));
+    let page = aries_model::unbound_scroll(act("scroll", json!({"direction":"down"}))).unwrap();
+    assert_eq!(finger, page);
+    assert_eq!(finger.field("start"), "500,760");
+    let custom = act(
+        "swipe",
+        json!({"start":[800,425],"end":[100,344],"duration_ms":300}),
+    );
+    assert_eq!(custom.field("end"), "100,344");
+    assert_eq!(custom.field("duration"), "300");
     assert_eq!(
-        history
-            .messages(&zero, &Observation::default(), "ready")
-            .len(),
-        2
+        act("wait", json!({"duration_ms":20})).field("duration"),
+        "20"
     );
 }
-#[test]
-fn waits_have_defined_units_and_overflow_checks() {
-    assert_eq!(wait_ms("100"), Some(100));
-    assert_eq!(wait_ms("2"), Some(2000));
-    assert_eq!(wait_ms("30ms"), Some(30));
-    assert_eq!(wait_ms("70s"), Some(70000));
-    assert_eq!(wait_ms("18446744073709551615s"), None);
-    assert_eq!(wait_ms("-1"), None);
-}
 
 #[test]
-fn normalizes_complete_legacy_swipe_coordinates() {
-    let a = parse(
-        "do(action=Swipe,start_x=500,start_y=760,end_x=500,end_y=260,desc=浏览)",
-        true,
-    )
-    .unwrap();
-    assert_eq!(a.field("start"), "500,760");
-    assert_eq!(a.field("end"), "500,260");
-    assert_eq!(a.field("desc"), "浏览");
-    assert_eq!(a.fields.len(), 3);
-}
-
-#[test]
-fn never_disambiguates_mixed_or_invalid_swipes_by_guessing() {
-    for invalid in [
-        "Swipe(direction=up,start_x=500)",
-        "Swipe(start=[1,2],end=[3,4],start_y=5)",
-        "Swipe(startX=1,start_x=2,start_y=3,end_x=4,end_y=5)",
-        "Swipe(start_x=10,start_y=50,end_y=60)",
-        "Swipe(start_x=-1,start_y=30,end_x=20,end_y=30)",
-        "Swipe(start=[101%,20%],end=[50%,10%])",
-        "Swipe(start=[50%,NaN%],end=[500,260])",
-        "Swipe(start=(1,2],end=(3,4))",
-        "Swipe(direction=up,duration=200,durationMs=400)",
-        "Swipe(direction=up,duration_ms=0.4)",
-        "Scroll(direction=down,action=Tap)",
-        "Swipe(direction=down) Scroll(direction=up)",
-        "```python\nSwipe(direction=down)\nfinish()\n```",
-        "```python\nSwipe(direction=down)\n```\nmore",
-        "请执行 Swipe(direction=down)",
-    ] {
-        assert!(parse(invalid, false).is_err(), "{invalid}");
-    }
-}
-
-#[test]
-fn swipe_direction_describes_the_finger() {
-    for (direction, start, end) in [
-        ("up", "500,760", "500,260"),
-        ("向下", "500,260", "500,760"),
-        ("left", "760,500", "260,500"),
-        ("RIGHT", "260,500", "760,500"),
-    ] {
-        let a = parse(&format!("Swipe(direction={direction},desc=翻页)"), true).unwrap();
-        assert_eq!(a.field("start"), start);
-        assert_eq!(a.field("end"), end);
-        assert_eq!(a.field("desc"), "翻页");
-    }
-}
-
-#[test]
-fn supplies_a_description_for_clear_directions_only() {
-    let a = parse("do(action=Swipe,start=[500,760],end=[500,260])", true).unwrap();
-    assert!(!a.field("desc").is_empty());
-    for non_scroll in [
-        "do(action=Tap,element=[500,760])",
-        "do(action=Swipe,start=[500,760],end=[500,760])",
-        "do(action=Swipe,start=[500,760],end=[500,260],duration=2s)",
-    ] {
-        assert!(parse(non_scroll, true).is_err());
-    }
-}
-
-#[test]
-fn scroll_direction_describes_the_content_and_never_overrides_coordinates() {
-    for (direction, start, end) in [("down", "500,760", "500,260"), ("up", "500,260", "500,760")] {
-        let a = parse(&format!("do(action=Scroll,direction={direction})"), false).unwrap();
-        assert_eq!(a.name, "scroll");
-        assert_eq!(a.field("direction"), direction);
-        let a = aries_model::unbound_scroll(a).unwrap();
-        assert_eq!(a.name, "swipe");
-        assert_eq!(a.field("start"), start);
-        assert_eq!(a.field("end"), end);
-        assert!(!a.fields.contains_key("direction"));
-    }
-    for invalid in [
-        "do(action=Scroll,direction=sideways)",
-        "do(action=Scroll,direction=down,start=[20,300])",
-        "do(action=Scroll,direction=up,end=[40,500])",
-    ] {
-        assert!(parse(invalid, false).is_err());
-    }
-}
-
-#[test]
-fn routing_only_launches_a_named_app_via_launch_on_either_display() {
-    use aries_model::route::parse_route;
+fn route_requires_a_boolean_and_cannot_consume_a_device_action() {
     for background in [true, false] {
-        let start = parse_route(&format!("do(action=Start,background={background})")).unwrap();
-        assert_eq!(start.background, background);
-        assert!(start.app.is_none());
-        let launch = parse_route(&format!(
-            "do(action=Launch,package=example.reader,background={background})"
+        let route = route::select(&decode(
+            "select_display",
+            json!({"background":background,"app":"阅读器"}),
         ))
         .unwrap();
-        assert_eq!(launch.background, background);
-        assert_eq!(launch.app.as_deref(), Some("example.reader"));
+        assert_eq!(route.background, background);
+        assert_eq!(route.app.as_deref(), Some("阅读器"));
     }
-    for reply in [
-        "do(action=Start,app=clock,background=false)",
-        "do(action=Launch,app=clock,package=other,background=true)",
-        "do(action=Start,background=false,background=true)",
-        "do(action=Start,background=true,level=FULL)",
-        "do(action=Launch,background=false)",
-        "do(action=Launch,app=clock)",
-        "do(action=Tap,element=[0,0],background=false)",
+    for args in [
+        json!({}),
+        json!({"background":"true"}),
+        json!({"background":false,"id":1}),
     ] {
-        assert!(parse_route(reply).is_err(), "{reply}");
+        assert!(route::select(&decode("select_display", args)).is_err());
     }
+    assert!(route::select(&decode("tap", json!({"id":1}))).is_err());
 }
 
 #[test]
-fn list_hints_never_include_host_keys_or_text_outside_the_authorized_snapshot() {
-    use aries_core::list::{ListInfo, ListItem};
-    let mut o = Observation {
-        text: "已展示的标题".into(),
-        lists: vec![ListInfo {
-            key: "opaque-window-binding".into(),
-            rows: 32,
-            visible: vec![
-                ListItem {
-                    row: 3,
-                    label: "已展示的标题".into(),
-                    ..Default::default()
-                },
-                ListItem {
-                    row: 4,
-                    label: "outside-text-budget".into(),
-                    ..Default::default()
-                },
-            ],
-            ..Default::default()
-        }],
+fn history_keeps_atomic_pairs_but_discards_old_data_and_reasoning() {
+    let mut c = Conversation::default();
+    let cfg = Config::default();
+    let o = Observation {
+        package: "reader".into(),
+        key: "private frame".into(),
+        text: "private tree".into(),
         ..Default::default()
     };
-    let prompt = |o: &Observation| {
-        History::default()
-            .messages(&Config::default(), o, "")
-            .pop()
-            .unwrap()
-            .content
-    };
-    let input = prompt(&o);
-    assert!(input.contains("列表 1") && input.contains("3-4"));
-    assert!(!input.contains("opaque-window-binding") && !input.contains("outside-text-budget"));
-    o.protected = true;
-    assert!(!prompt(&o).contains("列表 1"));
-    o.protected = false;
-    o.host = true;
-    assert!(!prompt(&o).contains("列表 1"));
+    for i in 0..10 {
+        let mut msg = message(&format!("c{i}"), "read_screen", json!({}));
+        msg["reasoning_content"] = json!("private reasoning");
+        msg["content"] = json!("untrusted prose");
+        c.begin(&msg).unwrap();
+        assert!(c.begin(&msg).is_err());
+        c.complete(
+            Receipt::ok("screen", "ok").data(json!({"body":format!("page-{i}")})),
+            2,
+        );
+        c.note(&format!("memo-{i}"));
+    }
+    let history = c.messages(&cfg, &o, "ok");
+    assert_eq!(history.len(), 6);
+    for (i, pair) in history[2..].as_chunks::<2>().0.iter().enumerate() {
+        assert_eq!(pair[0].role, "assistant");
+        assert_eq!(pair[1].role, "tool");
+        let id = format!("c{}", i + 8);
+        assert_eq!(pair[0].tool_calls[0]["id"], id);
+        assert_eq!(pair[1].tool_call_id.as_ref(), Some(&id));
+    }
+    let text = serde_json::to_string(&history).unwrap();
+    for private in ["private", "untrusted prose", "page-8", "memo-1"] {
+        assert!(!text.contains(private));
+    }
+    assert!(text.contains("page-9") && text.contains("memo-2"));
+    assert!(
+        c.begin(&message("c0", "home", json!({}))).is_err(),
+        "old ID replayed after eviction"
+    );
+}
+
+#[test]
+fn zero_history_still_delivers_the_latest_receipt() {
+    let mut c = Conversation::default();
+    for id in ["a", "b"] {
+        c.begin(&message(id, "note", json!({"text":"v"}))).unwrap();
+        c.complete(Receipt::ok("ok", "noted"), 0);
+    }
+    let out = c.messages(&Config::default(), &Observation::default(), "");
+    assert_eq!(out.len(), 4);
+    assert_eq!(out[3].tool_call_id.as_deref(), Some("b"));
 }

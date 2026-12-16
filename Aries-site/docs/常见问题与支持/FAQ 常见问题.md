@@ -479,42 +479,11 @@ private fun shouldUseShizukuInteraction(): Boolean {
 2. **Shizuku 通道** → 次优先，非虚拟屏下的系统级交互
 3. **无障碍服务通道** → 兜底方案，兼容性最广
 
-### Q22: 系统提示词是如何构建的？
+### Q22 如何控制自动化模型的思考强度和工具选择？
 
-**A:** `PromptTemplates` 负责构建发送给大模型的系统提示词：
+在首页输入框上方点「思考」，或进入「设置 → 自动化设置」。选择会应用到之后的自动化任务。支持分档的接口可以选择低、中、高。部分模型只支持打开或关闭，执行记录会提示实际采用的设置。
 
-```kotlin
-fun buildSystemPrompt(
-        screenW: Int,
-        screenH: Int,
-        config: Any?,
-        enforceDesc: Boolean = false,
-): String {
-    // 计算屏幕宽高比
-    val ratio = if (screenW > 0 && screenH > 0) {
-        val d = gcd(screenW, screenH)
-        "${screenW / d}:${screenH / d}"
-    } else "1:1"
-
-    return """# 移动 UI 自动化核心提示词
-
-请直接输出动作，不要输出其他说明。
-输出格式：
-<answer>
-	do(action="操作名", 参数="值", desc="动作简述")
-</answer>
-
-动作说明：
-- 启动应用: do(action="Launch", app="应用名", desc="启动XXX")
-- 点击: do(action="Tap", element=[500,300], desc="点击搜索框")
-- 输入: do(action="Type", text="内容", desc="输入内容")
-- 滑动: do(action="Swipe", start=[500,800], end=[500,200], desc="向上滑动")
-..."""
-}
-```
-> Source: [PromptTemplates.kt](https://github.com/ZG0704666/Aries-AI/blob/main/app/src/main/java/com/ai/phoneagent/core/templates/PromptTemplates.kt#L36-L80)
-
-> **设计意图**：提示词要求模型直接输出结构化动作指令（do 格式），而非自然语言描述，确保动作解析器能精确提取操作参数。同时传递屏幕分辨率和宽高比信息给模型，提高坐标点击的准确度。
+模型根据每次请求附带的工具定义选择一个函数。界面元素和截图需要按需读取，工具结果会反馈给模型。若模型多次无法调用工具，请确认端点支持 Chat Completions 工具协议，参阅[工具格式](../自动化引擎/动作解析器%20(ActionParser).md)。
 
 ### Q23: 工具系统如何注册和分类？
 

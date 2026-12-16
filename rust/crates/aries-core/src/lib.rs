@@ -4,6 +4,7 @@ pub mod clock;
 pub mod gesture;
 pub mod list;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::collections::BTreeMap;
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
@@ -32,10 +33,9 @@ pub struct Config {
     #[serde(skip)]
     pub isolated: bool,
     pub cloud: bool,
-    pub require_description: bool,
+    pub verify_alarm_list: bool,
+    pub model_timeout_ms: u64,
     pub max_steps: u32,
-    pub max_action_repairs: u32,
-    pub max_parse_repairs: u32,
     pub max_model_retries: u32,
     pub retry_delay_ms: u64,
     pub max_history_turns: usize,
@@ -52,10 +52,9 @@ impl Default for Config {
             level: Level::Balanced,
             isolated: false,
             cloud: true,
-            require_description: false,
+            verify_alarm_list: false,
+            model_timeout_ms: 45_000,
             max_steps: 100,
-            max_action_repairs: 1,
-            max_parse_repairs: 2,
             max_model_retries: 3,
             retry_delay_ms: 700,
             max_history_turns: 6,
@@ -77,6 +76,7 @@ pub struct Observation {
     pub targets: BTreeMap<String, String>,
     pub lists: Vec<list::ListInfo>,
     pub picker: Option<clock::Picker>,
+    pub alarm: Option<clock::AlarmScene>,
     pub has_image: bool,
     pub poor_tree: bool,
     pub protected: bool,
@@ -148,8 +148,8 @@ pub enum Event {
     Observed {
         observation: Observation,
     },
-    Reply {
-        text: String,
+    Model {
+        message: Value,
     },
     RequestFailed {
         retryable: bool,
@@ -191,6 +191,7 @@ pub enum Terminal {
     Failed,
     Cancelled,
     Stop,
+    Timeout,
     Interrupted,
 }
 
@@ -198,6 +199,21 @@ pub enum Terminal {
 pub struct Message {
     pub role: String,
     pub content: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub tool_calls: Vec<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tool_call_id: Option<String>,
+}
+
+impl Message {
+    pub fn text(role: &str, content: impl Into<String>) -> Self {
+        Self {
+            role: role.into(),
+            content: content.into(),
+            tool_calls: vec![],
+            tool_call_id: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -211,6 +227,7 @@ pub enum Effect {
     },
     Request {
         messages: Vec<Message>,
+        tools: Vec<Value>,
         image: bool,
         #[serde(rename = "delayMs")]
         delay_ms: u64,

@@ -26,6 +26,7 @@ import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.ConnectionPool
 import okhttp3.EventListener
+import okhttp3.HttpUrl
 import okhttp3.Response
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
@@ -176,7 +177,7 @@ object AutoGlmClient {
         const val DEFAULT_BASE_URL = "https://open.bigmodel.cn/api/paas/v4/"
         const val DEFAULT_MODEL = "glm-4.6v-flash"
 
-        /** 手机自动化场景使用的模型标识（保留上游标识以对接服务端协议）。 */
+        /** 兼容显式指定的旧版文本模型。默认自动化使用支持工具调用的 DEFAULT_MODEL。 */
         const val PHONE_MODEL = "autoglm-phone"
 
         private const val DEFAULT_TEMPERATURE = 0.0f
@@ -185,7 +186,7 @@ object AutoGlmClient {
         private const val DEFAULT_MAX_TOKENS = 4096
 
         /** 规范化 baseUrl：补全协议、校验 scheme/host，并以 `/` 结尾。 */
-        private fun normalizeBaseUrl(baseUrl: String): String {
+        internal fun normalizeBaseUrl(baseUrl: String): String {
                 val trimmed = baseUrl.trim().ifBlank { DEFAULT_BASE_URL }
                 val withScheme =
                         if (
@@ -213,7 +214,7 @@ object AutoGlmClient {
         }
 
         /** 解析模型名，空白时回退到默认模型。 */
-        private fun resolveModel(model: String?): String =
+        internal fun resolveModel(model: String?): String =
                 model?.trim()?.takeIf { it.isNotBlank() } ?: DEFAULT_MODEL
 
         /** 去除 API Key 中可能存在的 `Bearer ` 前缀。 */
@@ -586,7 +587,7 @@ object AutoGlmClient {
                 private var openedConnection = false
                 private var reusedConnection: Boolean? = null
 
-                override fun connectStart(call: Call, address: java.net.InetSocketAddress, proxy: java.net.Proxy) {
+                override fun connectStart(call: Call, inetSocketAddress: java.net.InetSocketAddress, proxy: java.net.Proxy) {
                         openedConnection = true
                 }
 
@@ -603,6 +604,7 @@ object AutoGlmClient {
 
         private val automationClient by lazy {
                 SharedHttpClient.instance.newBuilder()
+                        .apply { interceptors().removeAll { it is HttpLoggingInterceptor } } // Never log automation traffic, including on debug builds.
                         .retryOnConnectionFailure(false)
                         .followRedirects(false)
                         .followSslRedirects(false)
@@ -613,28 +615,24 @@ object AutoGlmClient {
                         .build()
         }
 
-        internal suspend fun requestAutomationAction(
+        /** An opaque, short-lived response. Only the tool session interprets provider messages. */
+        internal class AutomationResponse(val code: Int, val body: String)
+
+        internal suspend fun postAutomationChat(
                 apiKey: String,
-                baseUrl: String,
-                model: String,
-                messages: List<ChatRequestMessage>,
-                config: com.ai.phoneagent.core.config.AgentConfiguration,
-                onTransfer: (Boolean?, Long) -> Unit = { _, _ -> },
-        ): String = suspendCancellableCoroutine { continuation ->
+                endpoint: HttpUrl,
+                payload: JsonObject,
+                onTransfer: (Boolean?, Long) -> Unit,
+        ): AutomationResponse = suspendCancellableCoroutine { continuation ->
                 val events = AutomationRequestEvents(onTransfer)
-                val payload = ChatRequest(
-                        model = resolveModel(model), messages = messages, stream = false,
-                        temperature = config.temperature, max_tokens = config.maxTokens,
-                        top_p = config.topP, frequency_penalty = config.frequencyPenalty,
-                )
-                val body = AppJson.encodeToString(payload).toRequestBody("application/json; charset=utf-8".toMediaType())
+                val body = payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
                 val oneShotBody = object : RequestBody() {
                         override fun contentType() = body.contentType()
                         override fun contentLength() = body.contentLength()
                         override fun isOneShot() = true
                         override fun writeTo(sink: BufferedSink) = body.writeTo(sink)
                 }
-                val request = Request.Builder().url(normalizeBaseUrl(baseUrl) + "chat/completions")
+                val request = Request.Builder().url(endpoint)
                         .tag(AutomationRequestEvents::class.java, events)
                         .header("Content-Type", "application/json")
                         .apply {
@@ -657,18 +655,20 @@ object AutoGlmClient {
 
                         override fun onResponse(call: Call, response: Response) {
                                 try {
-                                        val text = response.use {
+                                        val reply = response.use {
+                                                if (it.code == 400 || it.code == 422) {
+                                                        return@use AutomationResponse(it.code, it.peekBody(64 * 1024L).string())
+                                                }
                                                 if (!it.isSuccessful) throw AutomationRequestFailure(
                                                         retryable = it.code in setOf(429, 500, 502, 503, 504),
                                                         retryAfterMs = parseAutomationRetryAfter(it.header("Retry-After")),
                                                         message = "HTTP ${it.code}",
                                                 )
-                                                val body = it.body?.string().orEmpty()
-                                                AppJson.decodeFromString<ChatResponse>(body)
-                                                        .choices?.firstOrNull()?.message?.content?.takeIf(String::isNotBlank)
-                                                        ?: throw IOException("模型无回复")
+                                                val source = it.body?.source() ?: throw IOException("模型无回复")
+                                                if (source.request(1024 * 1024L + 1)) throw IOException("模型回复过长")
+                                                AutomationResponse(it.code, source.readUtf8())
                                         }
-                                        continuation.resume(text)
+                                        continuation.resume(reply)
                                 } catch (e: Exception) {
                                         continuation.resumeWithException(if (e is IOException) e else IOException("模型响应格式无效", e))
                                 }
