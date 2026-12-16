@@ -69,6 +69,7 @@ class AutomationChannelDeviceTest {
         var sawOutcome = false
         var calls = 0
         var routed = false
+        var bound = false
         val model = AutomationModel { request ->
             if (!routed) {
                 routed = true
@@ -78,18 +79,30 @@ class AutomationChannelDeviceTest {
                     if (virtual) put("app", fixture)
                 }
             }
+            if (!bound) {
+                // select_display is retired once the display is fixed. Virtual mode
+                // also dispatches a launch before the first screen-model request.
+                request.assertCompactFeedback(if (virtual) "dispatched" else "display_bound", ok = true)
+                check(request.tools.none { it.jsonObject.getValue("function").jsonObject.string("name") == "select_display" })
+                bound = true
+                return@AutomationModel request.fixtureTool("read_screen")
+            }
             val receipt = request.receipt()
             if (receipt.string("code") != "screen") return@AutomationModel request.fixtureTool("read_screen")
             val data = receipt.getValue("data").jsonObject
             assertEquals(fixture, data.string("package"))
-            if (data.string("text").contains(expectedLabel)) {
+            // The Android tree carries each visible label once, in its element.
+            // A substring match on a page dump could mistake "Received 10" for "Received 1".
+            val elements = data.getValue("elements").jsonArray.map { it.jsonObject }
+            fun JsonObject.label() = string("label").removePrefix("+ ")
+            if (elements.any { it.label() == expectedLabel }) {
+                assertEquals(1, calls)
+                assertEquals(1, elements.count { it.label() == expectedLabel })
                 sawOutcome = true
                 request.fixtureTool("finish") { put("message", "done") }
             } else {
                 check(++calls == 1) { "The original tap must never be requested twice" }
-                val item = data.getValue("elements").jsonArray.single {
-                    it.jsonObject.string("label").removePrefix("+ ") == "Fixture button"
-                }.jsonObject
+                val item = elements.single { it.label() == "Fixture button" }
                 request.fixtureTool("tap") { put("id", item.getValue("id")) }
             }
         }

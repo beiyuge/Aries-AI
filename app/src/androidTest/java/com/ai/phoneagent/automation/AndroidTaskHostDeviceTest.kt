@@ -160,19 +160,6 @@ class AndroidTaskHostDeviceTest {
             return result
         }
 
-        /** An invalid call must not be replayed to a provider that checks past schemas. */
-        fun assertInvalidArgumentsFeedback() {
-            assertEquals(listOf("system", "user"), messages.map { it.string("role") })
-            val context = Json.parseToJsonElement(messages.last().string("content")).jsonObject
-            val feedback = context.getValue("previous_result").jsonObject
-            assertEquals("invalid_arguments", feedback.string("code"))
-            assertFalse(feedback.getValue("ok").jsonPrimitive.boolean)
-            assertTrue(feedback.string("message").isNotBlank())
-            assertFalse("data" in feedback)
-            assertFalse(messages.any { "tool_calls" in it || "tool_call_id" in it })
-            assertEquals(tools.toSet(), context.getValue("available_tools").jsonArray.map { it.jsonPrimitive.content }.toSet())
-        }
-
         fun call(name: String, args: String = "{}", id: String = "call-$number"): JsonObject {
             assertTrue("Missing tool $name in $tools", name in tools)
             return buildJsonObject {
@@ -270,7 +257,7 @@ class AndroidTaskHostDeviceTest {
                         call("tap", """{"id":"not-an-integer"}""")
                     }
                     4 -> {
-                        assertInvalidArgumentsFeedback()
+                        request.assertCompactFeedback("invalid_arguments", ok = false)
                         assertFalse(request.messages.toString().contains("not-an-integer"))
                         assertFalse(request.messages.toString().contains("private-answer"))
                         call("read_screen")
@@ -648,7 +635,7 @@ class AndroidTaskHostDeviceTest {
         val device = Device()
         var requests = 0
         val result = task(device) {
-            if (number > 1) assertInvalidArgumentsFeedback()
+            if (number > 1) request.assertCompactFeedback("invalid_arguments", ok = false)
             assertTrue(++requests <= 4)
             call("tap", """{"id":-1}""")
         }
@@ -826,10 +813,7 @@ class AndroidTaskHostDeviceTest {
                     when (number - if (direct) 1 else 0) {
                         1 -> {
                             if (direct) {
-                                assertEquals(2, messages.size)
-                                val state = Json.parseToJsonElement(messages.last().string("content")).jsonObject
-                                assertEquals("display_bound", state.getValue("previous_result").jsonObject.string("code"))
-                                assertEquals(tools, state.getValue("available_tools").jsonArray.map { it.jsonPrimitive.content })
+                                request.assertCompactFeedback("display_bound", ok = true)
                             }
                             call("launch", """{"app":"$target"}""")
                         }
@@ -852,6 +836,30 @@ class AndroidTaskHostDeviceTest {
             assertEquals("launch", device.actions.single().getValue("action").jsonObject.string("name"))
             assertEquals(0, device.images)
         }
+    }
+
+    @Test fun routeWithAnAppDispatchesOnceBeforeSwitchingToolScopes(): Unit = runBlocking {
+        val device = Device()
+        val result = task(device, spec(ScreenMode.SHIZUKU, goal = "打开地图", background = null)) {
+            when (number) {
+                1 -> call("select_display", """{"background":true,"app":"地图"}""")
+                2 -> {
+                    assertTrue(device.surface == true)
+                    assertFalse("select_display" in tools)
+                    request.assertCompactFeedback("dispatched", ok = true)
+                    call("read_screen")
+                }
+                3 -> {
+                    assertEquals("example.maps", receipt("screen").getValue("data").jsonObject.string("package"))
+                    finish()
+                }
+                else -> error("unexpected model request")
+            }
+        }
+        assertEquals(TaskStatus.MODEL_REPORTED_COMPLETE, result.status)
+        assertTrue(result.isolated)
+        assertEquals(listOf("地图"), device.resolved)
+        assertEquals("launch", device.actions.single().getValue("action").jsonObject.string("name"))
     }
 
     @Test fun unavailableBackgroundNeverFallsBackToForeground(): Unit = runBlocking {
