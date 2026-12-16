@@ -88,6 +88,7 @@ class AlarmPicker internal constructor(
     // Android may cache virtual row text after a gesture, even when the visible value
     // has changed. Re-read just these controls, including rows affected by clock carry.
     private val columns = listOfNotNull(hour.node, minute.node, period?.node)
+    internal fun sameColumns(other: AlarmPicker?) = columns == other?.columns
     internal fun needsRefresh(window: Int, path: List<Int>) = columns.any { column ->
         column.window == window && path.size >= column.path.size &&
             column.path.indices.all { i -> path[i] == column.path[i] }

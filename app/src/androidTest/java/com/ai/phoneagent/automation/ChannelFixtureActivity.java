@@ -2,6 +2,7 @@ package com.ai.phoneagent.automation;
 
 import android.app.Activity;
 import android.os.Bundle;
+import android.os.ResultReceiver;
 import android.view.MotionEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.Button;
@@ -158,6 +159,8 @@ public final class ChannelFixtureActivity extends Activity {
     private final class MinuteWheelView extends LinearLayout {
         private int value = 48;
         private float down;
+        @SuppressWarnings("deprecation")
+        private final ResultReceiver changes = getIntent().getParcelableExtra("minuteChanges");
         MinuteWheelView() {
             super(ChannelFixtureActivity.this);
             setOrientation(VERTICAL);
@@ -190,6 +193,8 @@ public final class ChannelFixtureActivity extends Activity {
                     value = (value + 60 + Math.round(rows)) % 60;
                     update();
                 }
+                // The fixture runs in a separate process. Report the view's own value, not a cached node.
+                if (changes != null) changes.send(value, null);
             }
             return true;
         }

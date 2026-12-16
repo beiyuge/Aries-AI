@@ -80,14 +80,24 @@ internal fun buildScreenSnapshot(
     bindActions: Boolean = false,
     refreshPicker: AlarmPicker? = null,
 ): ScreenSnapshot {
-    val walker = TreeWalker(sensitiveWords, bindActions, Rect(0, 0, screenWidth, screenHeight), refreshPicker)
-    walker.collect(root)
+    val display = Rect(0, 0, screenWidth, screenHeight)
+    fun read(known: AlarmPicker?) = TreeWalker(sensitiveWords, bindActions, display, known).apply { collect(root) }
+    var walker = read(refreshPicker)
+    var picker = walker.readPicker()
+    // A new reader can inherit stale children from Android's accessibility cache, even
+    // after another reader refreshed them. Discover the wheel paths, then refresh them
+    // once before exposing the values. Reuse that pass for labels and action identity.
+    if (picker != null && !picker.sameColumns(refreshPicker)) {
+        val discovered = picker
+        walker = read(discovered)
+        picker = walker.readPicker()?.takeIf { it.sameColumns(discovered) }
+    }
     val (identity, actions) = walker.identities()
     val elements = walker.items.sortedWith(compareBy({ it.bounds?.top ?: 0 }, { it.bounds?.left ?: 0 },
         { -(it.bounds?.height() ?: 0) })).mapIndexed { index, element -> element.copy(id = index + 1) }
     return ScreenSnapshot(elements, protectedContent = walker.protectedContent, treeIdentity = identity,
         actionIdentity = actions, scrollRegions = walker.scrollRegions,
-        alarmPicker = if (walker.protectedContent) null else walker.picker?.read())
+        alarmPicker = picker)
 }
 
 private val clockWithSeconds = Regex("""(?:[01]?\d|2[0-3])[:：][0-5]\d[:：][0-5]\d""")
@@ -125,8 +135,8 @@ private class TreeWalker(
 ) {
     val items = mutableListOf<ScreenElement>()
     val scrollRegions = mutableListOf<ScrollRegion>()
-    var picker = if (bindActions) AlarmPickerReader(display) else null
-        private set
+    private var picker = if (bindActions) AlarmPickerReader(display) else null
+    fun readPicker(): AlarmPicker? = if (protectedContent) null else picker?.read()
     private val path = mutableListOf<Int>()
     private val sensitive = sensitiveWords.filter(String::isNotBlank)
     private val digest = if (bindActions) MessageDigest.getInstance("SHA-256") else null

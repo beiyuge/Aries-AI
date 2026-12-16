@@ -85,6 +85,21 @@ class AlarmPickerTest {
         assertNull(picker.input("minute", "left"))
     }
 
+    @Test fun evenAFirstReadRejectsACachedWheelOrRowThatCannotBeRefreshed() {
+        val stale = column(477, 432, null, listOf("46", "47", "48", "49", "50"))
+        shadowOf(stale).setRefreshReturnValue(false)
+        assertNull(screen(minute = stale).alarmPicker)
+        val center = node("48", 477, 432)
+        shadowOf(center).setRefreshReturnValue(false)
+        val minute = column(477, 432, null, emptyList()).apply {
+            for (i in -2..2) add(if (i == 0) center else node((48 + i).toString(), 477, 432 + i * 67))
+        }
+        assertNull(screen(minute = minute).alarmPicker)
+        val unrelated = node("备注", 200, 900)
+        shadowOf(unrelated).setRefreshReturnValue(false)
+        assertEquals(48, screen(extra = unrelated).alarmPicker?.minute?.value)
+    }
+
     @Test fun cacheRefreshIsBoundToTheOriginalWheelSubtreesAndWindow() {
         val picker = checkNotNull(screen().alarmPicker)
         for (column in listOf(picker.hour, picker.minute, checkNotNull(picker.period))) {

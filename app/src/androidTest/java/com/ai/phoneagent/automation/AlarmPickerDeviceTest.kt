@@ -1,6 +1,8 @@
 package com.ai.phoneagent.automation
 
 import android.content.Intent
+import android.os.Bundle
+import android.os.ResultReceiver
 import android.os.SystemClock
 import androidx.activity.ComponentActivity
 import androidx.test.core.app.ActivityScenario
@@ -19,6 +21,7 @@ import com.ai.phoneagent.core.automation.buildScreenSnapshot
 import com.ai.phoneagent.core.config.AgentConfiguration
 import java.time.LocalDateTime
 import java.time.LocalTime
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.Dispatchers
 import kotlinx.serialization.json.put
 import kotlinx.coroutines.channels.Channel
@@ -66,11 +69,18 @@ class AlarmPickerDeviceTest {
             val (w, h) = service.automationDisplaySize()
             buildScreenSnapshot(root, w, h, emptyList(), bindActions = true)
         }
+        val touches = CopyOnWriteArrayList<Int>()
+        val observer = object : ResultReceiver(null) {
+            override fun onReceiveResult(resultCode: Int, resultData: Bundle?) {
+                touches.add(resultCode)
+            }
+        }
         ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
             scenario.onActivity {
                 it.startActivity(Intent().setClassName(fixture, ChannelFixtureActivity::class.java.name)
                     .putExtra("alarmFixture", true).putExtra("touchOnly", touchOnly)
                     .putExtra("alarmListFixture", verifyList)
+                    .apply { if (touchOnly) putExtra("minuteChanges", observer) }
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
             }
             val ready = if (verifyList) "添加闹钟" else "只响一次"
@@ -172,7 +182,8 @@ class AlarmPickerDeviceTest {
                     withContext(Dispatchers.Main) { overlay.finish(spec.runId, "test") }
                 }
                 val after = checkNotNull(snapshot())
-                val detail = "${result.message}, actions=$actions, readings=$readings, ${after.fixtureLabels}"
+                val detail = "${result.message}, actions=$actions, readings=$readings, touches=$touches, ${after.fixtureLabels}"
+                if (touchOnly) assertEquals(detail, listOf(target.minute), touches.toList())
                 if (verifyList) {
                     assertEquals(detail, TaskStatus.SUCCEEDED, result.status)
                     assertEquals(0, calls)
@@ -187,9 +198,9 @@ class AlarmPickerDeviceTest {
                 assertEquals(if (save) 0 else 4, calls)
                 assertEquals(detail, if (touchOnly) 1 else if (save) 5 else 4, actions.size)
                 val updated = checkNotNull(after.alarmPicker).info
-                assertEquals(target.hour % 12, updated.hour.value)
-                assertEquals(target.minute, updated.minute.value)
-                assertEquals(target.hour / 12, updated.period?.value)
+                assertEquals(detail, target.hour % 12, updated.hour.value)
+                assertEquals(detail, target.minute, updated.minute.value)
+                assertEquals(detail, target.hour / 12, updated.period?.value)
                 assertTrue(detail, after.fixtureLabels.contains(if (save) "Saved 19:50 x1" else "确定"))
             }
         }
