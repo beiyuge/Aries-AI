@@ -3,6 +3,7 @@
 //! dispatch receipt, but cannot decide what to retry, confirm or mark complete.
 pub mod alarm;
 mod alarm_scene;
+pub mod chat;
 mod clock;
 mod device;
 mod frame;

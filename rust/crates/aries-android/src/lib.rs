@@ -131,12 +131,42 @@ pub extern "system" fn Java_com_ai_phoneagent_automation_NativeAgent_parseAlarm(
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_ai_phoneagent_automation_NativeAgent_chatHandoff(
+pub extern "system" fn Java_com_ai_phoneagent_automation_NativeAgent_readChat(
     mut env: JNIEnv,
     _object: JObject,
-    answer: JString,
+    raw: JString,
+    stored: jboolean,
 ) -> jstring {
-    json_reply(&mut env, answer, aries_agent::handoff::parse)
+    json_reply(&mut env, raw, |s| {
+        Some(aries_agent::chat::read(s, stored != 0))
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_ai_phoneagent_automation_NativeAgent_previewChat(
+    mut env: JNIEnv,
+    _object: JObject,
+    raw: JString,
+) -> jstring {
+    json_reply(&mut env, raw, |s| Some(aries_agent::chat::preview(s)))
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_ai_phoneagent_automation_NativeAgent_chatContext(
+    mut env: JNIEnv,
+    _object: JObject,
+    input: JString,
+    retry: i32,
+) -> jstring {
+    json_reply(&mut env, input, |s| {
+        let roles: Vec<aries_agent::chat::Role> = serde_json::from_str(s).ok()?;
+        let retry = match retry {
+            -1 => None,
+            0.. => Some(retry as usize),
+            _ => return None,
+        };
+        aries_agent::chat::plan(&roles, retry)
+    })
 }
 
 #[unsafe(no_mangle)]

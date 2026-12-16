@@ -4,15 +4,8 @@ import com.ai.phoneagent.core.designsystem.theme.ariesGlass
 import com.ai.phoneagent.core.designsystem.theme.glass.AriesGlassTier
 import com.ai.phoneagent.core.designsystem.theme.glass.AriesLiquidCircleButton
 import com.ai.phoneagent.core.designsystem.theme.glass.ariesLiquidGlass
-import com.ai.phoneagent.core.designsystem.theme.glass.ariesLiquidInteractive
-import com.ai.phoneagent.core.designsystem.theme.glass.rememberAriesPressState
-import com.composables.icons.lucide.Search
-import com.composables.icons.lucide.ScanLine
 import com.kyant.shapes.RoundedRectangle
 import androidx.compose.ui.graphics.Shape
-import com.composables.icons.lucide.AlarmClock
-import com.composables.icons.lucide.TrainFront
-import com.composables.icons.lucide.ArrowUpRight
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
@@ -32,8 +25,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -41,9 +32,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -52,7 +41,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -63,16 +51,9 @@ import com.composables.icons.lucide.Check
 import com.composables.icons.lucide.X
 import com.composables.icons.lucide.Pencil
 import com.composables.icons.lucide.ChevronDown
-import com.composables.icons.lucide.FileText
-import com.composables.icons.lucide.MessageCircle
 import com.composables.icons.lucide.RefreshCw
-import com.composables.icons.lucide.Search
-import com.composables.icons.lucide.Sparkles
-import com.composables.icons.lucide.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -97,10 +78,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
@@ -113,7 +91,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.ai.phoneagent.R
-import com.ai.phoneagent.helper.AutomationMessageParser
 import com.ai.phoneagent.ui.components.markdown.Markdown
 import com.ai.phoneagent.ui.components.markdown.MarkdownSettings
 import com.ai.phoneagent.ui.components.markdown.LocalMarkdownSettings
@@ -178,13 +155,6 @@ data class TranscriptMessageUi(
     val runId: String? = null,
     val openTaskDetails: Boolean = false,
     val thinkingDurationMs: Long? = null,
-)
-
-@Immutable
-private data class TranscriptEmptySuggestionItem(
-    val label: String,
-    val prompt: String,
-    val icon: ImageVector,
 )
 
 @Immutable
@@ -263,6 +233,8 @@ class StreamingTranscriptMessageState(
     }
 }
 
+enum class CardAction { CONFIRM, CANCEL, RETRY, SETUP, AUTHORIZE }
+
 @Immutable
 data class TranscriptAutomationUi(
     val command: String,
@@ -271,13 +243,8 @@ data class TranscriptAutomationUi(
     val actionLabel: String?,
     val actionEnabled: Boolean,
     val isDestructive: Boolean,
-    val confirmInstruction: String?,
+    val action: CardAction? = null,
     val autoCollapseLogs: Boolean = false,
-    val retryInstruction: String? = null,
-    val secondaryActionLabel: String? = null,
-    val secondaryActionEnabled: Boolean = false,
-    /** 当系统未就绪时为 true，secondaryActionLabel 是"去开启"按钮 */
-    val openSetupAction: Boolean = false,
     val background: Boolean? = null,
 )
 
@@ -448,59 +415,6 @@ private fun StreamingTranscriptMessageListItem(
     }
 }
 
-@Composable
-fun TranscriptEmptyHintCard(
-    modifier: Modifier = Modifier,
-    onSuggestionClick: (String) -> Unit = {},
-) {
-    val gap = dimensionResource(com.ai.phoneagent.core.designsystem.R.dimen.aries_home_section_gap)
-    val small = dimensionResource(com.ai.phoneagent.core.designsystem.R.dimen.m3t_spacing_sm)
-    val brandSize = dimensionResource(com.ai.phoneagent.core.designsystem.R.dimen.aries_brand_size)
-    val iconSize = dimensionResource(com.ai.phoneagent.core.designsystem.R.dimen.aries_brand_icon)
-    val rowHeight = dimensionResource(com.ai.phoneagent.core.designsystem.R.dimen.aries_suggestion_height)
-    val prompts = androidx.compose.ui.res.stringArrayResource(R.array.ui_v2_suggestions)
-    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(gap)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(dimensionResource(com.ai.phoneagent.core.designsystem.R.dimen.aries_home_icon_gap))) {
-            Box(Modifier.size(brandSize).background(
-                Brush.linearGradient(listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.secondary)),
-                MaterialTheme.shapes.large), contentAlignment = Alignment.Center) {
-                Icon(Lucide.Sparkles, null, Modifier.size(iconSize), tint = Color.White)
-            }
-            Text(stringResource(R.string.ui_v2_hero), style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
-        }
-        Text(stringResource(R.string.ui_v2_subtitle), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(stringResource(R.string.ui_v2_try), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        val promptIcons = listOf(Lucide.Search, Lucide.ScanLine, Lucide.AlarmClock, Lucide.TrainFront)
-        prompts.forEachIndexed { index, prompt ->
-            // Material A：主页首屏重点建议按钮，液态 Pill + 按压高光。
-            // 注意：不用 Surface(onClick)——其 ripple 追加在 clip 之后，会画出直角矩形状态层；
-            // 改为内部 clickable(indication = null) + 按压高光承担全部反馈。
-            Surface(shape = MaterialTheme.shapes.small,
-                color = Color.Transparent, contentColor = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.fillMaxWidth().ariesLiquidInteractive(
-                    shape = MaterialTheme.shapes.small,
-                    press = rememberAriesPressState(),
-                    tier = AriesGlassTier.Pill,
-                )) {
-                Row(Modifier.heightIn(min = rowHeight)
-                    .clip(MaterialTheme.shapes.small)
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        role = Role.Button,
-                    ) { onSuggestionClick(prompt) }
-                    .padding(horizontal = gap, vertical = small),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(small)) {
-                    Icon(promptIcons[index % promptIcons.size], null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(dimensionResource(com.ai.phoneagent.core.designsystem.R.dimen.aries_suggestion_icon)))
-                    Text(prompt, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                    Icon(Lucide.ArrowUpRight, null, Modifier.size(gap), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun UserMessageBubble(
     item: TranscriptMessageUi,
@@ -2089,7 +2003,7 @@ private fun AutomationMessageCard(
     val spacingSm = dimensionResource(com.ai.phoneagent.core.designsystem.R.dimen.m3t_spacing_sm)
     val spacingMd = dimensionResource(com.ai.phoneagent.core.designsystem.R.dimen.m3t_spacing_md)
     val chipIconSize = dimensionResource(R.dimen.m3t_message_action_icon_size)
-    val logBlocks = remember(automation.logs.size, automation.logs.lastOrNull()) {
+    val logBlocks = remember(automation.logs) {
         buildAutomationLogBlocks(automation.logs)
     }
     val actionDescription =
@@ -2180,40 +2094,24 @@ private fun AutomationMessageCard(
                 }
             }
 
-            if (automation.actionLabel != null || automation.secondaryActionLabel != null) {
-                Row(
+            automation.actionLabel?.let { label ->
+                Button(
+                    onClick = { onAutomationAction(item) },
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(spacingSm),
+                    enabled = automation.actionEnabled,
+                    colors =
+                        if (automation.isDestructive) {
+                            ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.errorContainer,
+                                contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                                disabledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                                disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        } else {
+                            ButtonDefaults.filledTonalButtonColors()
+                        },
                 ) {
-                    automation.actionLabel?.let { label ->
-                        Button(
-                            onClick = { onAutomationAction(item) },
-                            modifier = Modifier.weight(1f),
-                            enabled = automation.actionEnabled,
-                            colors =
-                                if (automation.isDestructive) {
-                                    ButtonDefaults.buttonColors(
-                                        containerColor = MaterialTheme.colorScheme.errorContainer,
-                                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                                        disabledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-                                        disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                } else {
-                                    ButtonDefaults.filledTonalButtonColors()
-                                },
-                        ) {
-                            Text(text = label)
-                        }
-                    }
-                    automation.secondaryActionLabel?.let { label ->
-                        FilledTonalButton(
-                            onClick = { onAutomationAction(item) },
-                            modifier = if (automation.actionLabel != null) Modifier.weight(1f) else Modifier.fillMaxWidth(),
-                            enabled = automation.secondaryActionEnabled,
-                        ) {
-                            Text(text = label)
-                        }
-                    }
+                    Text(text = label)
                 }
             }
         }
@@ -2242,7 +2140,7 @@ private fun buildAutomationLogBlocks(logs: List<String>): List<AutomationLogBloc
     var currentBlockIndex = -1
 
     logs.forEach { line ->
-        val text = AutomationMessageParser.normalizeAutomationLogLine(line)
+        val text = line.trim().replace(Regex("""^\[Step\s+\d+]\s*"""), "").trim()
         if (text.isEmpty()) return@forEach
         when {
             text.startsWith("思考：") -> {

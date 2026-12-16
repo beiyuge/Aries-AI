@@ -52,6 +52,8 @@ val dataModule = module {
 
     // DataStore 偏好仓库 — 均需应用级 Context。
     single { MainUiPreferencesRepository(androidContext()) }
+    single { com.ai.phoneagent.data.local.ConversationStorageRepository(androidContext()) }
+    single { com.ai.phoneagent.home.ChatArchive(get(), get(), get()) }
     single<SecretStore> { AndroidKeyStoreSecretStore() }
     single { AppPreferencesRepository(androidContext(), get()) }
     single { FloatingChatPreferencesRepository(androidContext()) }

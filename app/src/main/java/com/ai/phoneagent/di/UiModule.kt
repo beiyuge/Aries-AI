@@ -17,6 +17,7 @@
  */
 package com.ai.phoneagent.di
 
+import android.app.Application
 import com.ai.phoneagent.viewmodel.AboutViewModel
 import com.ai.phoneagent.viewmodel.AppearanceViewModel
 import com.ai.phoneagent.viewmodel.AutomationViewModel
@@ -30,15 +31,15 @@ import org.koin.dsl.module
  * UI 层 Koin DI 模块。
  *
  * 绑定：
- * - [ChatViewModel] — 聊天附件管理的 AndroidViewModel。
+ * - [ChatViewModel] — 聊天会话、附件和请求生命周期。
  *
  * AboutViewModel / UpdateHistoryViewModel 通过 `get()` 从 [appModule] 解析
  * [com.ai.phoneagent.updates.ReleaseRepository]，而非直接实例化。
  */
 val uiModule = module {
 
-    // ChatViewModel 是 AndroidViewModel；Koin 的 viewModel {} 块会自动处理 Application 参数。
-    viewModel { ChatViewModel(get()) }
+    factory { com.ai.phoneagent.home.ChatClient(get<Application>(), get(), get(), get()) }
+    viewModel { ChatViewModel(get(), get(), get(), get(), get(), get()) }
     viewModel {
         AutomationViewModel(
             application = get(),

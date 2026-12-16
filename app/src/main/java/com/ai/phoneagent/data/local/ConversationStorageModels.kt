@@ -1,18 +1,17 @@
 package com.ai.phoneagent.data.local
 
+import com.ai.phoneagent.data.AttachmentInfo
 import kotlinx.serialization.Serializable
 
-/** 消息附件的持久化记录。 */
+/** Card state comes from the host, never from rendered assistant prose. */
 @Serializable
-data class StoredAttachmentRecord(
-    val filePath: String,
-    val fileName: String,
-    val mimeType: String,
-    val fileSize: Long,
-    val content: String = "",
+data class StoredTaskCard(
+    val instruction: String,
+    val rejected: Boolean = false,
+    val outcome: String? = null,
+    val logs: List<String> = emptyList(),
 )
 
-/** 单条消息的持久化记录。 */
 @Serializable
 data class StoredMessageRecord(
     val author: String,
@@ -20,11 +19,16 @@ data class StoredMessageRecord(
     val isUser: Boolean,
     val runId: String? = null,
     val thinkingDurationMs: Long? = null,
-    val attachments: List<StoredAttachmentRecord> = emptyList(),
+    val attachments: List<AttachmentInfo> = emptyList(),
     val automationBackground: Boolean? = null,
+    val thinking: String? = null,
+    val card: StoredTaskCard? = null,
+    // Missing in pre-migration rows that used inline control markers.
+    val structured: Boolean = false,
+    val notice: Boolean = false,
 )
 
-/** 反序列化后的会话记录，供业务层直接使用。 */
+@Serializable
 data class ConversationRecord(
     val id: Long,
     val title: String,

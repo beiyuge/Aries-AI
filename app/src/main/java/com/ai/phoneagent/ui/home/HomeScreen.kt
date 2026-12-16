@@ -6,8 +6,6 @@ import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import com.ai.phoneagent.core.designsystem.theme.glass.AriesLiquidTabs
 import com.ai.phoneagent.core.designsystem.theme.glass.LocalAriesGlassBackdrop
 
@@ -25,18 +23,14 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.foundation.pager.HorizontalPager
 
 import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Brush
@@ -45,7 +39,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.integerResource
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.semantics.Role
 import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.History
 import com.composables.icons.lucide.House
@@ -55,28 +48,20 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.BoxScope
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalDrawerSheet
-import androidx.compose.material3.ModalNavigationDrawer
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.DrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -89,20 +74,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.dimensionResource
 import com.ai.phoneagent.R
-import kotlin.math.roundToInt
 import com.ai.phoneagent.ui.debug.DebugRecomposeLogger
-import com.ai.phoneagent.ui.drawer.ConversationDrawer
-import com.ai.phoneagent.ui.drawer.DrawerConversationUiItem
 import com.ai.phoneagent.ui.messages.CodeBlockPrefs
 import com.ai.phoneagent.ui.messages.StreamingTranscriptMessageState
-import com.ai.phoneagent.ui.messages.TranscriptEmptyHintCard
 import com.ai.phoneagent.ui.messages.TranscriptMessageUi
 import com.ai.phoneagent.ui.messages.conversationTranscriptItem
 import com.ai.phoneagent.ui.messages.conversationTranscriptItems
@@ -111,32 +90,17 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 
 @Composable
 fun HomeScreen(
-    drawerState: DrawerState,
-    drawerGesturesEnabled: Boolean,
-    onOpenDrawer: () -> Unit,
-    drawerSearchQuery: String,
-    drawerItems: List<DrawerConversationUiItem>,
-    drawerEmptyMessage: String,
-    onDrawerSearchQueryChange: (String) -> Unit,
-    onDrawerConversationClick: (Long) -> Unit,
-    onDrawerConversationLongClick: (Long) -> Unit,
-    onDrawerSettingsClick: () -> Unit,
-    transcriptPaneContent: @Composable (topOverlayPadding: Dp, bottomOverlayPadding: Dp, spacingMd: Dp, spacingXxxs: Dp) -> Unit,
+    gesturesEnabled: Boolean,
+    empty: Boolean,
+    historyContent: @Composable () -> Unit,
+    transcriptPaneContent: @Composable (top: Dp, bottom: Dp) -> Unit,
     inputBarContent: @Composable () -> Unit,
-    aiNoticeText: String,
-    contentAlpha: Float,
-    contentScale: Float,
-    onboardingContent: @Composable (() -> Unit)? = null,
-    historyDialogContent: @Composable (() -> Unit)? = null,
-    onDrawerClosed: () -> Unit = {},
     selectedPage: Int = 1,
     onPageSelected: (Int) -> Unit = {},
     settingsAtRoot: Boolean = true,
     settingsContent: @Composable (Boolean) -> Unit = {},
 ) {
-    val spacingMd = dimensionResource(DesignR.dimen.aries_page_padding)
     val spacingSm = dimensionResource(DesignR.dimen.m3t_spacing_sm)
-    val spacingXxxs = dimensionResource(DesignR.dimen.m3t_spacing_xxxs)
     val navWidth = dimensionResource(DesignR.dimen.aries_nav_width)
     val navHeight = dimensionResource(DesignR.dimen.aries_nav_height)
     val motionMs = integerResource(DesignR.integer.aries_page_motion_ms)
@@ -149,7 +113,7 @@ fun HomeScreen(
     }
     val scope = rememberCoroutineScope()
     var navigationJob by remember { mutableStateOf<Job?>(null) }
-    var lastReportedPage by remember { mutableIntStateOf(selectedPage) }
+
     // 飞行中的程序导航目的页：tween 过程中 pager.currentPage 会先穿过中间页签
     // （foundation 1.12：currentPage 表示“最接近对齐位的页”），它只是去重凭据；
     // pager 本身是唯一事实源，tween 结束后清空。
@@ -173,18 +137,15 @@ fun HomeScreen(
         if (pager.currentPage != selectedPage) pager.scrollToPage(selectedPage)
         // 上报“已落定”页：tween 过程中 currentPage 会穿过主页，不能把中间值
         // 上报给 Activity（会污染持久化的页签，甚至拉起错误的恢复页）。
-        snapshotFlow { pager.settledPage }.distinctUntilChanged().collect { lastReportedPage = it; onPageSelected(it) }
+        snapshotFlow { pager.settledPage }.distinctUntilChanged().collect { onPageSelected(it) }
     }
     LaunchedEffect(selectedPage) {
         // 外层路由请求切页：仅当 pager 未在向该页飞行（含已抵达）时才导航，防止回声。
         if (pager.settledPage != selectedPage && navigationTarget != selectedPage) navigate(selectedPage)
     }
-    // 兼容旧的回调逻辑：过去需要等待抽屉关闭。
-    LaunchedEffect(drawerState.currentValue) {
-        if (drawerState.currentValue == DrawerValue.Open) {
-            navigate(0)
-            drawerState.close()
-        } else onDrawerClosed()
+    var historyRequested by remember { mutableStateOf(selectedPage == 0) }
+    LaunchedEffect(pager.targetPage) {
+        if (pager.targetPage == 0) historyRequested = true
     }
     BackHandler(enabled = com.ai.phoneagent.navigation.homeBackAction(pager.settledPage, settingsAtRoot) == com.ai.phoneagent.navigation.HomeBackAction.HOME) {
         navigate(1)
@@ -205,7 +166,7 @@ fun HomeScreen(
             modifier = Modifier.fillMaxSize().layerBackdrop(contentBackdrop),
             beyondViewportPageCount = 1,
             pageNestedScrollConnection = horizontalPageConnection,
-            userScrollEnabled = drawerGesturesEnabled && settingsAtRoot,
+            userScrollEnabled = gesturesEnabled && settingsAtRoot,
             flingBehavior = PagerDefaults.flingBehavior(
                 pager,
                 // 对齐参考 DampedDragAnimation 的 spring(1f, 1000f)：临界阻尼、无回弹，
@@ -217,28 +178,16 @@ fun HomeScreen(
             ),
         ) { page ->
             when (page) {
-                0 -> Box(Modifier.fillMaxSize().navigationBarsPadding()
-                    .padding(top = navRegion + dimensionResource(DesignR.dimen.aries_home_hero_gap))
-                    .padding(
-                        start = dimensionResource(DesignR.dimen.aries_page_padding),
-                        end = dimensionResource(DesignR.dimen.aries_page_padding),
-                        bottom = dimensionResource(DesignR.dimen.aries_home_hero_gap),
-                    )) {
-                    ConversationDrawer(
-                        searchQuery = drawerSearchQuery, items = drawerItems, emptyMessage = drawerEmptyMessage,
-                        onSearchQueryChange = onDrawerSearchQueryChange,
-                        onConversationClick = { onDrawerConversationClick(it); navigate(1) },
-                        onConversationLongClick = onDrawerConversationLongClick,
-                        onSettingsClick = { navigate(2) }, showSettingsEntry = false,
-                    )
+                0 -> Box(Modifier.fillMaxSize().navigationBarsPadding().imePadding().padding(top = navRegion)) {
+                    if (historyRequested) historyContent()
                 }
                 1 -> Box(Modifier.fillMaxSize().navigationBarsPadding().imePadding()) {
                     val bottomFadeHeight = dimensionResource(R.dimen.m3t_home_bottom_fade_height)
                     val bottomOverlayHeight =
-                        if (bottomOverlayHeightPx > 0) with(density) { bottomOverlayHeightPx.toDp() }
+                        if (!empty && bottomOverlayHeightPx > 0) with(density) { bottomOverlayHeightPx.toDp() }
                         else bottomFadeHeight
                     Box(Modifier.fillMaxSize().clipToBounds()) {
-                        transcriptPaneContent(navRegion, bottomOverlayHeight, spacingMd, spacingXxxs)
+                        if (!empty) transcriptPaneContent(navRegion, bottomOverlayHeight)
                     }
                     val composerScrim = ariesActionStyle().homeComposerScrim
                     val hasTintedScrim = composerScrim != Color.Unspecified
@@ -261,17 +210,15 @@ fun HomeScreen(
                                 ),
                             ),
                     )
-                    HomeBottomOverlay(
-                        aiNoticeText = aiNoticeText,
-                        inputBarContent = inputBarContent,
-                        spacingXxxs = spacingXxxs,
+                    Box(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .fillMaxWidth()
+                            .padding(top = navRegion)
                             .onSizeChanged { size ->
-                                if (bottomOverlayHeightPx != size.height) bottomOverlayHeightPx = size.height
+                                if (!empty && bottomOverlayHeightPx != size.height) bottomOverlayHeightPx = size.height
                             },
-                    )
+                    ) { inputBarContent() }
                 }
                 2 -> Box(Modifier.fillMaxSize().padding(top = if (settingsAtRoot) navRegion else 0.dp)) {
                     settingsContent(pager.currentPage == 2)
@@ -302,8 +249,6 @@ fun HomeScreen(
                 }
             }
         }
-        onboardingContent?.invoke()
-        historyDialogContent?.invoke()
     }
 }
 
@@ -363,7 +308,6 @@ fun HomeTranscriptPane(
     onRetryMessage: (TranscriptMessageUi) -> Unit,
     onEditMessage: (TranscriptMessageUi) -> Unit,
     onAutomationAction: (TranscriptMessageUi) -> Unit,
-    onEmptySuggestionClick: (String) -> Unit,
     scrollToBottomSignal: Long,
     topOverlayPadding: Dp,
     bottomOverlayPadding: Dp,
@@ -371,24 +315,6 @@ fun HomeTranscriptPane(
     spacingXxxs: Dp,
 ) {
     DebugRecomposeLogger(scope = "HomeTranscriptPane")
-    val spacingSm = dimensionResource(com.ai.phoneagent.core.designsystem.R.dimen.m3t_spacing_sm)
-    if (transcriptItems.isEmpty() && streamingTranscriptItem == null) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = spacingMd),
-        ) {
-            TranscriptEmptyHintCard(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .verticalScroll(rememberScrollState())
-                    .padding(top = dimensionResource(DesignR.dimen.aries_home_hero_gap) + topOverlayPadding, bottom = bottomOverlayPadding),
-                onSuggestionClick = onEmptySuggestionClick,
-            )
-        }
-        return
-    }
-
     val conversationId = remember(
         transcriptItems,
         streamingTranscriptItem,
@@ -517,30 +443,6 @@ private fun HomeTranscriptAutoFollowController(
         if (autoFollowBottom && !listState.isScrollInProgress && listState.canScrollForward) {
             listState.scrollToItem(bottomListIndex)
         }
-    }
-}
-
-@Composable
-private fun HomeBottomOverlay(
-    aiNoticeText: String,
-    inputBarContent: @Composable () -> Unit,
-    spacingXxxs: Dp,
-    modifier: Modifier = Modifier,
-) {
-    DebugRecomposeLogger(scope = "HomeBottomOverlay")
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(bottom = dimensionResource(DesignR.dimen.aries_composer_bottom_gap)),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        inputBarContent()
-        Text(
-            text = aiNoticeText,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(top = spacingXxxs),
-        )
     }
 }
 

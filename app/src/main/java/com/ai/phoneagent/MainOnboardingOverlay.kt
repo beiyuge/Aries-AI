@@ -10,6 +10,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import com.ai.phoneagent.core.designsystem.R as DesignR
 import com.ai.phoneagent.data.preferences.AppPreferencesRepository
 import com.ai.phoneagent.ui.onboarding.OnboardingFlowMode
@@ -23,13 +27,21 @@ internal class MainOnboardingOverlay(
 ) {
     private var mode by mutableStateOf<OnboardingFlowMode?>(null)
 
-    fun isShowing() = mode != null
+    private var resolved by mutableStateOf(false)
+    private var lookup: Job? = null
 
-    fun showOnboarding() = show(OnboardingFlowMode.ONBOARDING)
+    fun isShowing() = !resolved || mode != null
 
-    fun showPermissionOnlyIfNeeded() {
-        if (!isShowing() && appPrefs.getUserAgreementAcceptedBlocking() && !appPrefs.getPermGuideShownBlocking()) {
-            show(OnboardingFlowMode.PERMISSION_ONLY)
+    fun refresh() {
+        if (mode != null || lookup?.isActive == true) return
+        lookup = activity.lifecycleScope.launch {
+            val flow = when {
+                !appPrefs.userAgreementAcceptedFlow.first() -> OnboardingFlowMode.ONBOARDING
+                !appPrefs.permGuideShownFlow.first() -> OnboardingFlowMode.PERMISSION_ONLY
+                else -> null
+            }
+            show(flow)
+            resolved = true
         }
     }
 

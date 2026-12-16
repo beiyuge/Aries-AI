@@ -1,16 +1,14 @@
 package com.ai.phoneagent.ui
 
 import android.graphics.Bitmap
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
-import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.rememberDrawerState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -34,8 +32,6 @@ import com.ai.phoneagent.core.designsystem.theme.ariesHomeBackground
 import com.ai.phoneagent.core.designsystem.theme.glass.AriesLiquidButton
 import com.ai.phoneagent.core.designsystem.theme.glass.AriesLiquidCircleButton
 import com.ai.phoneagent.ui.home.HomeScreen
-import com.ai.phoneagent.ui.inputbar.InputBar
-import com.ai.phoneagent.ui.inputbar.InputState
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -65,12 +61,8 @@ class AriesVisualVerificationTest {
                             modifier = Modifier.testTag("disabled")) { Text("不可用") }
                         AriesLiquidCircleButton(onClick = {}, size = 48.dp) { Text("＋") }
                     }
-                    Text("发送渐变", color = MaterialTheme.colorScheme.onSurface)
-                    PreviewInput(InputState.Typing, "检查渐变与文字")
-                    Text("停止保持语义色", color = MaterialTheme.colorScheme.onSurface)
-                    PreviewInput(InputState.Generating, "")
-                    Text("语音入口", color = MaterialTheme.colorScheme.onSurface)
-                    PreviewInput(InputState.Idle, "")
+                    // Input and voice states are exercised by Flutter widget tests and HomeDeviceTest.
+
                 }
             }
         }
@@ -102,21 +94,15 @@ class AriesVisualVerificationTest {
             AriesMaterialTheme(themeMode = ThemeMode.LIGHT, themeColorStyle = theme) {
                 androidx.compose.foundation.layout.Box(Modifier.fillMaxSize().ariesHomeBackground()) {
                     HomeScreen(
-                        drawerState = rememberDrawerState(DrawerValue.Closed),
-                        drawerGesturesEnabled = false,
-                        onOpenDrawer = {},
-                        drawerSearchQuery = "",
-                        drawerItems = emptyList(),
-                        drawerEmptyMessage = "",
-                        onDrawerSearchQueryChange = {},
-                        onDrawerConversationClick = {},
-                        onDrawerConversationLongClick = {},
-                        onDrawerSettingsClick = {},
-                        transcriptPaneContent = { _, _, _, _ -> },
-                        inputBarContent = { PreviewInput(InputState.Typing, "检查胶囊遮罩") },
-                        aiNoticeText = "",
-                        contentAlpha = 1f,
-                        contentScale = 1f,
+                        gesturesEnabled = false,
+                        empty = false,
+                        historyContent = {},
+                        transcriptPaneContent = { _, _ -> },
+                        inputBarContent = {
+                            androidx.compose.foundation.layout.Spacer(
+                                Modifier.height(androidx.compose.ui.res.dimensionResource(com.ai.phoneagent.R.dimen.m3t_home_bottom_fade_height)),
+                            )
+                        },
                     )
                 }
             }
@@ -136,13 +122,6 @@ class AriesVisualVerificationTest {
     private fun homeComposerEdgePixels(): List<Int> {
         val bitmap = compose.onRoot().captureToImage().asAndroidBitmap()
         return (bitmap.height * 3 / 4 until bitmap.height).map { y -> bitmap.getPixel(4, y) }
-    }
-
-    @androidx.compose.runtime.Composable
-    private fun PreviewInput(state: InputState, text: String) {
-        InputBar(state = state, text = text, onTextChange = {}, onSend = {},
-            onVoiceStart = {}, onVoiceEnd = {}, onVoiceCancel = {}, onAttachmentClick = {},
-            agentModeEnabled = false, onAgentToggle = {}, onModelSelect = {}, onModeChange = {})
     }
 
     private fun save(name: String) {

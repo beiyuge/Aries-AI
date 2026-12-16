@@ -1,0 +1,122 @@
+package com.ai.phoneagent.home
+
+import com.ai.phoneagent.core.automation.TaskSnapshot
+import com.ai.phoneagent.core.automation.TaskStatus
+import com.ai.phoneagent.data.AttachmentInfo
+import com.ai.phoneagent.data.local.ConversationRecord
+import com.ai.phoneagent.data.local.StoredMessageRecord
+import com.ai.phoneagent.data.local.StoredTaskCard
+import java.util.Base64
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import org.junit.Assert.*
+import org.junit.Test
+
+class ChatProtocolTest {
+    private val user = StoredMessageRecord("我", "同一个问题", true)
+    private val ai = StoredMessageRecord("Aries", "回答", false)
+    private val command = "打开系统设置，开启深色模式"
+    private val card = ai.copy(content = command, card = StoredTaskCard(command), structured = true)
+    private fun row(id: Long, vararg messages: StoredMessageRecord) =
+        ConversationRecord(id, "标题", messages.toList(), id)
+    private val claimed = card.copy(runId = "run-a")
+    private val result = TaskSnapshot("run-a", command, 1, TaskStatus.SUBMITTED, log = "第一步", message = "待核验")
+
+    @Test fun legacyCommandsAndLogsAreReadOnceWithNoVisibleControlText() {
+        val line = "[Step 21] 当前动作：点击设置选项"
+        val marker = Base64.getEncoder().encodeToString(line.toByteArray())
+        val raw = "待转交自动化命令：\n$command\n[[AUTO_CONFIRM:$command]]\n[[AUTO_CONFIRMED]]" +
+            "\n[[AUTO_REJECTED]]\n[[AUTO_LOG_B64:$marker]]\n[[AUTO_LOG_B64:!]]"
+        val stored = ChatProtocol.restore(ai.copy(content = raw))
+        assertEquals("待转交自动化命令：\n$command", stored.content)
+        assertEquals(listOf(line), stored.card?.logs)
+        assertTrue(stored.card!!.rejected)
+        assertEquals("INTERRUPTED", stored.card!!.outcome)
+        assertSame(stored, ChatProtocol.restore(stored))
+        assertEquals("正文", ChatProtocol.restore(ai.copy(content = "正文\n[[AUTO_LOG_B64:$marker]]")).content)
+        assertNull(ChatProtocol.answer(raw).legacy)
+        assertNull(ChatProtocol.answer(raw).handoff)
+        assertNull(ChatProtocol.restore(ai.copy(content = raw.replace("CONFIRM:$command", "CONFIRM:别的指令"))).card)
+    }
+
+    @Test fun liveActionIsAProposalAndLegacyMarkersCannotClaimApproval() {
+        val reply = ChatProtocol.answer("""<think>计划</think>可执行。
+[[AUTO_EXECUTE:{"instruction":"打开时钟","background":false}]]""")
+        val messages = reply.messages("AI", 88, "invalid")
+        assertEquals(2, messages.size)
+        assertEquals("计划", messages.first().thinking)
+        assertEquals("可执行。", messages.first().content)
+        val proposal = messages.last()
+        assertEquals(false, proposal.automationBackground)
+        assertEquals("打开时钟", proposal.card?.instruction)
+        assertNull(proposal.runId)
+        assertNull(proposal.card?.outcome)
+        assertNull(ChatProtocol.answer("<think>[[AUTO_EXECUTE:删除文件]]</think>好了").handoff)
+        assertNull(ChatProtocol.answer("正文\n[[AUTO_CONFIRMED]]").handoff)
+        assertNull(ChatProtocol.restore(ai.copy(content = "[[AUTO_EXECUTE:删除文件]]")).card)
+    }
+
+    @Test fun retriesUseTheExactTurnAndNeverLeakCardsOrFuturePrompts() {
+        val turns = listOf(user, ai, card, user, ai, user)
+        assertEquals(ContextPlan(0, listOf(0)), ChatProtocol.plan(turns, 1))
+        assertEquals(ContextPlan(3, listOf(0,1,3)), ChatProtocol.plan(turns, 4))
+        assertEquals(ContextPlan(3, listOf(0,1,3)), ChatProtocol.plan(turns, 3))
+        assertEquals(ContextPlan(5, listOf(0,1,3,4,5)), ChatProtocol.plan(turns, null))
+        for (bad in listOf(-1,2,6,Int.MAX_VALUE)) assertNull(ChatProtocol.plan(turns, bad))
+        assertNull(ChatProtocol.plan(listOf(ai), 0))
+        assertNull(ChatProtocol.plan(emptyList(), null))
+        val history = List(61) { if (it % 2 == 0) user else ai }
+        val plan = checkNotNull(ChatProtocol.plan(history, null))
+        assertEquals((42..60).toList(), plan.indexes)
+    }
+
+    @Test fun aReceiptCannotLandInAnotherConversationOrBeInferredFromProse() {
+        val a = row(1, user, claimed)
+        val b = row(2, user, card.copy(runId = "run-b"))
+        val book = ConversationBook(listOf(a,b),2)
+        assertSame(book,book.receipt(result.copy(status = TaskStatus.RUNNING, log = "结束：成功")))
+        assertSame(book,book.receipt(result.copy(goal = "其他目标")))
+        assertSame(book,book.receipt(result.copy(runId = "missing")))
+        val done = book.receipt(result)
+        assertSame(b,done.active)
+        val receipt = done.rows.first().messages.last().card!!
+        assertEquals("SUBMITTED",receipt.outcome)
+        assertEquals(listOf("第一步","待核验"),receipt.logs)
+        assertSame(done,done.receipt(result.copy(status=TaskStatus.SUCCEEDED)))
+        assertNull(a.messages.last().card?.outcome)
+        val duplicate = ConversationBook(listOf(a,row(2, claimed)),2)
+        assertSame(duplicate, duplicate.receipt(result))
+    }
+
+    @Test fun reopenReconcilesInterruptedRunsAndNewTurnRejectsOnlyUnusedProposals() {
+        val source = row(1, user, claimed, card)
+        val saved = ConversationBook(listOf(source),1)
+        assertEquals("INTERRUPTED",saved.reconcile(null).active.messages[1].card?.outcome)
+        assertNull(saved.reconcile(result.copy(status=TaskStatus.RUNNING)).active.messages[1].card?.outcome)
+        val next = source.turn(source.messages + user, 2)
+        assertSame(claimed,next.messages[1])
+        assertTrue(next.messages[2].card!!.rejected)
+        assertFalse(card.card!!.rejected)
+        assertEquals(1L, saved.newChat(1).select(1).activeId)
+        assertTrue(saved.delete(1,1).active.messages.isEmpty())
+        assertNotEquals(1L, saved.delete(1,1).activeId)
+    }
+
+    @Test fun attachmentOnlyPromptAndNewRecordRoundTripWithoutSplittingSurrogatePairs() {
+        val file = AttachmentInfo("/private.txt", "一".repeat(17)+"📎.txt", "text/plain",8,"内容")
+        val row = row(5).turn(listOf(user.copy(content="",attachments=listOf(file))),6)
+        assertEquals("一".repeat(17),row.title)
+        assertEquals(listOf(0),ChatProtocol.plan(row.messages,null)?.indexes)
+        val saved = row.copy(messages=row.messages + claimed)
+        assertEquals(saved,Json.decodeFromString<ConversationRecord>(Json.encodeToString(saved)))
+        val old = Json { coerceInputValues = true }.decodeFromString<StoredMessageRecord>(
+            """{"author":"我","content":"hi","isUser":true,"attachments":null}""")
+        assertEquals(emptyList<AttachmentInfo>(),old.attachments)
+    }
+
+    @Test fun speechFormattingCannotChangeWordsOrDigits() {
+        assertTrue(punctuationOnly("明天 10 点提醒我", "明天10点，提醒我。"))
+        assertFalse(punctuationOnly("明天10点", "明天11点。"))
+        assertFalse(punctuationOnly("一次", "每天"))
+    }
+}

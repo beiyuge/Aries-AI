@@ -1,4 +1,4 @@
-//! Stateless negotiation for a single task's chat/completions endpoint.
+//! Stateless negotiation for a streaming reply or a task's chat/completions endpoint.
 //! The caller retains only the returned disabled set. There are no credentials,
 //! messages, screenshots or provider reasoning continuations in a profile.
 use aries_core::ReasoningEffort;
@@ -12,6 +12,9 @@ pub struct Profile {
     host: String,
     model: String,
     effort: ReasoningEffort,
+    /// The home composer requests a streaming text reply, with no automation tools.
+    #[serde(default)]
+    stream: bool,
     max_tokens: Option<u32>,
     temperature: Option<Number>,
     top_p: Option<Number>,
@@ -68,10 +71,10 @@ impl Profile {
         let openai = ["gpt-5", "o1", "o3", "o4"]
             .iter()
             .any(|prefix| model.starts_with(prefix));
-        let text = phone || self.disabled.contains("tools");
+        let text = self.stream || phone || self.disabled.contains("tools");
         let mut fields = Map::new();
         fields.insert("model".into(), json!(self.model));
-        fields.insert("stream".into(), Value::Bool(false));
+        fields.insert("stream".into(), Value::Bool(self.stream));
         if !text && !self.glm() {
             for (name, value) in [
                 ("tool_choice", json!("required")),

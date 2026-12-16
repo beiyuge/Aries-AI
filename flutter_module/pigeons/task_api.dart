@@ -144,3 +144,129 @@ abstract class PanelHost {
 abstract class PanelListener {
   void changed(PanelFrame frame);
 }
+
+/// Only the active surface receives its projection. A history preview never
+/// includes a transcript, a file path, an attachment payload or an API key.
+enum HomeCommand {
+  select,
+  delete,
+  newChat,
+  input,
+  send,
+  stop,
+  attach,
+  camera,
+  gallery,
+  document,
+  insertAttachment,
+  removeAttachment,
+  model,
+  agent,
+  reasoning,
+  microphone,
+  keyboard,
+  record,
+  release,
+  cancel,
+}
+
+enum VoicePhase {
+  keyboard,
+  microphone,
+  preparing,
+  recording,
+  recognizing,
+  finalizing,
+}
+
+class HistoryPreview {
+  HistoryPreview({
+    required this.id,
+    required this.title,
+    required this.preview,
+    required this.updatedAt,
+  });
+  int id;
+  String title;
+  String preview;
+  int updatedAt;
+}
+
+/// A reference is scoped to this process. Paths, file data and permission
+/// grants always remain with the Android draft that owns the attachment.
+class FilePreview {
+  FilePreview({
+    required this.token,
+    required this.name,
+    required this.bytes,
+    required this.image,
+  });
+  int token;
+  String name;
+  int bytes;
+  bool image;
+}
+
+class ComposerFrame {
+  ComposerFrame({
+    required this.empty,
+    required this.draft,
+    required this.version,
+    required this.model,
+    required this.agent,
+    required this.files,
+    required this.picking,
+    required this.importing,
+    required this.generating,
+    required this.voice,
+    required this.amplitude,
+    required this.local,
+    required this.editable,
+    this.reasoning,
+  });
+  bool empty;
+  String draft;
+  int version;
+  String model;
+  bool agent;
+  List<FilePreview> files;
+  bool picking;
+  bool importing;
+  bool generating;
+  VoicePhase voice;
+  double amplitude;
+  bool local;
+  bool editable;
+  String? reasoning;
+}
+
+class HomeFrame {
+  HomeFrame({
+    required this.revision,
+    required this.palette,
+    required this.activeId,
+    required this.visible,
+    this.history,
+    this.composer,
+  });
+  int revision;
+  TaskPalette palette;
+  int activeId;
+  bool visible;
+  List<HistoryPreview>? history;
+  ComposerFrame? composer;
+}
+
+@HostApi()
+abstract class HomeHost {
+  @async
+  HomeFrame attach();
+  void displayed(int revision, double height);
+  @async
+  bool submit(int revision, HomeCommand command, int token, String value);
+}
+
+@FlutterApi()
+abstract class HomeListener {
+  void changed(HomeFrame frame);
+}

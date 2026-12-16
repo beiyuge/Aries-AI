@@ -68,7 +68,7 @@ class SwipeChannelDeviceTest {
         }
         val spec = RunSpec(
             "scroll-fixture", goal, AgentConfiguration.DEFAULT, AutomationLevel.BALANCED,
-            "", "", "script", local = false, mirrorToChat = false,
+            "", "", "script", local = false,
             background = false,
         )
         var calls = 0

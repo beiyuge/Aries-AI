@@ -19,6 +19,13 @@ package com.ai.phoneagent.net
 
 import com.ai.phoneagent.core.common.AppJson
 import com.ai.phoneagent.core.automation.AutomationRequestFailure
+import com.ai.phoneagent.core.automation.ReasoningEffort
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.encodeToJsonElement
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -39,7 +46,6 @@ import okhttp3.logging.HttpLoggingInterceptor
 import com.ai.phoneagent.BuildConfig
 import java.io.IOException
 import java.net.URI
-import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -113,14 +119,6 @@ private object SharedHttpClient {
 
 /** 简化版大模型客户端：用于单轮对话与 API 健康检查。 */
 object AutoGlmClient {
-
-        /** 当前正在进行的流式请求，用于支持外部取消。 */
-        private val activeStreamCall = AtomicReference<Call?>(null)
-
-        /** 取消正在进行的流式请求（若有）。 */
-        fun cancelActiveStream() {
-                activeStreamCall.getAndSet(null)?.cancel()
-        }
 
         /** 携带 HTTP 状态码与响应体的 API 异常。 */
         class ApiException(
@@ -221,91 +219,64 @@ object AutoGlmClient {
                 onContentDelta: (String) -> Unit,
                 shouldStop: (() -> Boolean)? = null,
                 useFastTimeouts: Boolean = false,
-        ): Result<Unit> {
-                return withContext(Dispatchers.IO) {
-                        try {
-                                val normalizedApiKey = normalizeApiKey(apiKey)
-                                val reqObj =
-                                        ChatRequest(
-                                                model = resolveModel(model),
-                                                messages = messages,
-                                                stream = true,
-                                                temperature = temperature,
-                                                max_tokens = maxTokens,
-                                                top_p = topP,
-                                                frequency_penalty = frequencyPenalty,
-                                        )
-                                val bodyJson = AppJson.encodeToString(reqObj)
-                                val requestBuilder =
-                                        Request.Builder()
-                                                .url(normalizeBaseUrl(baseUrl) + "chat/completions")
-                                                .addHeader("Content-Type", "application/json")
-                                if (normalizedApiKey.isNotBlank()) {
-                                        requestBuilder.addHeader(
-                                                "Authorization",
-                                                "Bearer $normalizedApiKey"
-                                        )
+                onActiveCall: (Call?) -> Unit = {},
+                effort: ReasoningEffort = ReasoningEffort.DEFAULT,
+        ): Result<Unit> = withContext(Dispatchers.IO) {
+                try {
+                        val url = (normalizeBaseUrl(baseUrl) + "chat/completions").toHttpUrl()
+                        val provider = CompletionProfile(
+                                url.host, model, effort, stream = true,
+                                maxTokens, temperature, topP, frequencyPenalty,
+                        )
+                        val client = if (useFastTimeouts) SharedHttpClient.fastInstance else SharedHttpClient.instance
+                        val builder = Request.Builder().url(url)
+                        val key = normalizeApiKey(apiKey)
+                        if (key.isNotBlank()) builder.addHeader("Authorization", "Bearer $key")
+                        val history = AppJson.encodeToJsonElement(messages)
+                        var received = false
+                        while (true) {
+                                currentCoroutineContext().ensureActive()
+                                val payload = buildJsonObject {
+                                        provider.plan.fields.forEach { (name, field) -> put(name, field) }
+                                        put("messages", history)
                                 }
-                                val request =
-                                        requestBuilder
-                                                .post(
-                                                        bodyJson.toRequestBody(
-                                                                "application/json; charset=utf-8".toMediaType()
-                                                        )
-                                                )
-                                                .build()
-
-                                var receivedAnyDelta = false
-                                val client =
-                                        if (useFastTimeouts) SharedHttpClient.fastInstance
-                                        else SharedHttpClient.instance
-                                val call = client.newCall(request)
-
-                                activeStreamCall.set(call)
-
-                                try {
-                                        call.execute().use { resp ->
-                                                if (!resp.isSuccessful) {
-                                                        val errBody =
-                                                                runCatching { resp.body?.string() }.getOrNull()
-                                                        return@withContext Result.failure(
-                                                                ApiException(resp.code, errBody, null)
-                                                        )
+                                val body = payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
+                                val call = client.newCall(builder.post(body).build())
+                                onActiveCall(call)
+                                val failure = try {
+                                        call.execute().use { response ->
+                                                if (!response.isSuccessful) {
+                                                        return@use ApiException(response.code, response.peekBody(65_537).string())
                                                 }
-
-                                                val responseBody =
-                                                        resp.body
-                                                                ?: return@withContext Result.failure(
-                                                                        IOException("Empty response body")
-                                                                )
-                                                val source = responseBody.source()
-
+                                                val source = checkNotNull(response.body).source()
                                                 while (!source.exhausted()) {
                                                         if (shouldStop?.invoke() == true) {
                                                                 call.cancel()
                                                                 break
                                                         }
-
                                                         val line = source.readUtf8Line() ?: break
                                                         val delta = NativeAgent.chatDelta(line) ?: continue
                                                         if (delta.isEmpty()) break
                                                         if (delta[0].isNotEmpty()) onReasoningDelta(delta[0])
                                                         if (delta[1].isNotEmpty()) onContentDelta(delta[1])
-                                                        receivedAnyDelta = true
+                                                        received = true
                                                 }
+                                                null
                                         }
                                 } finally {
-                                        activeStreamCall.compareAndSet(call, null)
+                                        onActiveCall(null)
                                 }
-
-                                if (!receivedAnyDelta) {
-                                        Result.failure(IOException("Empty stream response"))
-                                } else {
-                                        Result.success(Unit)
+                                if (failure == null) break
+                                if (shouldStop?.invoke() == true || !provider.rejected(failure.code, failure.errorBody)) {
+                                        return@withContext Result.failure(failure)
                                 }
-                        } catch (e: Exception) {
-                                Result.failure(e)
                         }
+                        if (received) Result.success(Unit)
+                        else Result.failure(IOException("Empty stream response"))
+                } catch (cancelled: CancellationException) {
+                        throw cancelled
+                } catch (e: Exception) {
+                        Result.failure(e)
                 }
         }
 

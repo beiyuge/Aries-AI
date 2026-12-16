@@ -57,7 +57,7 @@ class ExecutionPlanTest {
     @Test fun missingBackgroundIsDistinctFromExplicitForeground() {
         val route = plan("在后台打开时钟", ready) as ExecutionPlan.Screen
         for (flag in listOf(null, false, true)) {
-            val spec = RunSpec("id", "测试", route.config, AutomationLevel.BALANCED, "private", "", "", true, false, flag)
+            val spec = RunSpec("id", "测试", route.config, AutomationLevel.BALANCED, "private", "", "", true, flag)
             val json = spec.configJson()
             assertFalse(json.containsKey("mode") || json.containsKey("isolated") || json.toString().contains("private"))
             assertEquals(flag?.toString(), json["background"]?.toString())

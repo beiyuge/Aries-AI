@@ -24,8 +24,6 @@
     <string name="automation_engine_interrupted">应用进程已退出，未重新执行上次动作</string>
     <string name="automation_engine_busy">当前有任务在执行，请先停止再重试</string>
     <string name="automation_engine_action_needed">等待你处理，点按打开任务</string>
-    <string name="automation_background_status">后台 · %1$s</string>
-    <string name="automation_foreground_status">前台 · %1$s</string>
     <string name="automation_invalid_handoff">模型返回的自动化指令格式无效，任务未启动</string>
     <string name="automation_target_foreground">在主屏执行</string>
     <string name="automation_target_background">在后台虚拟屏执行</string>

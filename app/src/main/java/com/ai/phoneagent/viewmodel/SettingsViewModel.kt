@@ -402,6 +402,11 @@ class SettingsViewModel(
             val result = modelScopeModelDownloader.enqueueQwen35Downloads(getApplication())
             qwenDownloadInFlight = false
             result.onSuccess {
+                try {
+                    prefs.trackDownloads(it.downloadIds)
+                } catch (_: java.io.IOException) {
+                    // DownloadManager still owns the transfers and their notifications.
+                }
                 localModelReady = modelScopeModelDownloader.isQwen35ModelReady(getApplication())
                 updateQwenDownloadButtonState()
                 val message =

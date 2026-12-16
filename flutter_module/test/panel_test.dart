@@ -78,7 +78,7 @@ void main() {
       await show(tester, host);
       expect(host.seen, [1]);
       expect(find.text('执行模式'), findsNothing);
-      for (final name in ['自动执行', '自动化思考强度', '谨慎', '均衡', '便捷', '完全']) {
+      for (final name in ['自动执行', '模型思考强度', '谨慎', '均衡', '便捷', '完全']) {
         expect(find.text(name), findsOneWidget);
       }
       await tap(tester, '完全');

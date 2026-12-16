@@ -107,6 +107,30 @@ class AriesLiquidTabsRetargetTest {
 
     @Test
     @Config(sdk = [30])
+    fun `selecting a conversation returns the highlight home after a slower history transition`() {
+        val harness = setTabs()
+        harness.progress = 1f
+        harness.selected = 1
+        composeRule.mainClock.advanceTimeBy(100)
+
+        // On a cold history page, the spring may finish before Flutter paints the first list.
+        tap(0, 2_000)
+        harness.progress = 0f
+        harness.selected = 0
+        composeRule.mainClock.advanceTimeBy(100)
+        assertEquals(0f, sliderPosition(), 0.01f)
+
+        // Choosing a conversation switches pages programmatically without tapping a tab.
+        harness.progress = 1f
+        harness.selected = 1
+        composeRule.mainClock.advanceTimeBy(100)
+        composeRule.waitForIdle()
+        assertEquals(listOf(0), harness.requests)
+        assertEquals(1f, sliderPosition(), 0.01f)
+    }
+
+    @Test
+    @Config(sdk = [30])
     fun `API 30 static fallback routes taps and follows pager progress`() {
         val harness = setTabs()
 

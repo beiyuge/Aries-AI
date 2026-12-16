@@ -1,14 +1,16 @@
 package com.ai.phoneagent.helper
 
 import android.content.Context
-import android.graphics.BitmapFactory
 import android.net.Uri
 import android.provider.OpenableColumns
+import com.ai.phoneagent.R
 import com.ai.phoneagent.data.AttachmentInfo
 import com.itextpdf.kernel.pdf.PdfDocument
 import com.itextpdf.kernel.pdf.PdfReader
 import com.itextpdf.kernel.pdf.canvas.parser.PdfTextExtractor
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -29,34 +31,21 @@ import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
-/**
- * 附件管理器
- * 
- * 统一管理聊天中的所有附件操作
- * - 添加、删除、清空附件
- * - 特殊附件捕获（屏幕内容、位置等）
- * - 附件状态管理
- */
+/** A draft owns one manager, even while another conversation is visible. */
 class AttachmentManager(private val context: Context) {
-    
-    companion object {
-        private const val TAG = "AttachmentManager"
-        private const val OCR_INLINE_INSTRUCTION = "Do not read the file, answer the user's question directly based on the attachment content and the user's question."
+    private companion object {
         private const val MAX_TEXT_ATTACHMENT_CHARS = 120_000
         private const val TEXT_ATTACHMENT_TRUNCATED_SUFFIX = "\n\n[附件内容过长，已截断]"
         private const val MAX_EXTRACTABLE_FILE_BYTES = 20L * 1024L * 1024L
         private const val MAX_CACHED_IMAGE_BYTES = 8L * 1024L * 1024L
         private const val FILE_TOO_LARGE_TEMPLATE = "[附件过大，未提取正文，大小=%d字节]"
     }
-    
+
     // 附件列表状态
     private val _attachments = MutableStateFlow<List<AttachmentInfo>>(emptyList())
     val attachments: StateFlow<List<AttachmentInfo>> = _attachments
-    
+
     // Toast事件
     private val _toastEvent = MutableSharedFlow<String>(extraBufferCapacity = 1)
     val toastEvent: SharedFlow<String> = _toastEvent
@@ -75,371 +64,71 @@ class AttachmentManager(private val context: Context) {
         data class Success(val bytes: ByteArray) : LimitedReadResult()
         data class TooLarge(val bytesRead: Long) : LimitedReadResult()
     }
-    
-    /**
-     * 添加多个附件（去重）
-     */
-    fun addAttachments(attachments: List<AttachmentInfo>) {
-        if (attachments.isEmpty()) return
-        
-        val currentList = _attachments.value
-        val toAdd = attachments.filterNot { incoming ->
-            currentList.any { existing -> existing.filePath == incoming.filePath }
-        }
-        
-        if (toAdd.isNotEmpty()) {
-            _attachments.value = currentList + toAdd
-        }
-    }
-    
-    /**
-     * 添加单个附件
-     */
+
     fun addAttachment(attachment: AttachmentInfo) {
-        addAttachments(listOf(attachment))
-    }
-    
-    /**
-     * 移除附件
-     */
-    fun removeAttachment(filePath: String) {
-        val currentList = _attachments.value
-        _attachments.value = currentList.filter { it.filePath != filePath }
-    }
-    
-    /**
-     * 清空所有附件
-     */
-    fun clearAttachments() {
-        _attachments.value = emptyList()
-    }
-    
-    /**
-     * 更新附件列表
-     */
-    fun updateAttachments(newAttachments: List<AttachmentInfo>) {
-        _attachments.value = newAttachments
-    }
-    
-    /**
-     * 创建附件引用字符串
-     */
-    fun createAttachmentReference(attachment: AttachmentInfo): String {
-        return AttachmentParser.createAttachmentRef(
-            id = attachment.filePath,
-            filename = attachment.fileName,
-            type = attachment.mimeType,
-            size = attachment.fileSize,
-            content = attachment.content.ifEmpty { null }
-        )
-    }
-    
-    /**
-     * 处理文件附件
-     */
-    suspend fun handleAttachment(filePath: String) = withContext(Dispatchers.IO) {
-        try {
-            // 处理特殊路径
-            when (filePath) {
-                "screen_capture" -> {
-                    captureScreenContent()
-                    return@withContext
-                }
-                "location_capture" -> {
-                    captureLocation()
-                    return@withContext
-                }
-            }
-            
-            // 处理content URI
-            if (filePath.startsWith("content://")) {
-                val uri = Uri.parse(filePath)
-                val fileName = getFileNameFromUri(uri)
-                val resolvedMimeType =
-                    context.contentResolver.getType(uri)
-                        ?: getMimeTypeFromPath(fileName)
-                        ?: "application/octet-stream"
-                val fileSize = getFileSizeFromUri(uri)
-                val attachmentContent =
-                    readAttachmentContentFromUri(
-                        uri = uri,
-                        fileName = fileName,
-                        mimeType = resolvedMimeType,
-                        fileSize = fileSize
-                    ).orEmpty()
-                
-                val attachmentInfo = AttachmentInfo(
-                    filePath = filePath,
-                    fileName = fileName,
-                    mimeType = resolvedMimeType,
-                    fileSize = fileSize,
-                    content = attachmentContent
-                )
-                
-                addAttachment(attachmentInfo)
-                _toastEvent.emit("已添加附件: $fileName")
-            } else {
-                // 处理普通文件路径
-                val file = File(filePath)
-                if (!file.exists()) {
-                    _toastEvent.emit("文件不存在")
-                    return@withContext
-                }
-                
-                val fileName = file.name
-                val fileSize = file.length()
-                val mimeType = getMimeTypeFromPath(filePath) ?: "application/octet-stream"
-                val attachmentContent =
-                    readAttachmentContentFromFile(
-                        file = file,
-                        fileName = fileName,
-                        mimeType = mimeType,
-                        fileSize = fileSize
-                    ).orEmpty()
-                
-                val attachmentInfo = AttachmentInfo(
-                    filePath = file.absolutePath,
-                    fileName = fileName,
-                    mimeType = mimeType,
-                    fileSize = fileSize,
-                    content = attachmentContent
-                )
-                
-                addAttachment(attachmentInfo)
-                _toastEvent.emit("已添加附件: $fileName")
-            }
-        } catch (e: Exception) {
-            _toastEvent.emit("添加附件失败: ${e.message}")
+        _attachments.update { current ->
+            if (current.any { it.filePath == attachment.filePath }) current else current + attachment
         }
     }
-    
-    /**
-     * 处理拍照附件
-     */
-    suspend fun handleTakenPhoto(uri: Uri) = withContext(Dispatchers.IO) {
-        try {
-            val fileName = "camera_${System.currentTimeMillis()}.jpg"
-            val tempFile = createTempFileFromUri(uri, fileName)
-            
-            if (tempFile != null) {
-                val attachmentInfo = AttachmentInfo(
-                    filePath = tempFile.absolutePath,
-                    fileName = fileName,
-                    mimeType = "image/jpeg",
-                    fileSize = tempFile.length()
-                )
-                
-                addAttachment(attachmentInfo)
-                _toastEvent.emit("已添加照片: $fileName")
-            } else {
-                _toastEvent.emit("处理照片失败")
-            }
-        } catch (e: Exception) {
-            _toastEvent.emit("添加照片失败: ${e.message}")
-        }
-    }
-    
-    /**
-     * 捕获屏幕内容（截图 + OCR）
-     */
-    suspend fun captureScreenContent() = withContext(Dispatchers.IO) {
-        try {
-            // TODO: 集成截图功能
-            // 1. 调用截图工具
-            // 2. 使用OCR识别文本
-            // 3. 创建虚拟附件
-            
-            val captureId = "screen_ocr_${System.currentTimeMillis()}"
-            val ocrText = "屏幕内容识别功能待实现" // TODO: 实际OCR结果
-            
-            val content = buildString {
-                append("屏幕内容:\n")
-                append("位置: 全屏\n\n")
-                append(ocrText)
-                append("\n\n")
-                append(OCR_INLINE_INSTRUCTION)
-            }
-            
-            val attachmentInfo = AttachmentInfo(
-                filePath = captureId,
-                fileName = "screen_content.txt",
-                mimeType = "text/plain",
-                fileSize = content.length.toLong(),
-                content = content
-            )
-            
-            addAttachment(attachmentInfo)
-            _toastEvent.emit("已添加屏幕内容")
-        } catch (e: Exception) {
-            _toastEvent.emit("捕获屏幕内容失败: ${e.message}")
-        }
-    }
-    
-    /**
-     * 捕获位置信息
-     */
-    suspend fun captureLocation(highAccuracy: Boolean = true) = withContext(Dispatchers.IO) {
-        try {
-            // TODO: 集成位置服务
-            val captureId = "location_${System.currentTimeMillis()}"
-            
-            // 模拟位置数据
-            val locationJson = """
-                {
-                    "latitude": 39.9042,
-                    "longitude": 116.4074,
-                    "accuracy": 10.0,
-                    "timestamp": "${System.currentTimeMillis()}"
-                }
-            """.trimIndent()
-            
-            val attachmentInfo = AttachmentInfo(
-                filePath = captureId,
-                fileName = "location.json",
-                mimeType = "application/json",
-                fileSize = locationJson.length.toLong(),
-                content = locationJson
-            )
-            
-            addAttachment(attachmentInfo)
-            _toastEvent.emit("已添加位置信息")
-        } catch (e: Exception) {
-            _toastEvent.emit("获取位置失败: ${e.message}")
-        }
-    }
-    
-    /**
-     * 捕获当前时间
-     */
-    suspend fun captureCurrentTime() = withContext(Dispatchers.IO) {
-        try {
-            val captureId = "time_${System.currentTimeMillis()}"
-            val timeText = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date())
-            
-            val content = "当前时间: $timeText"
-            val attachmentInfo = AttachmentInfo(
-                filePath = captureId,
-                fileName = "time.txt",
-                mimeType = "text/plain",
-                fileSize = content.length.toLong(),
-                content = content
-            )
-            
-            addAttachment(attachmentInfo)
-            _toastEvent.emit("已添加时间信息")
-        } catch (e: Exception) {
-            _toastEvent.emit("获取时间失败: ${e.message}")
-        }
-    }
-    
-    /**
-     * 从URI创建临时文件
-     */
-    private suspend fun createTempFileFromUri(uri: Uri, fileName: String): File? = 
-        withContext(Dispatchers.IO) {
-            try {
-                val declaredSize =
-                    runCatching {
-                        context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { descriptor ->
-                            descriptor.length.takeIf { it > 0L }
-                                ?: descriptor.declaredLength.takeIf { it > 0L }
-                                ?: 0L
-                        } ?: 0L
-                    }.getOrDefault(0L)
-                if (declaredSize > MAX_CACHED_IMAGE_BYTES) {
-                    return@withContext null
-                }
 
-                val fileExtension = fileName.substringAfterLast('.', "jpg")
-                val tempFile = File.createTempFile("temp_", ".$fileExtension", context.cacheDir)
-                
-                context.contentResolver.openInputStream(uri)?.use { input ->
-                    if (!copyStreamToFileWithLimit(input, tempFile, MAX_CACHED_IMAGE_BYTES)) {
-                        tempFile.delete()
-                        return@withContext null
-                    }
-                } ?: run {
-                    tempFile.delete()
-                    return@withContext null
-                }
-                
-                if (tempFile.exists() && tempFile.length() > 0) {
-                    tempFile
-                } else {
-                    tempFile.delete()
-                    null
-                }
-            } catch (e: Exception) {
-                null
-            }
-        }
-    
-    private fun copyStreamToFileWithLimit(input: InputStream, target: File, maxBytes: Long): Boolean {
-        var totalBytes = 0L
-        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-        target.outputStream().use { output ->
-            while (true) {
-                val read = input.read(buffer)
-                if (read < 0) break
-                totalBytes += read.toLong()
-                if (totalBytes > maxBytes) {
-                    return false
-                }
-                output.write(buffer, 0, read)
-            }
-        }
-        return totalBytes > 0L
+    fun removeAttachment(token: Long) {
+        _attachments.update { files -> files.filterNot { it.previewToken == token } }
     }
-    /**
-     * 从URI获取文件名
-     */
-    private suspend fun getFileNameFromUri(uri: Uri): String = withContext(Dispatchers.IO) {
-        var fileName = "unknown_file"
-        
+
+    fun clearAttachments() { _attachments.value = emptyList() }
+
+    /** A result from a system picker grants a content URI, never a raw local path. */
+    suspend fun importDocument(uri: Uri) = withContext(Dispatchers.IO) {
         try {
-            context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
-                if (cursor.moveToFirst()) {
-                    val displayNameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                    if (displayNameIndex != -1) {
-                        fileName = cursor.getString(displayNameIndex)
-                    }
-                }
-            }
-        } catch (e: Exception) {
-            // 忽略
+            require(uri.scheme == "content")
+            val resolver = context.contentResolver
+            val (name, size) = metadata(uri)
+            val type = resolver.getType(uri) ?: getMimeTypeFromPath(name) ?: "application/octet-stream"
+            val text = readAttachmentContentFromUri(uri, name, type, size).orEmpty()
+            addAttachment(AttachmentInfo(uri.toString(), name, type, size, text))
+            _toastEvent.emit(context.getString(R.string.home_file_added, name))
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            _toastEvent.emit(context.getString(R.string.home_import_failed))
         }
-        
-        fileName
     }
-    
-    /**
-     * 从URI获取文件大小
-     */
-    private suspend fun getFileSizeFromUri(uri: Uri): Long = withContext(Dispatchers.IO) {
-        var fileSize = 0L
-        
-        try {
-            context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
-                if (cursor.moveToFirst()) {
-                    val sizeIndex = cursor.getColumnIndex(OpenableColumns.SIZE)
-                    if (sizeIndex != -1) {
-                        fileSize = cursor.getLong(sizeIndex)
-                    }
-                }
-            }
-        } catch (e: Exception) {
-            // 忽略
-        }
 
-        if (fileSize > 0L) {
-            return@withContext fileSize
+    /** TakePicture writes directly into our FileProvider cache. Do not make a duplicate copy. */
+    suspend fun importPhoto(file: File) = withContext(Dispatchers.IO) {
+        val size = file.length()
+        if (size in 1..MAX_CACHED_IMAGE_BYTES) {
+            addAttachment(AttachmentInfo(file.absolutePath, file.name, "image/jpeg", size))
+            _toastEvent.emit(context.getString(R.string.home_file_added, file.name))
+        } else {
+            file.delete()
+            _toastEvent.emit(context.getString(R.string.home_camera_size))
         }
+    }
 
+    private fun metadata(uri: Uri): Pair<String, Long> {
+        val columns = arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE)
+        val resolver = context.contentResolver
+        var name: String? = null
+        var size = 0L
         runCatching {
-            context.contentResolver.openFileDescriptor(uri, "r")?.use { descriptor ->
-                descriptor.statSize.takeIf { it > 0L } ?: 0L
-            } ?: 0L
-        }.getOrDefault(0L)
+            resolver.query(uri, columns, null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val display = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    val bytes = cursor.getColumnIndex(OpenableColumns.SIZE)
+                    if (display >= 0) name = cursor.getString(display)
+                    if (bytes >= 0) size = cursor.getLong(bytes)
+                }
+            }
+        }
+        if (size <= 0) {
+            size = runCatching { resolver.openFileDescriptor(uri, "r")?.use { it.statSize } }
+                .getOrNull()?.coerceAtLeast(0) ?: 0L
+        }
+        // Provider display names are labels, not paths or additional prompt lines.
+        val label = name.orEmpty().substringAfterLast('/').substringAfterLast('\\')
+            .filterNot(Char::isISOControl).trim().ifEmpty { context.getString(R.string.home_unnamed_file) }
+        return label to size
     }
 
     private fun detectExtension(fileName: String, mimeType: String): String {
@@ -614,35 +303,10 @@ class AttachmentManager(private val context: Context) {
         }.getOrNull()
     }
 
-    private suspend fun readAttachmentContentFromFile(
-        file: File,
-        fileName: String,
-        mimeType: String,
-        fileSize: Long
-    ): String? = withContext(Dispatchers.IO) {
-        if (!shouldExtractAttachmentContent(fileName, mimeType)) return@withContext null
-        if (fileSize > MAX_EXTRACTABLE_FILE_BYTES) {
-            return@withContext FILE_TOO_LARGE_TEMPLATE.format(fileSize)
-        }
-        runCatching {
-            file.inputStream().use { input ->
-                when (val readResult = input.readBytesLimited(MAX_EXTRACTABLE_FILE_BYTES)) {
-                    is LimitedReadResult.Success ->
-                        extractAttachmentText(readResult.bytes, fileName, mimeType)
-                    is LimitedReadResult.TooLarge ->
-                        FILE_TOO_LARGE_TEMPLATE.format(maxOf(fileSize, readResult.bytesRead))
-                }
-            }
-        }.getOrNull()
-    }
-    
-    /**
-     * 从文件路径获取MIME类型
-     */
     private fun getMimeTypeFromPath(filePath: String): String? {
         val extension = filePath.substringAfterLast('.', "").lowercase()
         if (extension.isBlank()) return null
-        
+
         return when (extension) {
             "jpg", "jpeg" -> "image/jpeg"
             "png" -> "image/png"
@@ -673,32 +337,6 @@ class AttachmentManager(private val context: Context) {
             "avi" -> "video/x-msvideo"
             "mov" -> "video/quicktime"
             else -> android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension)
-        }
-    }
-    
-    /**
-     * 格式化文件大小
-     */
-    fun formatFileSize(size: Long): String {
-        return when {
-            size < 1024 -> "$size B"
-            size < 1024 * 1024 -> "${size / 1024} KB"
-            size < 1024 * 1024 * 1024 -> "${size / (1024 * 1024)} MB"
-            else -> "${size / (1024 * 1024 * 1024)} GB"
-        }
-    }
-    
-    /**
-     * 获取显示名称（截断过长的文件名）
-     */
-    fun getDisplayName(attachment: AttachmentInfo, maxLength: Int = 20): String {
-        return if (attachment.fileName.length <= maxLength) {
-            attachment.fileName
-        } else {
-            val extension = attachment.fileName.substringAfterLast('.', "")
-            val nameWithoutExtension = attachment.fileName.substringBeforeLast('.')
-            val truncatedName = nameWithoutExtension.take(maxLength - extension.length - 3)
-            "$truncatedName...${if (extension.isNotEmpty()) ".$extension" else ""}"
         }
     }
 }

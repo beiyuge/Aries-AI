@@ -5,7 +5,6 @@ import android.os.SystemClock
 import com.ai.phoneagent.AutomationOverlay
 import com.ai.phoneagent.PhoneAgentAccessibilityService
 import com.ai.phoneagent.R
-import com.ai.phoneagent.core.automation.AutomationLogBridge
 import com.ai.phoneagent.core.automation.AutomationModel
 import com.ai.phoneagent.core.automation.ScreenMode
 import com.ai.phoneagent.core.automation.TaskSnapshot
@@ -231,14 +230,6 @@ class AutomationRuntime(
                     else -> R.string.ui_v2_failed
                 })
                 mutableTask.value = final
-                if (spec.mirrorToChat) {
-                    val line = when (final.status) {
-                        TaskStatus.CANCELLED -> context.getString(R.string.automation_engine_log_cancel)
-                        TaskStatus.FAILED, TaskStatus.STOP, TaskStatus.TIMEOUT -> context.getString(R.string.automation_engine_log_error, title)
-                        else -> context.getString(R.string.automation_engine_log_finish, title)
-                    }
-                    AutomationLogBridge.publish(context, line)
-                }
             } finally {
                 try {
                     withContext(NonCancellable + Dispatchers.Main.immediate) {
@@ -298,7 +289,6 @@ class AutomationRuntime(
                 val progress = frame.log.substringAfterLast('\n')
                 val hint = if (frame.promptId != 0L) context.getString(R.string.automation_engine_action_needed) else progress
                 withContext(Dispatchers.Main.immediate) { overlay.render(frame, hint) }
-                if (spec.mirrorToChat) AutomationLogBridge.publish(context, progress)
             }
         }
     }

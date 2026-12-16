@@ -21,6 +21,7 @@ pub fn parse(answer: &str) -> Option<Handoff> {
         ("<think>", "</think>"),
         ("【思考开始】", "【思考结束】"),
         ("꽁", "꽁"),
+        ("杲", "杲"),
         ("leshoot", "leshoot"),
     ] {
         if let Some(s) = body.strip_prefix(open) {

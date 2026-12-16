@@ -7,7 +7,6 @@ import com.ai.phoneagent.core.automation.ReasoningEffort
 import com.ai.phoneagent.core.automation.alarm.ClockGoal
 import com.ai.phoneagent.core.automation.alarm.ReviewedAlarm
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -20,7 +19,9 @@ internal object NativeAgent {
     external fun parseAlarm(goal: String, editor: Boolean): String?
     external fun providerPlan(profile: String): String?
     external fun chatDelta(line: String): Array<String>?
-    external fun chatHandoff(answer: String): String?
+    external fun readChat(raw: String, stored: Boolean): String?
+    external fun previewChat(raw: String): String?
+    external fun chatContext(roles: String, retry: Int): String?
     external fun canUseCountdown(instruction: String): Boolean
     external fun run(config: String, port: NativePort): String?
 }
@@ -33,15 +34,6 @@ internal fun interface NativePort {
 
 @Serializable
 internal data class ChatHandoff(val instruction: String, val background: Boolean?)
-
-internal fun chatHandoff(answer: String): ChatHandoff? {
-    if (!answer.contains("[[AUTO_EXECUTE:", ignoreCase = true)) return null
-    return try {
-        NativeAgent.chatHandoff(answer)?.let { Json.decodeFromString<ChatHandoff>(it) }
-    } catch (_: LinkageError) {
-        null
-    }
-}
 
 internal fun canUseCountdown(instruction: String): Boolean = try {
     NativeAgent.canUseCountdown(instruction)
@@ -60,7 +52,6 @@ internal class RunSpec(
     val baseUrl: String,
     val model: String,
     val local: Boolean,
-    val mirrorToChat: Boolean,
     val background: Boolean? = null,
     val reviewedAlarm: ReviewedAlarm? = null,
     val clockGoal: ClockGoal? = null,

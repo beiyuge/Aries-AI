@@ -1,0 +1,559 @@
+import 'dart:async';
+import 'package:aries_ui/core/task_api.g.dart';
+import 'package:aries_ui/features/automation/panel_copy.dart';
+import 'package:aries_ui/features/home/home.dart';
+import 'package:aries_ui/features/home/home_copy.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'task_page_test.dart' show samplePalette;
+
+HomeFrame composer({
+  int revision = 1,
+  int version = 0,
+  int id = 10,
+  String draft = '',
+  String model = 'Aries',
+  bool visible = true,
+  bool empty = true,
+  bool busy = false,
+  bool local = false,
+  bool editable = true,
+  bool attached = false,
+  bool picking = false,
+  bool importing = false,
+  List<FilePreview>? files,
+  bool dark = false,
+  bool agent = false,
+  String effort = 'default',
+  VoicePhase voice = VoicePhase.keyboard,
+}) => HomeFrame(
+  revision: revision,
+  palette: samplePalette(dark: dark),
+  activeId: id,
+  visible: visible,
+  composer: ComposerFrame(
+    empty: empty,
+    draft: draft,
+    version: version,
+    model: model,
+    agent: agent,
+    files:
+        files ??
+        [
+          if (attached)
+            FilePreview(token: 45, name: '说明.txt', bytes: 3456, image: false),
+        ],
+    picking: picking,
+    importing: importing,
+    generating: busy,
+    voice: voice,
+    amplitude: .52,
+    local: local,
+    editable: editable,
+    reasoning: effort,
+  ),
+);
+
+HomeFrame history({int revision = 1, bool visible = true}) => HomeFrame(
+  revision: revision,
+  palette: samplePalette(),
+  activeId: 10,
+  visible: visible,
+  history: [
+    HistoryPreview(
+      id: 10,
+      title: '旅行计划',
+      preview: '明天出发',
+      updatedAt: DateTime.now().millisecondsSinceEpoch,
+    ),
+    HistoryPreview(id: 20, title: '旅行计划', preview: '读取 README', updatedAt: 5),
+  ],
+);
+
+class FakeHome extends HomeHost {
+  FakeHome(this.frame);
+  HomeFrame frame;
+  bool offline = false;
+  Future<bool>? pending;
+  final events = <(int, HomeCommand, int, String)>[];
+  final paints = <(int, double)>[];
+  @override
+  Future<HomeFrame> attach() async {
+    if (offline) throw StateError('disconnected');
+    return frame;
+  }
+
+  @override
+  Future<void> displayed(int revision, double height) async {
+    paints.add((revision, height));
+  }
+
+  @override
+  Future<bool> submit(
+    int revision,
+    HomeCommand command,
+    int token,
+    String value,
+  ) async {
+    events.add((revision, command, token, value));
+    if (offline) throw StateError('offline');
+    return pending ?? Future.value(true);
+  }
+}
+
+Future<void> show(
+  WidgetTester t,
+  FakeHome host, {
+  double width = 384,
+  double height = 680,
+  double scale = 1,
+}) async {
+  t.view.devicePixelRatio = 1;
+  t.view.physicalSize = Size(width, height);
+  t.platformDispatcher.textScaleFactorTestValue = scale;
+  addTearDown(() {
+    t.view.resetDevicePixelRatio();
+    t.view.resetPhysicalSize();
+    t.platformDispatcher.clearTextScaleFactorTestValue();
+  });
+  await t.pumpWidget(AriesHome(host: host));
+  await t.pumpAndSettle();
+}
+
+Future<void> update(WidgetTester t, FakeHome host, HomeFrame next) async {
+  host.frame = next;
+  (t.state(find.byType(AriesHome)) as HomeListener).changed(next);
+  await t.pumpAndSettle();
+}
+
+Future<void> tap(WidgetTester t, Finder finder) async {
+  await t.ensureVisible(finder);
+  await t.pumpAndSettle();
+  await t.tap(finder);
+  await t.pumpAndSettle();
+}
+
+Finder get field => find.byKey(const ValueKey('draft'));
+Finder get voice => find.byKey(const ValueKey('voice-capsule'));
+
+void main() {
+  testWidgets(
+    'suggestions fill the draft without sending and preserve Chinese input through a palette change',
+    (t) async {
+      final host = FakeHome(composer(version: 5));
+      await show(t, host);
+      expect(host.paints.single.$1, 1);
+      expect(host.paints.single.$2, inInclusiveRange(100, 220));
+      await tap(t, find.text(HomeCopy.suggestions[2]));
+      expect(host.events.single, (
+        1,
+        HomeCommand.input,
+        5,
+        HomeCopy.suggestions[2],
+      ));
+      await t.enterText(field, '明天上午 10 点');
+      await update(t, host, composer(revision: 2, version: 5, dark: true));
+      expect(t.widget<TextField>(field).controller!.text, '明天上午 10 点');
+      await tap(t, find.byTooltip(HomeCopy.send));
+      expect(host.events.last, (2, HomeCommand.send, 5, '明天上午 10 点'));
+      await update(
+        t,
+        host,
+        composer(revision: 3, version: 6, empty: false, busy: true),
+      );
+      expect(t.widget<TextField>(field).controller!.text, isEmpty);
+      expect(find.text(HomeCopy.title), findsNothing);
+      await tap(t, find.byTooltip(HomeCopy.stop));
+      expect(host.events.last.$2, HomeCommand.stop);
+    },
+  );
+  testWidgets(
+    'a lost send acknowledgement retains the draft and never replays',
+    (t) async {
+      final host = FakeHome(composer(empty: false));
+      await show(t, host);
+      await t.enterText(field, '保留输入');
+      host.offline = true;
+      await tap(t, find.byTooltip(HomeCopy.send));
+      expect(find.text(HomeCopy.reconnect), findsOneWidget);
+      host.offline = false;
+      await tap(t, find.text(HomeCopy.reconnect));
+      expect(t.widget<TextField>(field).controller!.text, '保留输入');
+      expect(
+        host.events.where((event) => event.$2 == HomeCommand.send),
+        hasLength(1),
+      );
+    },
+  );
+  testWidgets(
+    'old draft and stale revisions cannot replace a new conversation',
+    (t) async {
+      final host = FakeHome(composer(empty: false, draft: '上一个会话'));
+      await show(t, host);
+      await update(
+        t,
+        host,
+        composer(revision: 3, id: 30, draft: '新会话', version: 2),
+      );
+      await update(
+        t,
+        host,
+        composer(revision: 2, id: 10, draft: '迟到的替换', version: 1),
+      );
+      expect(host.paints.last.$1, 3);
+      expect(t.widget<TextField>(field).controller!.text, '新会话');
+      await update(
+        t,
+        host,
+        composer(revision: 4, visible: false, id: 30, version: 2, draft: '新会话'),
+      );
+      await tap(t, find.byTooltip(HomeCopy.send));
+      expect(host.events, isEmpty);
+    },
+  );
+  testWidgets(
+    'model, task switch, attachments and attachment-only sends remain typed',
+    (t) async {
+      final host = FakeHome(composer(empty: false));
+      await show(t, host);
+      await tap(t, find.byTooltip(HomeCopy.send));
+      expect(host.events, isEmpty);
+      await tap(t, find.text('Aries'));
+      await tap(t, find.text(HomeCopy.chat));
+      await tap(t, find.byTooltip(HomeCopy.attach));
+      await update(
+        t,
+        host,
+        composer(revision: 2, attached: true, empty: false),
+      );
+      await tap(t, find.byTooltip(HomeCopy.send));
+      await tap(t, find.byTooltip(HomeCopy.newChat));
+      expect(host.events, [
+        (1, HomeCommand.model, 0, ''),
+        (1, HomeCommand.agent, 0, 'true'),
+        (1, HomeCommand.attach, 0, ''),
+        (2, HomeCommand.send, 0, ''),
+        (2, HomeCommand.newChat, 0, ''),
+      ]);
+    },
+  );
+  testWidgets('all three attachment sources share the measured composer', (
+    t,
+  ) async {
+    final host = FakeHome(composer(picking: true, version: 8, empty: false));
+    await show(t, host, width: 320, height: 480, scale: 2);
+    expect(t.takeException(), isNull);
+    await tap(t, find.text(HomeCopy.camera));
+    await tap(t, find.text(HomeCopy.gallery));
+    await tap(t, find.text(HomeCopy.document));
+    await tap(t, find.byTooltip(HomeCopy.closePicker));
+    expect(host.events, [
+      (1, HomeCommand.camera, 8, ''),
+      (1, HomeCommand.gallery, 8, ''),
+      (1, HomeCommand.document, 8, ''),
+      (1, HomeCommand.attach, 8, ''),
+    ]);
+  });
+  testWidgets('file actions use distinct tokens for identical long names', (
+    t,
+  ) async {
+    final name = '报告.${'扩展' * 40}';
+    final files = [
+      FilePreview(token: 90, name: name, bytes: 1536, image: false),
+      FilePreview(token: 92, name: name, bytes: 0, image: true),
+    ];
+    final host = FakeHome(composer(files: files, version: 30, empty: false));
+    await show(t, host, width: 320, height: 460, scale: 2);
+    expect(t.takeException(), isNull);
+    expect(find.text('1.5 KB'), findsOneWidget);
+    await tap(t, find.text(name).first);
+    await tap(t, find.byTooltip('${HomeCopy.removeFile} · $name').last);
+    expect(host.events, [
+      (1, HomeCommand.insertAttachment, 90, ''),
+      (1, HomeCommand.removeAttachment, 92, ''),
+    ]);
+    await update(
+      t,
+      host,
+      composer(revision: 2, files: [], version: 30, empty: false),
+    );
+    await tap(t, find.byTooltip(HomeCopy.send));
+    expect(host.events, hasLength(2));
+  });
+  testWidgets('import blocks incomplete sends without losing the draft', (
+    t,
+  ) async {
+    final host = FakeHome(composer(draft: '总结', version: 2));
+    await show(t, host);
+    final busy = composer(
+      revision: 2,
+      draft: '总结',
+      version: 2,
+      importing: true,
+    );
+    (t.state(find.byType(AriesHome)) as HomeListener).changed(busy);
+    await t.pump();
+    expect(find.byType(LinearProgressIndicator), findsOneWidget);
+    await t.tap(find.byTooltip(HomeCopy.send));
+    await t.pump();
+    await update(
+      t,
+      host,
+      composer(revision: 3, draft: '总结', version: 2, attached: true),
+    );
+    expect(t.widget<TextField>(field).controller!.text, '总结');
+    expect(host.events, isEmpty);
+  });
+  testWidgets(
+    'multiline and reasoning grow the native inset and collapse it after commit',
+    (t) async {
+      final host = FakeHome(
+        composer(empty: false, model: 'long-model-name-' * 10),
+      );
+      await show(t, host, width: 320, height: 220);
+      final height = host.paints.last.$2;
+      await t.enterText(field, '1\n2\n3\n4\n5');
+      await t.pumpAndSettle();
+      expect(host.paints.last.$2, greaterThan(height));
+      await t.enterText(field, '');
+      await tap(t, find.byTooltip(PanelCopy.reasoning));
+      expect(host.paints.last.$2, greaterThan(height));
+      expect(
+        t.widget<ChoiceChip>(find.widgetWithText(ChoiceChip, '默认')).selected,
+        isTrue,
+      );
+      await tap(t, find.text('高'));
+      expect(host.events.last.$2, HomeCommand.reasoning);
+      expect(host.events.last.$4, 'high');
+      await update(
+        t,
+        host,
+        composer(revision: 2, empty: false, effort: 'high'),
+      );
+      expect(host.paints.last.$2, height);
+      await tap(t, find.byTooltip(PanelCopy.reasoning));
+      expect(
+        t.widget<ChoiceChip>(find.widgetWithText(ChoiceChip, '高')).selected,
+        isTrue,
+      );
+      await update(
+        t,
+        host,
+        composer(revision: 3, empty: false, editable: false, effort: 'high'),
+      );
+      expect(find.byType(ChoiceChip), findsNothing);
+      await tap(t, find.byTooltip(PanelCopy.reasoning));
+      expect(find.byType(ChoiceChip), findsNothing);
+      await update(
+        t,
+        host,
+        composer(revision: 4, empty: false, local: true, effort: 'high'),
+      );
+      await tap(t, find.byTooltip(PanelCopy.localNote));
+      expect(find.byType(ChoiceChip), findsNothing);
+    },
+  );
+  testWidgets(
+    'narrow device and large text do not push the send or mode controls offscreen',
+    (t) async {
+      final host = FakeHome(
+        composer(
+          model: 'long-model-' * 20,
+          empty: false,
+          dark: true,
+          draft: '检测',
+          agent: true,
+          effort: 'medium',
+        ),
+      );
+      await show(t, host, width: 320, height: 300, scale: 1.65);
+      expect(t.takeException(), isNull);
+      expect(find.byTooltip(HomeCopy.send).hitTestable(), findsOneWidget);
+      expect(find.byTooltip(PanelCopy.reasoning).hitTestable(), findsOneWidget);
+    },
+  );
+  testWidgets('extra large text keeps model, task, and reasoning usable', (
+    t,
+  ) async {
+    final host = FakeHome(
+      composer(
+        empty: false,
+        model: 'glm-4.6v-flash',
+        effort: 'default',
+        agent: true,
+      ),
+    );
+    await show(t, host, width: 320, height: 460, scale: 2.0);
+    expect(t.takeException(), isNull);
+    expect(find.text('glm-4.6v-flash').hitTestable(), findsOneWidget);
+    expect(find.text(HomeCopy.agent).hitTestable(), findsOneWidget);
+    await tap(t, find.byTooltip(PanelCopy.reasoning));
+    expect(find.byType(ChoiceChip), findsNWidgets(5));
+    expect(t.takeException(), isNull);
+  });
+  testWidgets('large text history supports search and delete confirmation', (
+    t,
+  ) async {
+    final host = FakeHome(history());
+    await show(t, host, width: 320, height: 680, scale: 2);
+    expect(t.takeException(), isNull);
+    await tap(t, find.byTooltip(HomeCopy.delete).first);
+    expect(find.text(HomeCopy.confirmDelete), findsOneWidget);
+    expect(t.takeException(), isNull);
+  });
+  testWidgets(
+    'delete needs confirmation and uses the selected id even for equal titles',
+    (t) async {
+      final host = FakeHome(history());
+      await show(t, host);
+      expect(host.paints.single, (1, 0.0));
+      expect(find.text('旅行计划'), findsNWidgets(2));
+      await t.enterText(find.byType(TextField), 'readme');
+      await t.pumpAndSettle();
+      expect(find.text('旅行计划'), findsOneWidget);
+      await tap(t, find.byTooltip(HomeCopy.delete));
+      expect(host.events, isEmpty);
+      await tap(t, find.text(HomeCopy.cancel));
+      expect(host.events, isEmpty);
+      await t.longPress(find.text('旅行计划'));
+      await t.pumpAndSettle();
+      await tap(t, find.text(HomeCopy.confirmDelete));
+      expect(host.events.single, (1, HomeCommand.delete, 20, ''));
+      await tap(t, find.byTooltip(HomeCopy.clear));
+      await tap(t, find.text('明天出发'));
+      expect(host.events.last, (1, HomeCommand.select, 10, ''));
+      await tap(t, find.text(HomeCopy.newChat));
+      expect(host.events.last.$2, HomeCommand.newChat);
+    },
+  );
+  testWidgets('search uses the same plain excerpt as the visible history', (
+    t,
+  ) async {
+    final source = history();
+    const raw = '## **明天上午 10 点**，仅响一次。\n`alarm_id`';
+    source.history!.first.preview = raw;
+    source.history!.last.preview = 'file_name **未结束';
+    final host = FakeHome(source);
+    await show(t, host);
+    expect(find.text('明天上午 10 点，仅响一次。 alarm_id'), findsOneWidget);
+    expect(find.text('file_name **未结束'), findsOneWidget);
+    await t.enterText(find.byType(TextField), '10 点，仅响');
+    await t.pumpAndSettle();
+    expect(find.text('旅行计划'), findsOneWidget);
+    expect(source.history!.first.preview, raw);
+    expect(host.events, isEmpty);
+  });
+  testWidgets('another frame dismisses any pending delete', (t) async {
+    final host = FakeHome(history());
+    await show(t, host);
+    await tap(t, find.byTooltip(HomeCopy.delete).first);
+    await update(t, host, history(revision: 2));
+    expect(find.text(HomeCopy.confirmDelete), findsNothing);
+    expect(host.events, isEmpty);
+  });
+  testWidgets('reconnect never repeats the last command', (t) async {
+    final host = FakeHome(composer(draft: 'hello'))..offline = true;
+    await show(t, host);
+    host.offline = false;
+    await tap(t, find.text(HomeCopy.reconnect));
+    final ack = Completer<bool>();
+    host.pending = ack.future;
+    await t.tap(find.byTooltip(HomeCopy.send));
+    await t.pump();
+    await t.tap(find.byTooltip(HomeCopy.send));
+    ack.complete(false);
+    await t.pumpAndSettle();
+    expect(host.events.single.$2, HomeCommand.send);
+    expect(t.widget<TextField>(field).controller!.text, 'hello');
+  });
+  testWidgets(
+    'microphone click, short tap and keyboard return preserve the existing draft',
+    (t) async {
+      final host = FakeHome(composer(draft: '草稿'));
+      await show(t, host);
+      await tap(t, find.byTooltip(HomeCopy.microphone));
+      expect(host.events.single.$2, HomeCommand.microphone);
+      await update(
+        t,
+        host,
+        composer(revision: 2, voice: VoicePhase.microphone, draft: '草稿'),
+      );
+      expect(t.getSize(voice).height, 64);
+      await tap(t, voice);
+      expect(host.events.length, 1);
+      await tap(t, find.byTooltip(HomeCopy.keyboard));
+      expect(host.events.last.$2, HomeCommand.keyboard);
+      await update(t, host, composer(revision: 3, draft: '草稿'));
+      expect(t.widget<TextField>(field).controller!.text, '草稿');
+    },
+  );
+  for (final (label, distance, expected) in [
+    ('release', 0, HomeCommand.release),
+    ('cancel slide', 200, HomeCommand.cancel),
+    ('hysteresis', 80, HomeCommand.cancel),
+    ('return', 30, HomeCommand.release),
+    ('system cancel', -1, HomeCommand.cancel),
+  ]) {
+    testWidgets(
+      'voice $label survives amplitude frames and partial recognition',
+      (t) async {
+        final host = FakeHome(composer(voice: VoicePhase.microphone));
+        await show(t, host);
+        final finger = await t.startGesture(t.getCenter(voice));
+        await t.pump(const Duration(milliseconds: 700));
+        expect(host.events.single.$2, HomeCommand.record);
+        await update(
+          t,
+          host,
+          composer(revision: 2, voice: VoicePhase.recording),
+        );
+        final bounds = t.getRect(voice);
+        final wave = t.getRect(find.byKey(const ValueKey('voice-wave')));
+        expect(bounds.height, 76);
+        expect(bounds.contains(wave.topLeft), isTrue);
+        expect(bounds.contains(wave.bottomRight), isTrue);
+        if (distance > 0) {
+          await finger.moveBy(const Offset(0, -200));
+          await t.pump();
+          await finger.moveBy(Offset(0, 200.0 - distance));
+        }
+        await update(
+          t,
+          host,
+          composer(revision: 3, voice: VoicePhase.recognizing),
+        );
+        expect(
+          find.text(
+            expected == HomeCommand.cancel && distance > 0
+                ? HomeCopy.abort
+                : HomeCopy.release,
+          ),
+          findsOneWidget,
+        );
+        if (distance < 0) {
+          await finger.cancel();
+        } else {
+          await finger.up();
+        }
+        await t.pumpAndSettle();
+        expect(host.events.length, 2);
+        expect(host.events.last.$2, expected);
+        expect(host.events.first.$3, host.events.last.$3);
+        expect(host.events.last.$1, 3);
+      },
+    );
+  }
+  testWidgets('native timeout before release cannot end another hold', (
+    t,
+  ) async {
+    final host = FakeHome(composer(voice: VoicePhase.microphone));
+    await show(t, host);
+    final finger = await t.startGesture(t.getCenter(voice));
+    await t.pump(const Duration(milliseconds: 700));
+    await update(t, host, composer(revision: 2, voice: VoicePhase.recognizing));
+    await update(t, host, composer(revision: 3, voice: VoicePhase.microphone));
+    await finger.up();
+    await t.pumpAndSettle();
+    expect(host.events.single.$2, HomeCommand.record);
+  });
+}

@@ -15,32 +15,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.res.dimensionResource
 import androidx.compose.ui.res.stringResource
 import com.ai.phoneagent.R
 import androidx.fragment.compose.AndroidFragment
 import androidx.navigation.NavHostController
 import com.ai.phoneagent.core.automation.TaskSnapshot
-import com.ai.phoneagent.core.designsystem.R as DesignR
-import io.flutter.embedding.android.FlutterFragment
-import io.flutter.embedding.android.RenderMode
+import com.ai.phoneagent.ui.flutter.AriesFlutterFragment
+import com.ai.phoneagent.ui.flutter.flutterPalette
 import io.flutter.embedding.engine.FlutterEngine
 import org.koin.compose.koinInject
-
-@Composable
-internal fun automationPalette(): TaskPalette {
-    fun Color.argb() = toArgb().toLong() and 0xffffffffL
-    val colors = MaterialTheme.colorScheme
-    return TaskPalette(
-        colors.primary.argb(), colors.surface.argb(), colors.onSurface.argb(),
-        colors.surfaceContainer.argb(), colors.outlineVariant.argb(), colors.error.argb(),
-        dimensionResource(DesignR.dimen.aries_card_radius).value.toDouble(),
-        dimensionResource(DesignR.dimen.aries_page_padding).value.toDouble(),
-        dimensionResource(DesignR.dimen.aries_card_gap).value.toDouble(),
-    )
-}
 
 @Composable
 fun TaskDestination(navController: NavHostController, runId: String, resultPage: Boolean = false, onStartNextTask: () -> Unit) {
@@ -63,7 +46,7 @@ fun TaskDestination(navController: NavHostController, runId: String, resultPage:
     }
 
     val colors = MaterialTheme.colorScheme
-    val palette = automationPalette()
+    val palette = flutterPalette()
     key(runId) {
         // AndroidFragment's onUpdate runs when attaching, not on each recomposition.
         // Keep a single engine for the run and publish every new frame and theme to it.
@@ -81,16 +64,6 @@ fun TaskDestination(navController: NavHostController, runId: String, resultPage:
                 }
             }
         }
-    }
-}
-
-abstract class AriesFlutterFragment : FlutterFragment() {
-    override fun getRenderMode() = RenderMode.texture
-    override fun shouldDestroyEngineWithHost() = true
-
-    override fun onResume() {
-        super.onResume()
-        onPostResume()
     }
 }
 

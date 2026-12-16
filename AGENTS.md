@@ -1,6 +1,6 @@
 # ARIES AI — AGENT NOTES
 
-Android 11+ AI UI-automation app: Kotlin + Compose, a Flutter task UI, a Rust execution engine, one application module (`:app`) plus `:core:*` and `:feature:*` libraries. The repo also contains an Astro/VitePress site and a Cloudflare telemetry worker.
+Android 11+ AI UI-automation app: Kotlin + Compose, Flutter home and task surfaces, a Rust execution engine, one application module (`:app`) plus `:core:*` and `:feature:*` libraries. The repo also contains an Astro/VitePress site and a Cloudflare telemetry worker.
 
 ## SOURCE OF TRUTH
 - Trust `app/build.gradle.kts`, `gradle/libs.versions.toml`, `settings.gradle.kts`, and `.github/workflows/ci.yml` over README/docs prose.
@@ -10,14 +10,14 @@ Android 11+ AI UI-automation app: Kotlin + Compose, a Flutter task UI, a Rust ex
 ## LAYOUT
 | Path | What lives there |
 |---|---|
-| `app/` | The only `com.android.application` module (`com.ai.phoneagent`). Key entrypoints/classes: `AriesAgentApp` (starts Koin), `MainActivity` (launcher), `PhoneAgentAccessibilityService`, `VirtualDisplayController`, `automation/AutomationRuntime`. |
+| `app/` | The only `com.android.application` module (`com.ai.phoneagent`). Key entrypoints/classes: `AriesAgentApp` (starts Koin), `MainActivity` (lifecycle), `home/MainContent` (navigation), `home/HomeRoute` (Flutter pages + native transcript), `PhoneAgentAccessibilityService`, `VirtualDisplayController`, `automation/AutomationRuntime`. |
 | `app/.../core/` | Android screen drivers, device actions, package lookup, screenshots and alarm handoff. Not the root `core/` modules. |
 | `app/.../vdiso/` | Shizuku virtual display: `ShizukuVirtualDisplayEngine`, `VdGlFrameDispatcher`. Root-level `AutomationOverlay` hosts `VirtualScreenPanel` and the task controls. |
 | `app/.../data/`, `di/`, `net/`, `ui/`, `speech/` | Room/DataStore, Koin modules, API/SSE, Compose screens, sherpa-onnx. |
 | `core/common`, `core/designsystem`, `core/prompt`, `core/shizuku` | JSON/version utils; M3 theme + `m3t_*` tokens; prompt repository; Shizuku bridge. |
 | `feature/settings`, `feature/updates` | Settings UI; GitHub release/update checks. |
-| `rust/` | Task loop, tool catalog, provider negotiation, app aliases, clock procedures, policy and Android JNI bridge. |
-| `flutter_module/` | Flutter add-to-app task, result, automation preferences and console pages. Regenerate both Pigeon outputs with `scripts/build_android.py`. |
+| `rust/` | Task loop, tool catalog, chat parsing and turn selection, provider negotiation, app aliases, clock procedures, policy and Android JNI bridge. |
+| `flutter_module/` | Flutter add-to-app welcome, composer, history, task, result, automation preferences and console pages. Regenerate both Pigeon outputs with `scripts/build_android.py`. |
 | `Aries-site/` | Astro site + VitePress docs; the only documentation tree. |
 | `telemetry-worker/` | Cloudflare Worker + D1; independent npm project. |
 

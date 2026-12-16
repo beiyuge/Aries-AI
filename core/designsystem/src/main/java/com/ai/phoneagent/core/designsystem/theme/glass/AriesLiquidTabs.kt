@@ -173,13 +173,13 @@ fun AriesLiquidTabs(
 
         // 仲裁收集器：决定滑块位置何时由本地弹簧驱动、何时交还 pager 进度。
         // 优先级（高→低）：pager 用户滚动 > 手指按压/追赶弹簧 > pager 进度贴附。
-        // catchUp 与滑块位置都在监听键里：点击的同步状态写入会立刻触发裁决，
-        // 不必等弹簧协程被调度后 isAnimating/targetValue 才翻转。
+        // 页签弹簧可能早于页面落定。两者都要触发检查，否则从历史对话返回时滑块会停在旧页。
         LaunchedEffect(drag) {
             val catchUpThreshold = (tabCount - 1).toFloat() * 0.025f
             var pagerWasScrolling = false
             snapshotFlow {
                 PagerDriveState(
+                    settledIndex = currentSettledIndex,
                     pagerScrolling = currentPagerScrolling(),
                     catchUp = catchUp,
                     animating = drag.isAnimating,
@@ -214,7 +214,7 @@ fun AriesLiquidTabs(
                         // 三个条件缺一不可，消除快速连点/松手吸附后
                         // “弹簧尚未起飞就被判空闲，先 snap 回旧页再重新起飞”的竞态。
                         val arrived = abs(drag.value - drag.committedTargetIndex) < catchUpThreshold
-                        if (!state.animating && arrived && currentSettledIndex == drag.committedTargetIndex) {
+                        if (!state.animating && arrived && state.settledIndex == drag.committedTargetIndex) {
                             catchUp = false
                             drag.snapToValue(progress)
                         }
@@ -455,6 +455,7 @@ val LocalAriesLiquidTabsStateReader = staticCompositionLocalOf<AriesLiquidTabsSt
 
 /** 仲裁收集器的输入快照：pager 滚动、追赶窗口、弹簧与按压状态。 */
 private data class PagerDriveState(
+    val settledIndex: Int,
     val pagerScrolling: Boolean,
     val catchUp: Boolean,
     val animating: Boolean,

@@ -20,8 +20,6 @@ import com.ai.phoneagent.ShizukuBridge
 import com.ai.phoneagent.automation.AutomationLevel
 import com.ai.phoneagent.automation.AutomationRuntime
 import com.ai.phoneagent.automation.RunSpec
-import com.ai.phoneagent.core.automation.AutomationInstructionRequest
-import com.ai.phoneagent.core.automation.AutomationLogBridge
 import com.ai.phoneagent.core.automation.DeviceCapabilities
 import com.ai.phoneagent.core.automation.ExecutionPlan
 import com.ai.phoneagent.core.automation.TaskSnapshot
@@ -101,6 +99,9 @@ class AutomationViewModel(
     private var hostActivityRef: WeakReference<Activity>? = null
     private val launches = Channel<LaunchArgs>(capacity = 1)
     internal val pendingLaunches = launches.receiveAsFlow()
+    private val rejected = Channel<String>(Channel.BUFFERED)
+    internal val rejectedRuns = rejected.receiveAsFlow()
+    internal val busy get() = runtime.busy || starting?.isActive == true
     val taskSnapshot = runtime.task
     private var starting: Job? = null
     private var statusUpdates: Job? = null
@@ -132,54 +133,65 @@ class AutomationViewModel(
     }
 
     internal fun enqueueLaunch(args: LaunchArgs): Boolean {
-        if (args.automationAutoStart && (runtime.busy || starting?.isActive == true)) return false
+        if (args.automationAutoStart && busy) return false
         return launches.trySend(args).isSuccess
     }
 
     fun consumeLaunchArgs(args: LaunchArgs) {
         if (!args.automationAutoStart) return
         val goal = args.automationTask?.trim()?.takeIf(String::isNotEmpty) ?: return
-        if (runtime.busy || starting?.isActive == true) return toast(R.string.automation_engine_busy)
+        if (busy) {
+            args.runId?.let(rejected::trySend)
+            return toast(R.string.automation_engine_busy)
+        }
         val runId = args.runId ?: UUID.randomUUID().toString()
-        val mirror = AutomationInstructionRequest.Source.entries.any { it.wireValue == args.automationSource }
         starting = viewModelScope.launch {
-            val settings = runtime.options.filterNotNull().first()
-            val level = AutomationLevel.entries.find { it.name == settings.level } ?: AutomationLevel.BALANCED
-            val plan = ExecutionPlan.resolve(goal, args.background) { DeviceCapabilities.read(appContext) }
-            val initial = TaskSnapshot(runId, goal, System.currentTimeMillis(), level = level.name)
-            when (plan) {
-                is ExecutionPlan.Alarm -> runAlarm(initial, plan.request, level, mirror, settings)
-                is ExecutionPlan.Unavailable -> {
-                    toast(plan.reason)
-                    onRefreshStatus()
+            try {
+                startTask(runId, goal, args)
+            } finally {
+                // Setup and reservation can fail before the runtime publishes its first frame.
+                if (args.runId != null && runtime.task.value?.runId != runId) rejected.trySend(runId)
+            }
+        }
+    }
+
+    private suspend fun startTask(runId: String, goal: String, args: LaunchArgs) {
+        val settings = runtime.options.filterNotNull().first()
+        val level = AutomationLevel.entries.find { it.name == settings.level } ?: AutomationLevel.BALANCED
+        val plan = ExecutionPlan.resolve(goal, args.background) { DeviceCapabilities.read(appContext) }
+        val initial = TaskSnapshot(runId, goal, System.currentTimeMillis(), level = level.name)
+        when (plan) {
+            is ExecutionPlan.Alarm -> runAlarm(initial, plan.request, level, settings)
+            is ExecutionPlan.Unavailable -> {
+                toast(plan.reason)
+                onRefreshStatus()
+            }
+            is ExecutionPlan.Screen -> {
+                // Resolve the provider off the main thread and freeze the settings for this run.
+                val spec = withContext(Dispatchers.IO) {
+                    val local = isLocalModelEnabled()
+                    RunSpec(runId, goal, plan.config, level, if (local) "" else getApiKey(),
+                        resolveApiBaseUrl(), resolveAutomationModel(local), local,
+                        args.background, clockGoal = ClockGoal.from(appContext, plan.editor),
+                        reasoningEffort = if (local) ReasoningEffort.DEFAULT else ReasoningEffort.from(settings.reasoningEffort))
                 }
-                is ExecutionPlan.Screen -> {
-                    // Resolve the provider off the main thread and freeze the settings for this run.
-                    val spec = withContext(Dispatchers.IO) {
-                        val local = isLocalModelEnabled()
-                        RunSpec(runId, goal, plan.config, level, if (local) "" else getApiKey(),
-                            resolveApiBaseUrl(), resolveAutomationModel(local), local,
-                            mirror, args.background, clockGoal = ClockGoal.from(appContext, plan.editor),
-                            reasoningEffort = if (local) ReasoningEffort.DEFAULT else ReasoningEffort.from(settings.reasoningEffort))
-                    }
-                    if (plan.editor?.verifyList == true && spec.clockGoal == null) {
-                        return@launch toast(R.string.alarm_clock_unresolved)
-                    }
-                    if (spec.modelRequired && !spec.local && spec.apiKey.isBlank()) return@launch toast(R.string.settings_api_key_missing_entry)
-                    if (spec.modelRequired && spec.local && !modelScopeModelDownloader.isQwen35ModelReady(appContext)) {
-                        return@launch toast(R.string.m3t_sidebar_local_model_not_ready)
-                    }
-                    if (!runtime.reserve(initial.copy(isolated = args.background == true), expected = settings)) {
-                        return@launch toast(R.string.automation_engine_busy)
-                    }
-                    runtime.start(spec)
+                if (plan.editor?.verifyList == true && spec.clockGoal == null) {
+                    return toast(R.string.alarm_clock_unresolved)
                 }
+                if (spec.modelRequired && !spec.local && spec.apiKey.isBlank()) return toast(R.string.settings_api_key_missing_entry)
+                if (spec.modelRequired && spec.local && !modelScopeModelDownloader.isQwen35ModelReady(appContext)) {
+                    return toast(R.string.m3t_sidebar_local_model_not_ready)
+                }
+                if (!runtime.reserve(initial.copy(isolated = args.background == true), expected = settings)) {
+                    return toast(R.string.automation_engine_busy)
+                }
+                runtime.start(spec)
             }
         }
     }
 
     // Android only acknowledges an intent handoff. Never retry a write or claim the clock saved it.
-    private suspend fun runAlarm(initial: TaskSnapshot, request: AlarmRequest, level: AutomationLevel, mirror: Boolean, settings: AutomationSettings) {
+    private suspend fun runAlarm(initial: TaskSnapshot, request: AlarmRequest, level: AutomationLevel, settings: AutomationSettings) {
         val direct = request.initialTime.takeIf { level == AutomationLevel.FULL }
         val frame = if (direct == null) initial.copy(status = TaskStatus.WAITING_INPUT, sequence = 1, promptId = 1) else initial
         if (!runtime.reserve(frame, controls = null, expected = settings)) return toast(R.string.automation_engine_busy)
@@ -201,7 +213,7 @@ class AutomationViewModel(
             if (handoff.sent && watch != null) {
                 watch.awaitEditor()?.let { alarm ->
                     runtime.start(RunSpec(initial.runId, initial.goal, AgentConfiguration.DEFAULT, level,
-                        "", "", "", local = true, mirrorToChat = mirror,
+                        "", "", "", local = true,
                         background = false, reviewedAlarm = alarm))
                     continuing = true
                     return
@@ -221,7 +233,6 @@ class AutomationViewModel(
                 TaskStatus.SUBMITTED -> appContext.getString(R.string.automation_engine_log_finish, result.message)
                 else -> appContext.getString(R.string.automation_engine_log_error, result.message)
             }
-            if (mirror) AutomationLogBridge.publish(appContext, line)
             Toast.makeText(appContext, result.message, Toast.LENGTH_LONG).show()
             runtime.finishSystemAction(initial.copy(status = status, sequence = frame.sequence + 1, message = result.message, log = line,
                 steps = if (result.sent) 1 else 0))

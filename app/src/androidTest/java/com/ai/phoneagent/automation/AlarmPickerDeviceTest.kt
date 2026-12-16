@@ -109,7 +109,7 @@ class AlarmPickerDeviceTest {
                 assertEquals(occurrence, parsed.nextOccurrence(checkNotNull(parsed.initialTime), at))
             }
             val spec = RunSpec("alarm-fixture", goal, AgentConfiguration.DEFAULT, AutomationLevel.FULL,
-                "", "", "script", local = true, mirrorToChat = false,
+                "", "", "script", local = true,
                 background = false, reviewedAlarm = alarm, clockGoal = if (clockGoal) ClockGoal(fixture, occurrence, verifyList) else null)
             var calls = 0
             val model = AutomationModel { request ->

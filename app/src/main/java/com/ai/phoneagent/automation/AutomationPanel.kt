@@ -24,6 +24,8 @@ import com.ai.phoneagent.R
 import com.ai.phoneagent.data.preferences.AppPreferencesRepository
 import com.ai.phoneagent.data.preferences.VirtualDisplayConfigRepository.AutomationSettings
 import com.ai.phoneagent.viewmodel.AutomationViewModel
+import com.ai.phoneagent.ui.flutter.AriesFlutterFragment
+import com.ai.phoneagent.ui.flutter.flutterPalette
 import io.flutter.embedding.engine.FlutterEngine
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -38,7 +40,7 @@ internal fun AutomationPanel(
     onOpen: (String) -> Unit,
 ) = key(page) {
     val context = LocalContext.current
-    val palette = automationPalette()
+    val palette = flutterPalette()
     val console = page == PanelPage.CONSOLE
     val task = if (console) vm.taskSnapshot.collectAsState().value else null
     val settings = if (console) null else vm.runtime.options.collectAsState().value

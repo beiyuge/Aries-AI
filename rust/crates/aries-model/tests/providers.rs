@@ -78,6 +78,33 @@ fn native_and_toggle_providers_get_distinct_options() {
 }
 
 #[test]
+fn home_streams_share_reasoning_options_but_never_request_tools() {
+    for (host, key) in [
+        ("api.deepseek.com", "thinking"),
+        ("dashscope.aliyuncs.com", "enable_thinking"),
+        ("example.org", "reasoning_effort"),
+    ] {
+        let mut profile = setup(host, "chat", "high");
+        profile["stream"] = json!(true);
+        let stream = plan(&profile).unwrap();
+        assert_eq!(stream["fields"]["stream"], true);
+        assert!(!stream["fields"][key].is_null());
+        assert_eq!(stream["preserveReasoning"], false);
+        for field in ["tools", "tool_choice", "parallel_tool_calls"] {
+            assert!(stream["fields"].get(field).is_none());
+        }
+        profile["rejection"] = json!({"status":400,"body":"unsupported tools"});
+        assert!(plan(&profile).is_none());
+        profile["rejection"] = json!({"status":422,"body":format!("unsupported {key}")});
+        let fallback = plan(&profile).unwrap();
+        assert!(fallback["fields"].get(key).is_none());
+        assert_eq!(fallback["fields"]["stream"], true);
+        profile["disabled"] = fallback["disabled"].clone();
+        assert!(plan(&profile).is_none());
+    }
+}
+
+#[test]
 fn negotiation_only_removes_sent_options_and_cannot_loop() {
     let mut p = setup("example.org", "chat", "low");
     for (body, field) in [

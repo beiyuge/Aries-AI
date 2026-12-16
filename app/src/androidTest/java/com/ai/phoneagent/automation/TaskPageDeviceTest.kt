@@ -6,7 +6,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import com.ai.phoneagent.MainActivity
+import androidx.fragment.app.FragmentActivity
 import com.ai.phoneagent.core.automation.TaskSnapshot
 import com.ai.phoneagent.core.automation.TaskStatus
 import com.ai.phoneagent.core.designsystem.theme.AriesMaterialTheme
@@ -45,7 +45,8 @@ class TaskPageDeviceTest {
         try {
             assertTrue(runtime.reserve(initial))
             assertFalse(runtime.reserve(initial.copy(runId = "parallel")))
-            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            ActivityScenario.launch(FragmentActivity::class.java).use { scenario ->
+                scenario.awaitHostFocus()
                 scenario.onActivity { activity ->
                     activity.setContent {
                         AriesMaterialTheme(
@@ -99,7 +100,7 @@ class TaskPageDeviceTest {
         }
     }
 
-    private suspend fun awaitFrame(scenario: ActivityScenario<MainActivity>, sequence: Long, expected: String) {
+    private suspend fun awaitFrame(scenario: ActivityScenario<FragmentActivity>, sequence: Long, expected: String) {
         // Cold JIT startup on a software-emulated CPU can take several minutes.
         // Require a Dart post-frame acknowledgment, not just a snapshot in Android memory.
         withTimeout(360_000) {

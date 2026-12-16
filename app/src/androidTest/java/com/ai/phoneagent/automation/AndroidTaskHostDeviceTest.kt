@@ -189,7 +189,7 @@ class AndroidTaskHostDeviceTest {
         effort: ReasoningEffort = ReasoningEffort.DEFAULT,
     ) = RunSpec(
         "jni-fixture", goal, AgentConfiguration(screenMode = mode, idleTimeoutMs = idle),
-        level, "", "", "offline-script", false, false, background = background, reasoningEffort = effort,
+        level, "", "", "offline-script", false, background = background, reasoningEffort = effort,
     )
 
     private suspend fun task(
@@ -768,11 +768,11 @@ class AndroidTaskHostDeviceTest {
     }
 
     @Test fun chatAndDirectEntryAgreeOnBackgroundAndLaunchResolvesNameOrPackage(): Unit = runBlocking {
-        val handoff = checkNotNull(chatHandoff("""好的。
-[[AUTO_EXECUTE:{"instruction":"打开地图","background":true}]]"""))
+        val handoff = checkNotNull(com.ai.phoneagent.home.ChatProtocol.answer("""好的。
+[[AUTO_EXECUTE:{"instruction":"打开地图","background":true}]]""".trim()).handoff)
         assertEquals("打开地图", handoff.instruction)
         assertEquals(true, handoff.background)
-        assertEquals(null, chatHandoff("""[[AUTO_EXECUTE:{"instruction":"打开地图","background":"false"}]]"""))
+        assertEquals(null, com.ai.phoneagent.home.ChatProtocol.answer("""[[AUTO_EXECUTE:{"instruction":"打开地图","background":"false"}]]""".trim()).handoff)
         for (direct in listOf(true, false)) {
             val device = Device()
             val run = spec(ScreenMode.SHIZUKU, goal = handoff.instruction,

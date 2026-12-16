@@ -123,7 +123,7 @@ bash gradlew assembleDebug
 | 任务引擎和界面 | Flutter 3.44.0、Rust 1.100.1、cargo-ndk 4.1.2、NDK 28.2.13676358、SDK 36 和 Python 3 |
 | ABI / 应用 ID | `arm64-v8a`、`x86_64` / `com.ai.phoneagent` |
 
-本分支默认使用 Rust 引擎。Flutter 负责任务详情、任务结果、自动化设置和控制中心。Android 保留聊天主界面、其他设置、系统权限、悬浮窗和设备输入。详细步骤见[构建脚本与工具链](./Aries-site/docs/开发规范与工具/构建脚本与工具链.md)。
+本分支使用 Rust 引擎。Flutter 负责首页欢迎区、输入栏、附件菜单与预览、会话历史、任务详情与结果、自动化设置和控制中心。Android 负责主导航、富文本消息、其他设置、权限、录音、悬浮窗和设备输入。详细步骤见[构建脚本与工具链](./Aries-site/docs/开发规范与工具/构建脚本与工具链.md)。
 
 配置 Android SDK 路径后构建，Debug APK 输出为 `app/build/outputs/apk/debug/app-debug.apk`。上述版本来自 [应用构建配置](./app/build.gradle.kts)、[依赖版本目录](./gradle/libs.versions.toml) 和 [CI 工作流](./.github/workflows/ci.yml)。
 
@@ -149,6 +149,13 @@ bash gradlew assembleDebug
 **遇到页面刷新** 界面任务会在窗口切换时短暂等候，再定位控件。能识别目标控件时，旁边时钟跳秒通常不会打断操作。若目标或焦点确实改变，原确认会失效。只有坐标或截图可用时，画面变化仍可能需要重新定位。
 
 **遇到操作失败** 尚未发送的动作可以重新规划。可能已经生效的动作不会因超时而自动重发。看到核实提示时先检查目标应用，避免重复提交。「普通任务倒计时启动」只影响首页的启动确认，不能代答后续提示。
+
+### 首页与会话
+
+- 输入栏里的“聊天”和“任务”决定如何提交内容。单独发送可识别的闹钟指令时，会优先走系统闹钟入口。任务模式暂不接收附件。
+- “思考”可选默认、关闭、低、中、高，影响下一次在线聊天或自动化请求。实际支持取决于模型。使用本地模型、生成回复或执行任务时无法修改。
+- 切换会话时，未发送的文字和附件跟随原会话。它们只在本次使用期间保留。历史页支持按标题或摘要搜索，删除前需要确认。
+- [首页模块说明](./Aries-site/docs/对话系统/对话历史与会话管理.md) 列出了 Flutter、Rust 和 Android 各自的入口。
 
 ### 按提交核对迁移进度
 
@@ -227,8 +234,8 @@ Aries-AI/
 ├── feature/
 │   ├── settings/              # 设置模块
 │   └── updates/               # 更新模块
-├── flutter_module/            # 实验版任务详情和结果页
-├── rust/                      # 实验版状态机、策略、模型协议与 JNI
+├── flutter_module/            # 首页、历史、输入栏、任务页面与自动化配置
+├── rust/                      # 任务引擎、聊天协议、上下文选择与 JNI
 ├── Aries-site/                # 官网与文档中心
 │   └── docs/                  # 中文分类文档与英文兼容入口
 ├── .github/workflows/         # CI 工作流
@@ -248,11 +255,11 @@ Aries-AI/
 
 ### 技术栈
 
-- **Android 宿主** 使用 Kotlin 2.4.10，任务与自动化设置使用 Dart，执行策略使用 Rust
+- **Android 宿主** 使用 Kotlin 2.4.10，聊天协议和自动化决策使用 Rust
 - **构建**：Gradle Wrapper 9.4.1 + AGP 9.2.1
 - **异步**：Kotlin Coroutines
 - **权限管理**：Shizuku（系统级权限）
-- **界面** 使用 Jetpack Compose 和 Material 3，任务页和自动化设置使用 Flutter
+- **界面** 使用 Flutter 和 Jetpack Compose，主导航与富文本消息仍由 Compose 渲染
 - **图形处理**：OpenGL ES 3.0+
 - **虚拟屏**：VirtualDisplay + SurfaceTexture
 - **存储与依赖注入**：Room + DataStore + Koin

@@ -136,6 +136,40 @@ enum PanelCommand {
   countdown,
 }
 
+/// Only the active surface receives its projection. A history preview never
+/// includes a transcript, a file path, an attachment payload or an API key.
+enum HomeCommand {
+  select,
+  delete,
+  newChat,
+  input,
+  send,
+  stop,
+  attach,
+  camera,
+  gallery,
+  document,
+  insertAttachment,
+  removeAttachment,
+  model,
+  agent,
+  reasoning,
+  microphone,
+  keyboard,
+  record,
+  release,
+  cancel,
+}
+
+enum VoicePhase {
+  keyboard,
+  microphone,
+  preparing,
+  recording,
+  recognizing,
+  finalizing,
+}
+
 class TaskFrame {
   TaskFrame({
     required this.runId,
@@ -413,6 +447,288 @@ class PanelFrame {
   int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
 }
 
+class HistoryPreview {
+  HistoryPreview({
+    required this.id,
+    required this.title,
+    required this.preview,
+    required this.updatedAt,
+  });
+
+  int id;
+
+  String title;
+
+  String preview;
+
+  int updatedAt;
+
+  List<Object?> _toList() {
+    return <Object?>[
+      id,
+      title,
+      preview,
+      updatedAt,
+    ];
+  }
+
+  Object encode() {
+    return _toList();  }
+
+  static HistoryPreview decode(Object result) {
+    result as List<Object?>;
+    return HistoryPreview(
+      id: result[0]! as int,
+      title: result[1]! as String,
+      preview: result[2]! as String,
+      updatedAt: result[3]! as int,
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! HistoryPreview || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(id, other.id) && _deepEquals(title, other.title) && _deepEquals(preview, other.preview) && _deepEquals(updatedAt, other.updatedAt);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+}
+
+/// A reference is scoped to this process. Paths, file data and permission
+/// grants always remain with the Android draft that owns the attachment.
+class FilePreview {
+  FilePreview({
+    required this.token,
+    required this.name,
+    required this.bytes,
+    required this.image,
+  });
+
+  int token;
+
+  String name;
+
+  int bytes;
+
+  bool image;
+
+  List<Object?> _toList() {
+    return <Object?>[
+      token,
+      name,
+      bytes,
+      image,
+    ];
+  }
+
+  Object encode() {
+    return _toList();  }
+
+  static FilePreview decode(Object result) {
+    result as List<Object?>;
+    return FilePreview(
+      token: result[0]! as int,
+      name: result[1]! as String,
+      bytes: result[2]! as int,
+      image: result[3]! as bool,
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! FilePreview || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(token, other.token) && _deepEquals(name, other.name) && _deepEquals(bytes, other.bytes) && _deepEquals(image, other.image);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+}
+
+class ComposerFrame {
+  ComposerFrame({
+    required this.empty,
+    required this.draft,
+    required this.version,
+    required this.model,
+    required this.agent,
+    required this.files,
+    required this.picking,
+    required this.importing,
+    required this.generating,
+    required this.voice,
+    required this.amplitude,
+    required this.local,
+    required this.editable,
+    this.reasoning,
+  });
+
+  bool empty;
+
+  String draft;
+
+  int version;
+
+  String model;
+
+  bool agent;
+
+  List<FilePreview> files;
+
+  bool picking;
+
+  bool importing;
+
+  bool generating;
+
+  VoicePhase voice;
+
+  double amplitude;
+
+  bool local;
+
+  bool editable;
+
+  String? reasoning;
+
+  List<Object?> _toList() {
+    return <Object?>[
+      empty,
+      draft,
+      version,
+      model,
+      agent,
+      files,
+      picking,
+      importing,
+      generating,
+      voice,
+      amplitude,
+      local,
+      editable,
+      reasoning,
+    ];
+  }
+
+  Object encode() {
+    return _toList();  }
+
+  static ComposerFrame decode(Object result) {
+    result as List<Object?>;
+    return ComposerFrame(
+      empty: result[0]! as bool,
+      draft: result[1]! as String,
+      version: result[2]! as int,
+      model: result[3]! as String,
+      agent: result[4]! as bool,
+      files: (result[5]! as List<Object?>).cast<FilePreview>(),
+      picking: result[6]! as bool,
+      importing: result[7]! as bool,
+      generating: result[8]! as bool,
+      voice: result[9]! as VoicePhase,
+      amplitude: result[10]! as double,
+      local: result[11]! as bool,
+      editable: result[12]! as bool,
+      reasoning: result[13] as String?,
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! ComposerFrame || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(empty, other.empty) && _deepEquals(draft, other.draft) && _deepEquals(version, other.version) && _deepEquals(model, other.model) && _deepEquals(agent, other.agent) && _deepEquals(files, other.files) && _deepEquals(picking, other.picking) && _deepEquals(importing, other.importing) && _deepEquals(generating, other.generating) && _deepEquals(voice, other.voice) && _deepEquals(amplitude, other.amplitude) && _deepEquals(local, other.local) && _deepEquals(editable, other.editable) && _deepEquals(reasoning, other.reasoning);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+}
+
+class HomeFrame {
+  HomeFrame({
+    required this.revision,
+    required this.palette,
+    required this.activeId,
+    required this.visible,
+    this.history,
+    this.composer,
+  });
+
+  int revision;
+
+  TaskPalette palette;
+
+  int activeId;
+
+  bool visible;
+
+  List<HistoryPreview>? history;
+
+  ComposerFrame? composer;
+
+  List<Object?> _toList() {
+    return <Object?>[
+      revision,
+      palette,
+      activeId,
+      visible,
+      history,
+      composer,
+    ];
+  }
+
+  Object encode() {
+    return _toList();  }
+
+  static HomeFrame decode(Object result) {
+    result as List<Object?>;
+    return HomeFrame(
+      revision: result[0]! as int,
+      palette: result[1]! as TaskPalette,
+      activeId: result[2]! as int,
+      visible: result[3]! as bool,
+      history: (result[4] as List<Object?>?)?.cast<HistoryPreview>(),
+      composer: result[5] as ComposerFrame?,
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! HomeFrame || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(revision, other.revision) && _deepEquals(palette, other.palette) && _deepEquals(activeId, other.activeId) && _deepEquals(visible, other.visible) && _deepEquals(history, other.history) && _deepEquals(composer, other.composer);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+}
+
 
 class _PigeonCodec extends StandardMessageCodec {
   const _PigeonCodec();
@@ -430,14 +746,32 @@ class _PigeonCodec extends StandardMessageCodec {
     }    else if (value is PanelCommand) {
       buffer.putUint8(131);
       writeValue(buffer, value.index);
-    }    else if (value is TaskFrame) {
+    }    else if (value is HomeCommand) {
       buffer.putUint8(132);
+      writeValue(buffer, value.index);
+    }    else if (value is VoicePhase) {
+      buffer.putUint8(133);
+      writeValue(buffer, value.index);
+    }    else if (value is TaskFrame) {
+      buffer.putUint8(134);
       writeValue(buffer, value.encode());
     }    else if (value is TaskPalette) {
-      buffer.putUint8(133);
+      buffer.putUint8(135);
       writeValue(buffer, value.encode());
     }    else if (value is PanelFrame) {
-      buffer.putUint8(134);
+      buffer.putUint8(136);
+      writeValue(buffer, value.encode());
+    }    else if (value is HistoryPreview) {
+      buffer.putUint8(137);
+      writeValue(buffer, value.encode());
+    }    else if (value is FilePreview) {
+      buffer.putUint8(138);
+      writeValue(buffer, value.encode());
+    }    else if (value is ComposerFrame) {
+      buffer.putUint8(139);
+      writeValue(buffer, value.encode());
+    }    else if (value is HomeFrame) {
+      buffer.putUint8(140);
       writeValue(buffer, value.encode());
     } else {
       super.writeValue(buffer, value);
@@ -457,11 +791,25 @@ class _PigeonCodec extends StandardMessageCodec {
         final value = readValue(buffer) as int?;
         return value == null ? null : PanelCommand.values[value];
       case 132:
-        return TaskFrame.decode(readValue(buffer)!);
+        final value = readValue(buffer) as int?;
+        return value == null ? null : HomeCommand.values[value];
       case 133:
-        return TaskPalette.decode(readValue(buffer)!);
+        final value = readValue(buffer) as int?;
+        return value == null ? null : VoicePhase.values[value];
       case 134:
+        return TaskFrame.decode(readValue(buffer)!);
+      case 135:
+        return TaskPalette.decode(readValue(buffer)!);
+      case 136:
         return PanelFrame.decode(readValue(buffer)!);
+      case 137:
+        return HistoryPreview.decode(readValue(buffer)!);
+      case 138:
+        return FilePreview.decode(readValue(buffer)!);
+      case 139:
+        return ComposerFrame.decode(readValue(buffer)!);
+      case 140:
+        return HomeFrame.decode(readValue(buffer)!);
       default:
         return super.readValueOfType(type, buffer);
     }
@@ -698,6 +1046,107 @@ abstract class PanelListener {
         pigeonVar_channel.setMessageHandler((Object? message) async {
           final List<Object?> args = message! as List<Object?>;
           final PanelFrame arg_frame = args[0]! as PanelFrame;
+          try {
+            api.changed(arg_frame);
+            return wrapResponse(empty: true);
+          } on PlatformException catch (e) {
+            return wrapResponse(error: e);
+          }          catch (e) {
+            return wrapResponse(error: PlatformException(code: 'error', message: e.toString()));
+          }
+        });
+      }
+    }
+  }
+}
+
+class HomeHost {
+  /// Constructor for [HomeHost].  The [binaryMessenger] named argument is
+  /// available for dependency injection.  If it is left null, the default
+  /// BinaryMessenger will be used which routes to the host platform.
+  HomeHost({BinaryMessenger? binaryMessenger, String messageChannelSuffix = ''})
+      : pigeonVar_binaryMessenger = binaryMessenger,
+        pigeonVar_messageChannelSuffix = messageChannelSuffix.isNotEmpty ? '.$messageChannelSuffix' : '';
+  final BinaryMessenger? pigeonVar_binaryMessenger;
+
+  static const MessageCodec<Object?> pigeonChannelCodec = _PigeonCodec();
+
+  final String pigeonVar_messageChannelSuffix;
+
+  Future<HomeFrame> attach() async {
+    final pigeonVar_channelName = 'dev.flutter.pigeon.aries_ui.HomeHost.attach$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(null);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+        pigeonVar_replyList,
+        pigeonVar_channelName,
+        isNullValid: false,
+    )
+    ;
+    return pigeonVar_replyValue! as HomeFrame;
+  }
+
+  Future<void> displayed(int revision, double height) async {
+    final pigeonVar_channelName = 'dev.flutter.pigeon.aries_ui.HomeHost.displayed$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(<Object?>[revision, height]);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+
+    _extractReplyValueOrThrow(
+        pigeonVar_replyList,
+        pigeonVar_channelName,
+        isNullValid: true,
+    )
+    ;
+  }
+
+  Future<bool> submit(int revision, HomeCommand command, int token, String value) async {
+    final pigeonVar_channelName = 'dev.flutter.pigeon.aries_ui.HomeHost.submit$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(<Object?>[revision, command, token, value]);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+        pigeonVar_replyList,
+        pigeonVar_channelName,
+        isNullValid: false,
+    )
+    ;
+    return pigeonVar_replyValue! as bool;
+  }
+}
+
+abstract class HomeListener {
+  static const MessageCodec<Object?> pigeonChannelCodec = _PigeonCodec();
+
+  void changed(HomeFrame frame);
+
+  static void setUp(HomeListener? api, {BinaryMessenger? binaryMessenger, String messageChannelSuffix = '',}) {
+    messageChannelSuffix = messageChannelSuffix.isNotEmpty ? '.$messageChannelSuffix' : '';
+    {
+      final pigeonVar_channel = BasicMessageChannel<Object?>(
+          'dev.flutter.pigeon.aries_ui.HomeListener.changed$messageChannelSuffix', pigeonChannelCodec,
+          binaryMessenger: binaryMessenger);
+      if (api == null) {
+        pigeonVar_channel.setMessageHandler(null);
+      } else {
+        pigeonVar_channel.setMessageHandler((Object? message) async {
+          final List<Object?> args = message! as List<Object?>;
+          final HomeFrame arg_frame = args[0]! as HomeFrame;
           try {
             api.changed(arg_frame);
             return wrapResponse(empty: true);

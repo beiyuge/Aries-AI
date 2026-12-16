@@ -16,12 +16,13 @@ class ConversationStorageRepository(
         Json {
             ignoreUnknownKeys = true
             encodeDefaults = true
+            coerceInputValues = true
         },
 ) {
     private val database = AriesDatabase.getInstance(context)
     private val dao = database.conversationDao()
 
-/** 读取全部会话并反序列化消息列表。 */
+    /** 读取全部会话并反序列化消息列表。 */
     suspend fun loadConversations(): List<ConversationRecord> {
         return dao.getAll().map { entity ->
             ConversationRecord(
@@ -37,29 +38,27 @@ class ConversationStorageRepository(
         }
     }
 
-/** 事务式持久化：整体覆盖会话列表，并删除已不存在的记录。 */
-    suspend fun persistConversations(records: List<ConversationRecord>) {
+    /** 仅写入变更的不可变会话快照，删除与更新在同一事务中完成。 */
+    suspend fun persistConversations(records: List<ConversationRecord>, previous: List<ConversationRecord>? = null) {
+        val existing = previous.orEmpty().associateBy { it.id }
+        val ids = records.mapTo(mutableSetOf()) { it.id }
+        val changed = records.filter { existing[it.id] !== it }.map { record ->
+            ConversationEntity(
+                id = record.id,
+                title = record.title,
+                updatedAt = record.updatedAt,
+                messagesJson = json.encodeToString(ListSerializer(StoredMessageRecord.serializer()), record.messages),
+            )
+        }
         database.withTransaction {
             if (records.isEmpty()) {
                 dao.clearAll()
-                return@withTransaction
+            } else {
+                val removed = (if (previous == null) dao.ids() else existing.keys).filterNot(ids::contains)
+                if (changed.isNotEmpty()) dao.upsertAll(changed)
+                // Stay below older Android SQLite bind limits, even for very large archives.
+                removed.chunked(900).forEach { dao.deleteById(it) }
             }
-
-            dao.upsertAll(
-                records.map { record ->
-                    ConversationEntity(
-                        id = record.id,
-                        title = record.title,
-                        updatedAt = record.updatedAt,
-                        messagesJson =
-                            json.encodeToString(
-                                ListSerializer(StoredMessageRecord.serializer()),
-                                record.messages,
-                            ),
-                    )
-                },
-            )
-            dao.deleteMissing(records.map { it.id })
         }
     }
 }

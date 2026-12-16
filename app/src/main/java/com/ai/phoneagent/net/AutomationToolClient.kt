@@ -1,6 +1,5 @@
 package com.ai.phoneagent.net
 
-import com.ai.phoneagent.automation.NativeAgent
 import com.ai.phoneagent.core.automation.AutomationRequest
 import com.ai.phoneagent.core.automation.AutomationRequestFailure
 import com.ai.phoneagent.core.automation.ReasoningEffort
@@ -8,7 +7,6 @@ import com.ai.phoneagent.core.config.AgentConfiguration
 import java.io.IOException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
@@ -34,32 +32,14 @@ internal class AutomationToolClient(
     private val endpoint = runCatching {
         (AutoGlmClient.normalizeBaseUrl(baseUrl) + "chat/completions").toHttpUrl()
     }.getOrNull()
-    @Serializable
-    private data class Plan(
-        val fields: JsonObject,
-        val disabled: Set<String>,
-        val text: Boolean,
-        val reasoning: String,
-        val preserveReasoning: Boolean,
+    private val provider = CompletionProfile(
+        endpoint?.host.orEmpty(), model, effort, stream = false,
+        config.maxTokens, config.temperature, config.topP, config.frequencyPenalty,
     )
-
-    // Host name only. The URL, authentication headers and conversation stay in the transport.
-    private val profile = buildJsonObject {
-        put("host", endpoint?.host.orEmpty())
-        put("model", AutoGlmClient.resolveModel(model))
-        put("effort", effort.wire)
-        config.maxTokens?.let { put("maxTokens", it) }
-        config.temperature?.let { put("temperature", it) }
-        config.topP?.let { put("topP", it) }
-        config.frequencyPenalty?.let { put("frequencyPenalty", it) }
-    }
-    private var plan = checkNotNull(negotiate(profile))
+    private val plan get() = provider.plan
     val usingTextFallback get() = plan.text
     val reasoningUnsupported get() = plan.reasoning == "unsupported"
     val reasoningToggleOnly get() = plan.reasoning == "toggle"
-
-    private fun negotiate(input: JsonObject): Plan? =
-        NativeAgent.providerPlan(input.toString())?.let { Json.decodeFromString<Plan>(it) }
 
     // DeepSeek requires its original reasoning_content with the assistant tool turn.
     // This never crosses the JNI boundary and is scoped to this provider and call ID.
@@ -80,15 +60,9 @@ internal class AutomationToolClient(
                 throw IOException("Invalid model request")
             }
             if (response.code in 200..299) return readMessage(response.body)
-            // Rust permits renegotiation only after a specific 400/422 rejection.
-            plan = negotiate(buildJsonObject {
-                profile.forEach { (name, field) -> put(name, field) }
-                put("disabled", Json.encodeToJsonElement(plan.disabled))
-                put("rejection", buildJsonObject {
-                    put("status", response.code)
-                    put("body", response.body)
-                })
-            }) ?: throw AutomationRequestFailure(false, message = "HTTP ${response.code}")
+            if (!provider.rejected(response.code, response.body)) {
+                throw AutomationRequestFailure(false, message = "HTTP ${response.code}")
+            }
         }
     }
 

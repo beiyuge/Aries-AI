@@ -14,8 +14,8 @@ abstract final class PanelCopy {
   static const noLogs = '暂无执行日志';
   static const copy = '复制日志';
   static const active = '任务正在运行，结束后可修改设置。';
-  static const reasoning = '自动化思考强度';
-  static const reasoningNote = '下次任务生效。默认沿用模型设置，部分模型仅支持开关或不支持调节。';
+  static const reasoning = '模型思考强度';
+  static const reasoningNote = '下次在线聊天或自动化任务生效。默认沿用模型设置，部分模型仅支持开关或不支持调节。';
   static const localNote = '本地模型不支持调节思考强度。切回在线模型后会沿用已选档位。';
   static const efforts = {
     'default': '默认',

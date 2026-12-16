@@ -5,7 +5,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import com.ai.phoneagent.MainActivity
+import androidx.fragment.app.FragmentActivity
 import com.ai.phoneagent.core.automation.TaskSnapshot
 import com.ai.phoneagent.core.designsystem.theme.AriesMaterialTheme
 import com.ai.phoneagent.core.designsystem.theme.ThemeColorStyle
@@ -46,7 +46,8 @@ class PanelDeviceTest {
         try {
             val baseline = original.copy(level = "BALANCED", reasoningEffort = "default")
             assertTrue(runtime.changeOptions(baseline))
-            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            ActivityScenario.launch(FragmentActivity::class.java).use { scenario ->
+                scenario.awaitHostFocus()
                 scenario.onActivity { activity ->
                     activity.setContent {
                         val vm = koinViewModel<AutomationViewModel>()

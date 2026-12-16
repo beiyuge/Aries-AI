@@ -1,8 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
 
-<string name="ui_v2_agent_on">任务模式 · 开启</string>
-<string name="ui_v2_agent_off">任务模式</string>
 <string name="ui_v2_welcome">你好，我是 Aries</string>
 <string name="ui_v2_welcome_subtitle">你的 AI 助手，让每一个想法都能行动。</string>
 <string name="ui_v2_welcome_chat">自然对话，随时解答</string>
@@ -13,9 +11,6 @@
 <string name="ui_v2_history">历史对话</string>
 <string name="ui_v2_home">主页</string>
 <string name="ui_v2_more">更多操作</string>
-<string name="ui_v2_hero">把任务交给 Aries</string>
-<string name="ui_v2_subtitle">告诉我你想做什么，我来帮你操作手机。</string>
-<string name="ui_v2_try">试着说：</string>
 <string name="ui_v2_message_style">消息显示样式</string>
 <string name="ui_v2_bubble">气泡模式</string>
 <string name="ui_v2_plain">简洁模式</string>
@@ -28,12 +23,6 @@
 <string name="ui_v2_cancelled">任务已取消</string>
 <string name="ui_v2_stopped">任务已自动终止</string>
 <string name="ui_v2_details">查看详情</string>
-<string-array name="ui_v2_suggestions">
-<item>打开大众点评搜附近好吃的餐馆</item>
-<item>截图并总结当前页面</item>
-<item>设置明天早上 8 点的闹钟</item>
-<item>帮我订明天去上海的高铁票</item>
-</string-array>
 <string name="ui_v2_auto_confirmation">普通任务倒计时启动</string>
 <string name="ui_v2_avatar">A</string>
 <string name="ui_v2_model_title">模型与 API</string>
@@ -65,11 +54,6 @@
  <string name="ui_v2_permission_heading">让 Aries 真正帮你操作手机</string>
  <string name="ui_v2_permission_description">开启必要权限，之后也可以在设置中修改。</string>
  <string name="ui_v2_camera_failed">启动相机失败</string>
- <string name="ui_v2_attachment_camera">拍照</string>
- <string name="ui_v2_attachment_gallery">相册</string>
- <string name="ui_v2_attachment_file">文件</string>
- <string name="ui_v2_attachment_count">附件 (%1$d)</string>
- <string name="ui_v2_attachment_remove">移除附件</string>
  <string name="ui_v2_setup_incomplete">待补齐</string>
  <string name="ui_v2_not_connected">未连接</string>
 </resources>

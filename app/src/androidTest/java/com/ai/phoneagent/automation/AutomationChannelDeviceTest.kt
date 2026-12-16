@@ -61,7 +61,7 @@ class AutomationChannelDeviceTest {
         }
         val virtual = mode == ScreenMode.VIRTUAL
         val spec = RunSpec(
-            "channel-" + mode.name, if (virtual) "open $fixture" else "Run fixture", AgentConfiguration(screenMode = mode), AutomationLevel.BALANCED, "", "", "script", false, false,
+            "channel-" + mode.name, if (virtual) "open $fixture" else "Run fixture", AgentConfiguration(screenMode = mode), AutomationLevel.BALANCED, "", "", "script", false,
         )
         val controls = Channel<ControlEvent>(4)
         var confirmed = 0

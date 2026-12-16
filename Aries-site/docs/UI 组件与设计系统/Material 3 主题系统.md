@@ -39,9 +39,7 @@ Compose 界面使用 `com.composables.icons.lucide` 图标。依赖由 `gradle/l
 
 ### 当前使用方式
 
-主页标签使用 History、House、Settings；附件面板使用 Camera、Image、FileText、Monitor、Music2、Video、X 等。图标通过 Compose `Icon` 绘制，颜色和尺寸从主题及公共资源获取。
-
-Android 的 Compose 界面使用 Lucide 图标。Flutter 页面使用 Material 图标，并从宿主接收主题色和间距。
+主页的历史、首页和设置页签由 Compose 绘制，使用 Lucide 的 History、House 和 Settings。Flutter 的输入栏、附件选项和历史页使用 Material 图标，并从 Android 宿主接收主题色和间距。
 
 ### 新增图标
 
@@ -77,23 +75,17 @@ Android 的 Compose 界面使用 Lucide 图标。Flutter 页面使用 Material �
 
 ## 附件组件
 
-附件入口和预览组件位于 `app/src/main/java/com/ai/phoneagent/ui/components/AttachmentComponents.kt`，处理逻辑位于 `helper/AttachmentManager.kt`，附件元数据由 `data/AttachmentInfo.kt` 定义。
+在输入栏点击加号，可选择拍照、相册或文件。再次点击同一位置的关闭按钮或使用系统返回键可以收起选项。选中的附件会显示在输入框上方，支持横向滚动。点击文件名将它插入草稿，点击叉号只移除对应的附件。
 
-### 处理链路
+| 入口 | 职责 |
+| --- | --- |
+| `flutter_module/lib/features/home/attachments.dart` | 显示来源按钮和附件列表，按可用宽度省略长文件名 |
+| `home/HomeFilePicker.kt` | 注册拍照、图片、多文件和授权回调，保存请求关联的草稿 |
+| `helper/AttachmentManager.kt` | 读取文件元数据，解析受支持的文本和文档，按来源去重 |
+| `home/AttachmentEncoder.kt` | 准备模型请求，检查当前图片是否可读 |
 
-1. `AttachmentSelectorPanel` 展示选择入口，使用 Activity Result 合约获取图片或文件 URI。
-2. 图片可使用系统 Photo Picker；通用图片/文件路径使用多文件选择合约。
-3. 选中 URI 交给 `AttachmentManager.handleAttachment` 异步处理，再用于消息附件展示。
-4. 拍照路径需要相机权限与 FileProvider URI；应检查用户取消和失败返回。
-5. `AttachmentParser` 识别消息中的 `<attachment .../>` 引用，提取 id、filename、type、size 和可选 content，也支持从正文移除引用标签。
+界面只接收文件名、大小、图片标记和临时标识。临时标识用于区分同名文件，应用重启后失效。文件路径、系统 URI 和文件内容保留在 Android 端。拍照使用应用缓存目录和 FileProvider。取消拍照时会清理该次创建的临时文件。
 
-附件入口存在，不代表每个模型都能直接理解对应媒体。发送内容取决于模型能力、解析结果和请求构造；文件 URI 也不能直接当作可永久读取的普通路径。
+模型能否读取图片取决于所选模型。系统授予的读取权限可能过期。当前问题的图片失效时会保留草稿，用户可以重新选择。历史图片失效时，后续请求会用提示文字代替该图片。
 
-### 维护入口
-
-- `MainActivity.setupAriesAttachment`：Activity 级附件选择与拍照回调
-- `helper/AttachmentManager.kt`：附件处理
-- `helper/AttachmentParser.kt`：消息引用解析
-- `ui/components/AttachmentComponents.kt`：选择面板和文件展示
-
-相关：[消息转录与卡片系统](../对话系统/消息转录与卡片系统.md)。
+参见[消息转录与卡片系统](../对话系统/消息转录与卡片系统.md)和[输入栏与语音波形](../对话系统/输入栏与语音波形.md)。

@@ -185,6 +185,18 @@ class AppPreferencesRepository(
             prefs.readSecret(Keys.autoglmApiKey)
         }
 
+    /** Non-secret provider selection from one DataStore revision. */
+    internal val chatProfileFlow: Flow<ChatProfile> = readyPrefsFlow.map { prefs ->
+        ChatProfile(
+            local = prefs[Keys.apiUseLocalModel] ?: false,
+            aries = prefs[Keys.useAriesApi] ?: false,
+            thirdParty = prefs[Keys.apiUseThirdParty] ?: false,
+            endpoint = prefs[Keys.apiThirdPartyBaseUrl].orEmpty(),
+            model = prefs[Keys.apiThirdPartyModel].orEmpty(),
+            selected = prefs[Keys.ariesSelectedModel].orEmpty(),
+        )
+    }
+
     val apiUseThirdPartyFlow: Flow<Boolean> =
         readyPrefsFlow.map { prefs ->
             prefs[Keys.apiUseThirdParty] ?: false
@@ -538,6 +550,25 @@ class AppPreferencesRepository(
         }
     }
 
+    internal suspend fun trackDownloads(ids: List<Long>) {
+        if (ids.isEmpty()) return
+        editPrefs { prefs ->
+            val key = Keys.qwenPendingDownloadIds
+            prefs[key] = prefs[key].orEmpty() + ids.map(Long::toString)
+        }
+    }
+
+    internal suspend fun removeCompletedDownloads(done: Set<String>): Boolean {
+        var finished = false
+        editPrefs { prefs ->
+            val before = prefs[Keys.qwenPendingDownloadIds].orEmpty()
+            val remaining = before - done
+            finished = before.isNotEmpty() && remaining.isEmpty()
+            prefs[Keys.qwenPendingDownloadIds] = remaining
+        }
+        return finished
+    }
+
     suspend fun getThemeMode(): String {
         val prefs = readyPrefsFlow.first()
         return prefs[Keys.themeMode] ?: "system"
@@ -710,29 +741,14 @@ class AppPreferencesRepository(
         readyPrefsFlow.first()[Keys.permGuideShown] ?: false
     }
     fun getAutoglmApiKeyBlocking(): String = runBlocking { getAutoglmApiKey() }
-    fun getApiLastCheckKeyBlocking(): String = runBlocking { getApiLastCheckKey() }
     fun getApiLastCheckTimeBlocking(): Long = runBlocking { getApiLastCheckTime() }
     fun getLegacyConversationsJsonBlocking(): String? = runBlocking { getLegacyConversationsJson() }
     fun getLegacyActiveConversationIdBlocking(defaultValue: Long = -1L): Long =
         runBlocking { getLegacyActiveConversationId(defaultValue) }
 
     fun setApiKeyBlocking(value: String) = runBlocking { setApiKey(value) }
-    fun setApiUseThirdPartyBlocking(value: Boolean) = runBlocking { setApiUseThirdParty(value) }
-    fun setApiUseLocalModelBlocking(value: Boolean) = runBlocking { setApiUseLocalModel(value) }
     fun setUseAriesApiBlocking(value: Boolean) = runBlocking { setUseAriesApi(value) }
-    fun setApiThirdPartyBaseUrlBlocking(value: String) = runBlocking { setApiThirdPartyBaseUrl(value) }
-    fun setApiThirdPartyModelBlocking(value: String) = runBlocking { setApiThirdPartyModel(value) }
-    fun setApiLastCheckKeyBlocking(value: String) = runBlocking { setApiLastCheckKey(value) }
-    fun setApiLastCheckOkBlocking(value: Boolean) = runBlocking { setApiLastCheckOk(value) }
-    fun setApiLastCheckTimeBlocking(value: Long) = runBlocking { setApiLastCheckTime(value) }
-    fun setApiLastCheckSigBlocking(value: String) = runBlocking { setApiLastCheckSig(value) }
     fun setConversationsBlocking(value: String?) = runBlocking { setConversations(value) }
-    fun setLegacyConversationsJsonBlocking(value: String?) = runBlocking { setLegacyConversationsJson(value) }
-    fun setLegacyActiveConversationIdBlocking(value: Long?) = runBlocking {
-        setLegacyActiveConversationId(value)
-    }
-    fun getQwenPendingDownloadIdsBlocking(): Set<String> = runBlocking { getQwenPendingDownloadIds() }
-    fun setQwenPendingDownloadIdsBlocking(value: Set<String>) = runBlocking { setQwenPendingDownloadIds(value) }
 
     /**
      * Batch-write API config; pass null to leave a key untouched, blank to remove a secret.
@@ -818,8 +834,6 @@ class AppPreferencesRepository(
             clearCheckResults = clearCheckResults,
         )
     }
-
-    fun setUserAgreementAcceptedBlocking(value: Boolean) = runBlocking { setUserAgreementAccepted(value) }
 
     fun getThemeModeBlocking(): String = runBlocking { getThemeMode() }
     fun setThemeModeBlocking(value: String) = runBlocking { setThemeMode(value) }
@@ -986,3 +1000,12 @@ class AppPreferencesRepository(
         const val TAG = "AppPreferencesRepo"
     }
 }
+
+internal data class ChatProfile(
+    val local: Boolean,
+    val aries: Boolean,
+    val thirdParty: Boolean,
+    val endpoint: String,
+    val model: String,
+    val selected: String,
+)
