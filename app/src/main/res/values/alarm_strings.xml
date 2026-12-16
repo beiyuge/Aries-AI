@@ -9,8 +9,10 @@
     <string name="alarm_submit">设置闹钟</string>
     <string name="alarm_cancelled">已取消设置闹钟。</string>
     <string name="alarm_date_unavailable">系统时钟只能设置下一次响铃。这个时间不在指定日期，请调整时间或在时钟里设置。</string>
+    <string name="alarm_submitted">已提交闹钟，请在时钟里核实</string>
     <string name="alarm_handed_off">已将 %1$s 的闹钟请求交给系统时钟，请在时钟里核实。</string>
     <string name="alarm_clock_missing">找不到能设置闹钟的时钟应用。</string>
     <string name="alarm_clock_denied">系统拒绝了闹钟请求，请检查时钟应用的权限。</string>
+    <string name="alarm_editor_unverified">系统时钟打开了编辑页，未能核实 %1$s 或保存按钮。请在时钟里检查，未重复提交。</string>
     <string name="alarm_clock_unknown">无法确认闹钟请求是否送达，请在时钟里核实。</string>
 </resources>

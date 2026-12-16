@@ -12,6 +12,15 @@ import java.time.LocalTime
  */
 class AlarmRequest private constructor(val initialTime: LocalTime?, val date: LocalDate?) {
     companion object {
+        // Preserve an explicit clock launch or a requested background display. Bind only a
+        // complete, one-off create request, never a stray time from a longer instruction.
+        internal fun forEditor(goal: String, today: LocalDate = LocalDate.now()): AlarmRequest? {
+            if (goal.length > 128) return null
+            val text = Normalizer.normalize(goal, Normalizer.Form.NFKC).filterNot(Char::isWhitespace)
+            val request = text.replaceFirst(openClock, "")
+            return parse(request, today)?.takeIf { it.initialTime != null }
+        }
+
         fun parse(instruction: String, today: LocalDate = LocalDate.now()): AlarmRequest? {
             if (instruction.length > 96) return null
             val text = Normalizer.normalize(instruction, Normalizer.Form.NFKC)
@@ -52,10 +61,14 @@ private const val clockPart = "(?:[0-9]{1,2}:[0-9]{2}|$number[点时](?:整|钟|
 private const val periodPart = "(?:凌晨|早上|早晨|上午|中午|下午|傍晚|晚上)"
 private const val timePhrase = "(?:今天|明天)?$periodPart?$clockPart?"
 private val whenPattern = Regex("(今天|明天)?($periodPart)?($clockPart)?")
+private val openClock = Regex(
+    "^请?(?:帮我|给我)?(?:打开|进入)(?:手机|系统)?(?:时钟|闹钟)(?:应用)?(?:后)?[,]?(?:然后|并且|并|再)?",
+)
+private const val clockApp = "(?:(?:用|使用|在)(?:系统|手机(?:自带的?)?)?时钟(?:应用)?(?:里|中)?)?"
 private val commandPattern = Regex(
-    "请?(?:帮我|给我|我想|帮忙|麻烦)?(?:在)?($timePhrase)" +
-        "(?:设置|设定|预定|新建|创建|添加|定|订|设|加)(?:一个|个)?(?:在)?($timePhrase)" +
-        "的?闹[钟铃](?:[,：:]|定在|设为|设在|时间为)?($timePhrase)吧?[。!]*",
+    "请?(?:帮我|给我|我想|帮忙|麻烦)?$clockApp(?:在)?($timePhrase)" +
+        "(?:设置|设定|预定|新建|创建|添加|定|订|设|加)(?:一下)?(?:一个|个)?(?:在)?($timePhrase)" +
+        "的?闹[钟铃][,:]?(?:定在|设为|设在|时间[是为]?[:]?|设置在)?($timePhrase)吧?[。!]*",
 )
 
 private val numericInput = Regex("([0-9]{1,2}):?([0-9]{2})")

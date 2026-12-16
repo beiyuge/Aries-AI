@@ -90,6 +90,16 @@ internal class ActionExecutor(
                 if (!guard()) return DispatchResult.UNKNOWN
                 tap(displayId, point).outcome()
             }
+            "adjust_time", "save_alarm" -> {
+                val picker = screen.snapshot?.alarmPicker ?: return DispatchResult.STALE
+                if (fields["key"] != picker.info.key) return DispatchResult.STALE
+                val input = if (action.name == "save_alarm") picker.saveOnce else
+                    picker.input(fields["part"], fields["direction"])
+                input?.perform(service.targetRoot(displayId), target, guard) { move ->
+                    move.fits(screen.width, screen.height) && swipe(displayId, ScreenPoint(move.startX, move.startY),
+                        ScreenPoint(move.endX, move.endY), move.durationMs)
+                } ?: DispatchResult.UNSUPPORTED
+            }
             "scroll" -> {
                 val plan = action.list?.takeIf { it.valid() } ?: return DispatchResult.INVALID_ARGUMENT
                 val region = screen.snapshot?.scrollRegion(plan) ?: return DispatchResult.STALE

@@ -26,15 +26,19 @@ import com.ai.phoneagent.core.automation.DeviceCapabilities
 import com.ai.phoneagent.core.automation.ExecutionPlan
 import com.ai.phoneagent.core.automation.TaskSnapshot
 import com.ai.phoneagent.core.automation.TaskStatus
+import com.ai.phoneagent.core.automation.alarm.AlarmContinuation
 import com.ai.phoneagent.core.automation.alarm.AlarmHandoff
 import com.ai.phoneagent.core.automation.alarm.AlarmPrompt
 import com.ai.phoneagent.core.automation.alarm.AlarmRequest
+import com.ai.phoneagent.core.automation.alarm.ClockGoal
+import com.ai.phoneagent.core.config.AgentConfiguration
 import com.ai.phoneagent.data.preferences.AppPreferencesRepository
 import com.ai.phoneagent.net.AriesApiClient
 import com.ai.phoneagent.net.AutoGlmClient
 import com.ai.phoneagent.net.ModelScopeModelDownloader
 import com.ai.phoneagent.ui.automation.AutomationStatusTone
 import java.lang.ref.WeakReference
+import java.time.LocalDateTime
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -152,7 +156,8 @@ class AutomationViewModel(
                         val local = isLocalModelEnabled()
                         RunSpec(runId, goal, plan.config, level, if (local) "" else getApiKey(),
                             resolveApiBaseUrl(), resolveAutomationModel(), local,
-                            appPrefsRepository.getApiUseThirdPartyBlocking(), mirror, args.background)
+                            appPrefsRepository.getApiUseThirdPartyBlocking(), mirror, args.background,
+                            clockGoal = ClockGoal.from(appContext, goal))
                     }
                     if (!spec.local && spec.apiKey.isBlank()) return@launch toast(R.string.settings_api_key_missing_entry)
                     if (spec.local && !modelScopeModelDownloader.isQwen35ModelReady(appContext)) {
@@ -173,17 +178,35 @@ class AutomationViewModel(
         val frame = if (direct == null) initial.copy(status = TaskStatus.WAITING_INPUT, sequence = 1, promptId = 1) else initial
         if (!runtime.reserve(frame, controls = null)) return toast(R.string.automation_engine_busy)
         val dialog = AlarmPrompt(request)
+        var continuing = false
         try {
             val time = direct ?: runtime.awaitAlarm(frame, dialog) { prompt = dialog }
             prompt = null
             val host = hostActivityRef?.get()?.takeUnless { it.isFinishing || it.isDestroyed }
-            val result = when {
+            val occurrence = time?.let { request.nextOccurrence(it, LocalDateTime.now()) }
+            val watch = if (host != null && occurrence != null) AlarmContinuation.prepare(host, occurrence) else null
+            val handoff = when {
                 time == null -> AlarmHandoff(false, appContext.getString(R.string.alarm_cancelled))
                 host == null -> AlarmHandoff(false, appContext.getString(R.string.automation_handoff_failed))
+                request.nextOccurrence(time, LocalDateTime.now()) != occurrence ->
+                    AlarmHandoff(false, appContext.getString(R.string.alarm_date_unavailable))
                 else -> request.handoff(host, time)
             }
+            if (handoff.sent && watch != null) {
+                watch.awaitEditor()?.let { alarm ->
+                    runtime.start(RunSpec(initial.runId, initial.goal, AgentConfiguration.DEFAULT, level,
+                        "", "", "", local = true, enforceDescription = false, mirrorToChat = mirror,
+                        background = false, reviewedAlarm = alarm))
+                    continuing = true
+                    return
+                }
+            }
+            val result = if (watch?.editorSeen == true) {
+                handoff.copy(message = appContext.getString(R.string.alarm_editor_unverified, time.toString()))
+            } else handoff
             val status = when {
                 time == null -> TaskStatus.CANCELLED
+                watch?.editorSeen == true -> TaskStatus.STOP
                 result.sent -> TaskStatus.SUBMITTED
                 else -> TaskStatus.FAILED
             }
@@ -199,7 +222,7 @@ class AutomationViewModel(
         } finally {
             dialog.dismiss()
             prompt = null
-            try {
+            if (!continuing) try {
                 if (taskSnapshot.value?.status?.isTerminal != true) {
                     runtime.finishSystemAction(initial.copy(status = TaskStatus.CANCELLED, sequence = frame.sequence + 1,
                         message = appContext.getString(R.string.alarm_cancelled)))

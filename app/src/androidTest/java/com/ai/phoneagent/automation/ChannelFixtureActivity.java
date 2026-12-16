@@ -6,6 +6,8 @@ import android.view.MotionEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.Button;
 import android.widget.ListView;
+import android.widget.NumberPicker;
+import android.view.Gravity;
 import android.widget.ArrayAdapter;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -43,6 +45,11 @@ public final class ChannelFixtureActivity extends Activity {
         // In the driver tests this view emits real content updates while approval is pending.
         clock = new TextView(this);
         column.addView(clock);
+        if (getIntent().getBooleanExtra("alarmFixture", false)) {
+            addAlarmFixture(column, button);
+            setContentView(column);
+            return;
+        }
         if (getIntent().getBooleanExtra("positionFixture", false)) {
             LinearLayout pair = new LinearLayout(this);
             pair.addView(makeList("Left", false), new LinearLayout.LayoutParams(0, -1, 1));
@@ -72,6 +79,101 @@ public final class ChannelFixtureActivity extends Activity {
             column.addView(row);
         }
         setContentView(column);
+    }
+
+    // A real NumberPicker exposes virtual accessibility children. No system alarm is scheduled.
+    private void addAlarmFixture(LinearLayout column, Button title) {
+        title.setOnClickListener(null);
+        title.setClickable(false);
+        title.setText("添加闹钟");
+        clock.setText("23小时58分钟后响铃");
+        LinearLayout row = new LinearLayout(this);
+        NumberPicker period = addWheel(row, "", 0, 1, 0);
+        period.setDisplayedValues(new String[] { "上午", "下午" });
+        NumberPicker hour = addWheel(row, "时", 1, 12, 8);
+        boolean touchOnly = getIntent().getBooleanExtra("touchOnly", false);
+        NumberPicker minute = touchOnly ? null : addWheel(row, "分", 0, 59, 48);
+        if (touchOnly) {
+            LinearLayout part = new LinearLayout(this);
+            part.setOrientation(LinearLayout.VERTICAL);
+            TextView label = new TextView(this);
+            label.setText("分");
+            label.setGravity(Gravity.CENTER);
+            part.addView(label);
+            part.addView(new MinuteWheelView());
+            row.addView(part, new LinearLayout.LayoutParams(0, -2, 1));
+        }
+        column.addView(row);
+        TextView repeat = new TextView(this);
+        repeat.setText("只响一次");
+        column.addView(repeat);
+        Button save = new Button(this);
+        save.setAllCaps(false);
+        save.setText("确定");
+        save.setOnClickListener(view -> {
+            int h = hour.getValue() % 12 + period.getValue() * 12;
+            save.setText(String.format(Locale.ROOT, "Saved %02d:%02d x%d", h,
+                    minute == null ? 0 : minute.getValue(), ++clicks));
+        });
+        column.addView(save);
+    }
+
+    /** A touch-only custom picker with five visible values and no accessibility scroll actions. */
+    private final class MinuteWheelView extends LinearLayout {
+        private int value = 48;
+        private float down;
+        MinuteWheelView() {
+            super(ChannelFixtureActivity.this);
+            setOrientation(VERTICAL);
+            setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_YES);
+            int pitch = getResources().getDisplayMetrics().heightPixels / 25;
+            for (int i = 0; i < 5; i++) {
+                TextView cell = new TextView(getContext());
+                cell.setGravity(Gravity.CENTER);
+                addView(cell, new LinearLayout.LayoutParams(-1, pitch));
+            }
+            update();
+        }
+
+        private void update() {
+            for (int i = 0; i < 5; i++) {
+                ((TextView) getChildAt(i)).setText(Integer.toString((value + 58 + i) % 60));
+            }
+        }
+
+        @Override public void onInitializeAccessibilityNodeInfo(AccessibilityNodeInfo info) {
+            super.onInitializeAccessibilityNodeInfo(info);
+            info.setClassName("example.MinuteWheelView");
+        }
+
+        @Override public boolean onTouchEvent(MotionEvent event) {
+            if (event.getActionMasked() == MotionEvent.ACTION_DOWN) down = event.getY();
+            if (event.getActionMasked() == MotionEvent.ACTION_UP) {
+                float rows = (down - event.getY()) * 5 / getHeight();
+                if (Math.abs(Math.abs(rows) - 1f) < 0.25f) {
+                    value = (value + 60 + Math.round(rows)) % 60;
+                    update();
+                }
+            }
+            return true;
+        }
+    }
+
+    private NumberPicker addWheel(LinearLayout row, String heading, int min, int max, int value) {
+        LinearLayout part = new LinearLayout(this);
+        part.setOrientation(LinearLayout.VERTICAL);
+        part.setGravity(Gravity.CENTER_HORIZONTAL);
+        TextView label = new TextView(this);
+        label.setText(heading);
+        part.addView(label);
+        NumberPicker picker = new NumberPicker(this);
+        picker.setMinValue(min);
+        picker.setMaxValue(max);
+        picker.setValue(value);
+        picker.setWrapSelectorWheel(max > 1);
+        part.addView(picker);
+        row.addView(part, new LinearLayout.LayoutParams(0, -2, 1));
+        return picker;
     }
 
     private ListView makeList(String name, boolean pageOnly) {

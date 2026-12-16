@@ -45,6 +45,9 @@
     <string name="automation_engine_log_route">正在选择前台或后台</string>
     <string name="automation_engine_log_foreground">正在连接主屏</string>
     <string name="automation_engine_log_background">正在连接后台虚拟屏</string>
+    <string name="automation_engine_log_clock_adjust">正在调整闹钟滚轮</string>
+    <string name="automation_engine_log_clock_verify">正在核对选中的闹钟时间</string>
+    <string name="automation_engine_log_clock_save">已核对时间，正在保存闹钟</string>
     <string name="automation_engine_log_list_position">正在定位指定列表项</string>
     <string name="automation_engine_log_list_page">正在翻动指定列表</string>
     <string name="automation_engine_log_list_verify">正在核对列表可见内容</string>

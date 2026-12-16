@@ -1,11 +1,13 @@
 //! A deterministic, run-scoped state machine. The host performs one effect at a time.
 //! No Android objects, threads, file handles or image buffers enter the reducer.
+mod clock;
 pub mod handoff;
 mod intent;
 mod navigation;
 mod recovery;
 pub mod runtime;
 mod tools;
+use aries_core::clock::Time;
 use aries_core::gesture::{Pixel, Swipe, point};
 use aries_core::{Action, Config, Dispatch, Effect, Event, Level, Observation, Prompt, Terminal};
 use aries_model::{History, parse, valid_point, wait_ms};
@@ -39,6 +41,8 @@ impl Operation {
         match self {
             Self::Device(a) => {
                 validate(a, now).is_ok()
+                    && (!matches!(a.name.as_str(), "set_time" | "save_alarm")
+                        || before.picker == now.picker)
                     && before.targets.get(a.field("id")) == now.targets.get(a.field("id"))
             }
             Self::Query(_) => true,
@@ -93,6 +97,8 @@ pub struct Agent {
     visited: HashSet<String>,
     last_input: Option<DeviceInput>,
     navigation: Option<Navigation>,
+    edit: Option<clock::Edit>,
+    adjusted: Option<(String, Time)>,
     reached: Option<Destination>,
     unverified_scroll: bool,
     single_swipe_result: Option<(String, bool)>,
@@ -134,6 +140,8 @@ impl Agent {
             visited: HashSet::new(),
             last_input: None,
             navigation: None,
+            edit: None,
+            adjusted: None,
             reached: None,
             unverified_scroll: false,
             single_swipe_result: None,
@@ -266,6 +274,36 @@ impl Agent {
         let requested_image = matches!(self.last, Some(Effect::Observe { image: true }));
         let previous = std::mem::replace(&mut self.observation, obs);
         let o = &self.observation;
+        if let Some(alarm) = &self.config.reviewed_alarm {
+            // This path is local, foreground-only and cannot fall through to the model.
+            let Some(picker) = o.picker.as_ref().filter(|p| {
+                !self.config.isolated
+                    && !o.host
+                    && !o.key.is_empty()
+                    && !alarm.package.is_empty()
+                    && alarm.package == o.package
+                    && alarm.key == p.key
+                    && p.adding
+                    && p.can_save_once
+                    && alarm.time.valid()
+                    && matches!(self.read_policy(), Decision::Allow)
+            }) else {
+                return done(Terminal::Stop, "无法核对系统时钟的添加页，未自动保存");
+            };
+            let edit = self
+                .edit
+                .take()
+                .unwrap_or_else(|| clock::Edit::new(o, picker, alarm.time, true));
+            return self.drive_time(edit);
+        }
+        if self.edit.is_some()
+            && (o.key.is_empty()
+                || o.host
+                || o.package != previous.package
+                || !matches!(self.read_policy(), Decision::Allow))
+        {
+            return done(Terminal::Stop, "无法确认原闹钟编辑窗口，未继续操作");
+        }
         if let Some(input) = &mut self.last_input
             && matches!(input.outcome, Outcome::Unknown)
         {
@@ -282,6 +320,9 @@ impl Agent {
             if !operation.still_applies(&previous, o)
                 || !matches!(self.read_policy(), Decision::Allow)
             {
+                if matches!(&operation, Operation::Device(a) if a.name == "save_alarm") {
+                    return done(Terminal::Stop, "确认后闹钟编辑页发生变化，未保存");
+                }
                 return self.stale("确认后目标已变，原授权失效");
             }
             return match operation {
@@ -358,6 +399,9 @@ impl Agent {
     }
 
     fn plan_from_frame(&mut self) -> Effect {
+        if let Some(edit) = self.edit.take() {
+            return self.drive_time(edit);
+        }
         if let Some(nav) = self.navigation.take() {
             return self.drive_list(nav);
         }
@@ -389,6 +433,31 @@ impl Agent {
             }
         }
         if !self.observation.host && !self.observation.package.is_empty() {
+            // A complete user instruction already specifies the time. No model round trip
+            // is needed to choose a column, and this hint never grants save permission.
+            if let Some(goal) = &self.config.clock_goal
+                && self.observation.package == goal.package
+                && goal.time.valid()
+                && let Some(picker) = self.observation.picker.as_ref().filter(|p| p.adding)
+                && let Some(selected) = picker.selected()
+            {
+                if selected == goal.time {
+                    return self.drive_time(clock::Edit::new(
+                        &self.observation,
+                        picker,
+                        goal.time,
+                        false,
+                    ));
+                }
+                let mut action = Action::new("set_time");
+                action
+                    .fields
+                    .insert("hour".into(), goal.time.hour.to_string());
+                action
+                    .fields
+                    .insert("minute".into(), goal.time.minute.to_string());
+                return self.authorize(action);
+            }
             match self.intent.bind(&self.observation) {
                 Ok(Some(a)) => return self.start_list(&a, true),
                 Err(reason) => return done(Terminal::Stop, reason),
@@ -396,6 +465,59 @@ impl Agent {
             }
         }
         self.request(0)
+    }
+
+    fn drive_time(&mut self, mut edit: clock::Edit) -> Effect {
+        self.recovery.frame_ready();
+        match edit.next(&self.observation) {
+            clock::Drive::Send(action) => {
+                self.edit = Some(edit);
+                self.dispatch(action)
+            }
+            clock::Drive::Wait => {
+                self.edit = Some(edit);
+                Effect::Wait { millis: 180 }
+            }
+            clock::Drive::Matched if edit.reviewed || self.config.clock_goal.is_some() => {
+                let Some(picker) = self
+                    .observation
+                    .picker
+                    .as_ref()
+                    .filter(|p| p.adding && p.can_save_once)
+                else {
+                    return done(
+                        Terminal::Stop,
+                        "已核对时间，无法核实单次响铃或唯一的保存按钮，未保存",
+                    );
+                };
+                let mut save = Action::new("save_alarm");
+                save.fields.insert("key".into(), picker.key.clone());
+                if edit.reviewed {
+                    // The local alarm form has already authorized this exact occurrence.
+                    self.dispatch(save)
+                } else {
+                    // A screen task has no handoff authorization. Apply the normal save policy.
+                    self.authorize(save)
+                }
+            }
+            clock::Drive::Matched => {
+                self.repairs = 0;
+                self.no_progress = 0;
+                self.last_input = None;
+                self.unverified_scroll = false;
+                self.adjusted = self
+                    .observation
+                    .picker
+                    .as_ref()
+                    .map(|p| (p.key.clone(), edit.target));
+                self.feedback = format!(
+                    "已核对滚轮时间为 {}，尚未保存。不要重复调整，按任务要求继续。",
+                    edit.target
+                );
+                self.request(0)
+            }
+            clock::Drive::Stop(reason) => done(Terminal::Stop, reason),
+        }
     }
 
     fn start_list(&mut self, a: &Action, standalone: bool) -> Effect {
@@ -511,6 +633,11 @@ impl Agent {
             return self.repair("本次任务的执行屏幕已固定，不能切换前后台");
         }
         if a.name == "finish" {
+            if self.observation.picker.as_ref().is_some_and(|p| p.adding)
+                && (self.config.clock_goal.is_some() || clock::creates_alarm(&self.config.goal))
+            {
+                return done(Terminal::Stop, "仍在添加闹钟页面，无法确认已保存");
+            }
             if self.unverified_scroll || !matches!(self.intent, Intent::General) {
                 return done(Terminal::Stop, "滚动目标尚未核实，未标记完成");
             }
@@ -521,6 +648,15 @@ impl Agent {
                 } else {
                     a.message()
                 },
+            );
+        }
+        if self.observation.picker.is_some()
+            && (self.config.clock_goal.is_some() || clock::creates_alarm(&self.config.goal))
+            && self.intent.single().is_none()
+            && matches!(a.name.as_str(), "swipe" | "scroll" | "scroll_to")
+        {
+            return self.repair(
+                "闹钟滚轮需要 SetTime(hour=小时,minute=分钟)，按用户指定的 24 小时制时间调整",
             );
         }
         match a.name.as_str() {
@@ -627,7 +763,8 @@ impl Agent {
                     }
                 };
             }
-            "tap" | "longpress" | "doubletap" | "type" | "swipe" | "back" | "home" => {}
+            "tap" | "longpress" | "doubletap" | "type" | "swipe" | "back" | "home" | "set_time" => {
+            }
             "call_api" => {
                 let query = match Query::parse(&a) {
                     Ok(query) => query,
@@ -664,6 +801,31 @@ impl Agent {
         if let Err(reason) = validate(&a, &self.observation) {
             return self.repair(reason);
         }
+        if a.name == "set_time"
+            && let Some(goal) = &self.config.clock_goal
+            && (self.observation.package != goal.package
+                || Time::parse(&a) != Some(goal.time)
+                || !self.observation.picker.as_ref().is_some_and(|p| p.adding))
+        {
+            return done(
+                Terminal::Stop,
+                "模型选择的闹钟时间或应用与指令不一致，未调整",
+            );
+        }
+        if a.name == "set_time"
+            && let Some(picker) = &self.observation.picker
+            && let Some(target) = Time::parse(&a)
+            && picker.selected() == Some(target)
+        {
+            if self
+                .adjusted
+                .as_ref()
+                .is_some_and(|(key, time)| key == &picker.key && *time == target)
+            {
+                return done(Terminal::Stop, "闹钟已调至目标时间，未重复调整或保存");
+            }
+            return self.drive_time(clock::Edit::new(&self.observation, picker, target, false));
+        }
         self.authorize(a)
     }
 
@@ -686,6 +848,12 @@ impl Agent {
     }
 
     fn dispatch(&mut self, a: Action) -> Effect {
+        if a.name == "set_time" {
+            let (Some(picker), Some(target)) = (&self.observation.picker, Time::parse(&a)) else {
+                return done(Terminal::Stop, "闹钟时间或滚轮不可用");
+            };
+            return self.drive_time(clock::Edit::new(&self.observation, picker, target, false));
+        }
         if self.steps >= self.config.max_steps {
             return failed("达到最大步数限制");
         }
@@ -735,6 +903,29 @@ impl Agent {
     }
 
     fn executed(&mut self, action: Action, r: Dispatch) -> Effect {
+        if action.name == "save_alarm" {
+            self.steps += 1;
+            return if r == Dispatch::Dispatched {
+                done(
+                    Terminal::Submitted,
+                    "已核对时间并点击保存，请在系统时钟里核实",
+                )
+            } else {
+                done(
+                    Terminal::Stop,
+                    "无法确认闹钟保存结果，请在时钟里核实，未重复提交",
+                )
+            };
+        }
+        if action.name == "adjust_time" {
+            if r != Dispatch::Dispatched {
+                return done(Terminal::Stop, "滚轮操作未确认，已停止，未重复滑动或保存");
+            }
+            self.steps += 1;
+            self.recovery = Recovery::default();
+            self.capture = Capture::Ready;
+            return self.observe(false);
+        }
         if action.name == "swipe" && r == Dispatch::Dispatched {
             self.navigation =
                 Navigation::watch_swipe(&action, &self.observation, self.intent.single().is_some());
@@ -896,6 +1087,8 @@ fn validate(a: &Action, o: &Observation) -> Result<(), &'static str> {
     let fields: &[&str] = match a.name.as_str() {
         "tap" if a.fields.contains_key("id") => &["id"],
         "tap" | "longpress" | "doubletap" => &["element"],
+        "set_time" => &["hour", "minute"],
+        "save_alarm" => &["key"],
         "swipe" => &["start", "end", "duration"],
         "type" => &[
             "text",
@@ -939,6 +1132,19 @@ fn validate(a: &Action, o: &Observation) -> Result<(), &'static str> {
             if !valid_point(a.field("element")) {
                 return Err("点击需要明确的元素或坐标");
             }
+        }
+        "save_alarm" => {
+            if !o.picker.as_ref().is_some_and(|p| {
+                p.key == a.field("key") && p.adding && p.can_save_once && p.selected().is_some()
+            }) {
+                return Err("无法核实闹钟保存目标");
+            }
+        }
+        "set_time" => {
+            if o.picker.as_ref().and_then(|p| p.selected()).is_none() {
+                return Err("当前页面没有可确认选中值的闹钟滚轮");
+            }
+            Time::parse(a).ok_or("SetTime 需要 0 到 23 的 hour 和 0 到 59 的 minute")?;
         }
         "swipe" => {
             Swipe::plan(a, o.width, o.height)?;

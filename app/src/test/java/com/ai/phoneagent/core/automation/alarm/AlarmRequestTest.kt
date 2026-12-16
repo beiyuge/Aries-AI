@@ -45,6 +45,9 @@ class AlarmRequestTest {
             "明早七点三十分设个闹钟",
             "设置闹钟，明天 ７：３０",
             "给我定一个明天 07:30 的闹钟。",
+            "帮我设置一个闹钟，时间是明早7点半",
+            "在时钟里定一下明天早上七点三十的闹钟",
+            "帮我用系统时钟设个闹钟，时间：明早07:30",
         )) {
             val request = checkNotNull(AlarmRequest.parse(command, today)) { command }
             assertEquals(command, LocalTime.of(7, 30), request.initialTime)
@@ -54,6 +57,19 @@ class AlarmRequestTest {
         val suggested = checkNotNull(AlarmRequest.parse("帮我设置明天 8 点闹钟", today))
         assertEquals(LocalTime.of(8, 0), suggested.initialTime)
         assertEquals(today.plusDays(1), suggested.date)
+    }
+
+    @Test
+    fun screenTasksBindOnlyAnExplicitNewAlarmAfterOpeningTheClock() {
+        for (goal in listOf("帮我打开时钟，然后定个晚上7点50分的闹钟", "进入系统时钟并设置闹钟19:50",
+                "打开闹钟，帮我设个晚上七点五十的闹钟")) {
+            assertNull(goal, AlarmRequest.parse(goal, today))
+            assertEquals(goal, LocalTime.of(19, 50), AlarmRequest.forEditor(goal, today)?.initialTime)
+        }
+        for (goal in listOf("打开时钟", "打开时钟查看7点的闹钟", "打开时钟取消七点的闹钟",
+                "打开时钟，定一个闹钟", "打开时钟设置闹钟07:00但不要保存", "打开时钟并设置每天早晨7点的闹钟")) {
+            assertNull(goal, AlarmRequest.forEditor(goal, today))
+        }
     }
 
     @Test
@@ -77,6 +93,7 @@ class AlarmRequestTest {
     @Test
     fun neverConvertsAnotherTaskOrInvalidTimeToANewAlarm() {
         val unsupported = listOf(
+            "设置下一个闹钟", "在时钟里不要设闹钟", "用时钟设每天早上七点的闹钟", "帮我定个闹钟，时间是七点和八点",
             "取消定闹钟", "删除七点闹钟", "关闭明天的闹钟", "把闹钟改为七点",
             "不要定个闹钟", "如何定个闹钟", "帮我定个闹钟？", "查询闹钟", "打开闹钟",
             "每天定个闹钟", "定个每周二七点的闹钟", "定个工作日闹钟", "定个明天的提醒",

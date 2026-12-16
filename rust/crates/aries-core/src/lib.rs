@@ -1,5 +1,6 @@
 //! Wire types shared by the portable state machine and its host.
 //! Images stay in a platform-owned buffer. An observation identifies a single usable frame.
+pub mod clock;
 pub mod gesture;
 pub mod list;
 use serde::{Deserialize, Serialize};
@@ -21,6 +22,8 @@ pub enum Level {
 pub struct Config {
     pub run_id: String,
     pub goal: String,
+    pub clock_goal: Option<clock::ClockGoal>,
+    pub reviewed_alarm: Option<clock::ReviewedAlarm>,
     #[serde(skip)]
     pub launch: String,
     pub level: Level,
@@ -43,6 +46,8 @@ impl Default for Config {
         Self {
             run_id: String::new(),
             goal: String::new(),
+            clock_goal: None,
+            reviewed_alarm: None,
             launch: String::new(),
             level: Level::Balanced,
             isolated: false,
@@ -71,6 +76,7 @@ pub struct Observation {
     pub text: String,
     pub targets: BTreeMap<String, String>,
     pub lists: Vec<list::ListInfo>,
+    pub picker: Option<clock::Picker>,
     pub has_image: bool,
     pub poor_tree: bool,
     pub protected: bool,
@@ -179,6 +185,7 @@ pub enum Prompt {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum Terminal {
+    Submitted,
     Succeeded,
     ModelReportedComplete,
     Failed,

@@ -68,7 +68,7 @@ internal class AndroidTaskHost(
             val port = NativePort { payload ->
                 runBlocking(parent) {
                     val turn = Json.parseToJsonElement(payload).jsonObject
-                    task = project(task, turn)
+                    task = project(task, turn, initial.sequence)
                     check(!task.status.isTerminal)
                     publish(task)
                     val effect = turn.getValue("effect").jsonObject
@@ -82,17 +82,17 @@ internal class AndroidTaskHost(
                     }
                     buildJsonObject {
                         put("runId", task.runId)
-                        put("sequence", task.sequence)
+                        put("sequence", task.sequence - initial.sequence)
                         put("event", event)
                     }.toString()
                 }
             }
             val result = checkNotNull(NativeAgent.run(spec.configJson().toString(), port))
-            project(task, Json.parseToJsonElement(result).jsonObject).also { check(it.status.isTerminal) }
+            project(task, Json.parseToJsonElement(result).jsonObject, initial.sequence).also { check(it.status.isTerminal) }
         }
 
-    private fun project(task: TaskSnapshot, turn: JsonObject): TaskSnapshot {
-        val sequence = turn.getValue("sequence").jsonPrimitive.long
+    private fun project(task: TaskSnapshot, turn: JsonObject, offset: Long): TaskSnapshot {
+        val sequence = turn.getValue("sequence").jsonPrimitive.long + offset
         check(turn.string("runId") == task.runId && sequence == task.sequence + 1)
         val effect = turn.getValue("effect").jsonObject
         val label = progressLabel(turn.string("progress"))
@@ -111,6 +111,9 @@ internal class AndroidTaskHost(
         "route" -> R.string.automation_engine_log_route
         "foreground" -> R.string.automation_engine_log_foreground
         "background" -> R.string.automation_engine_log_background
+        "clock_adjust" -> R.string.automation_engine_log_clock_adjust
+        "clock_verify" -> R.string.automation_engine_log_clock_verify
+        "clock_save" -> R.string.automation_engine_log_clock_save
         "list_position" -> R.string.automation_engine_log_list_position
         "list_page" -> R.string.automation_engine_log_list_page
         "list_verify" -> R.string.automation_engine_log_list_verify

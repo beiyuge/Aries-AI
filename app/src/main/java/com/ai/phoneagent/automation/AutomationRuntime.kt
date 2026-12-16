@@ -178,7 +178,14 @@ class AutomationRuntime(
         frame.copy(message = frame.message + context.getString(R.string.automation_engine_store_error))
     }
 
+    @Synchronized
     internal fun start(spec: RunSpec) {
+        if (spec.reviewedAlarm != null) {
+            val review = checkNotNull(task.value)
+            check(owner == spec.runId && review.runId == spec.runId && commands == null)
+            commands = Channel(4)
+            mutableTask.value = review.copy(status = TaskStatus.RUNNING, sequence = review.sequence + 1, promptId = 0)
+        }
         val initial = checkNotNull(task.value)
         check(initial.runId == spec.runId)
         val queue = checkNotNull(commands)
@@ -203,6 +210,7 @@ class AutomationRuntime(
                 }
                 val final = saveTerminal(terminal)
                 title = context.getString(when (final.status) {
+                    TaskStatus.SUBMITTED -> R.string.alarm_submitted
                     TaskStatus.MODEL_REPORTED_COMPLETE -> R.string.ui_v2_model_reported_completion
                     TaskStatus.SUCCEEDED -> R.string.ui_v2_success
                     TaskStatus.CANCELLED -> R.string.ui_v2_cancelled
@@ -241,6 +249,7 @@ class AutomationRuntime(
             overlay.attach(service, initial, spec.config.maxSteps, ::submit)
         }
         val model = AutomationModel { messages ->
+            check(spec.reviewedAlarm == null) // A local clock continuation cannot make model requests.
             if (spec.local) {
                 val coroutine = currentCoroutineContext()
                 local.sendChatResult(context, messages) { !coroutine.isActive }.getOrThrow()

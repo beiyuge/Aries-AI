@@ -9,6 +9,7 @@ import android.view.accessibility.AccessibilityNodeInfo
 import com.ai.phoneagent.PhoneAgentAccessibilityService
 import com.ai.phoneagent.VirtualDisplayController
 import com.ai.phoneagent.AutomationOverlay
+import com.ai.phoneagent.core.automation.alarm.AlarmPicker
 import com.ai.phoneagent.core.cache.ScreenshotManager
 import com.ai.phoneagent.core.config.AgentConfiguration
 import com.ai.phoneagent.core.executor.ActionExecutor
@@ -63,6 +64,7 @@ internal class AndroidScreenDriver(
     private val executor = ActionExecutor(context, service, config)
     private var firstDispatch = true
     private var lastFrameAt = 0L
+    private var refreshPicker: AlarmPicker? = null
 
     private fun size(): Pair<Int, Int> = if (mode == ScreenMode.VIRTUAL) {
         VirtualDisplayController.getContentSizeBestEffort()
@@ -108,7 +110,8 @@ internal class AndroidScreenDriver(
         height: Int,
     ): ScreenSnapshot? = root?.let {
         buildScreenSnapshot(it, screenId(mode == ScreenMode.VIRTUAL, sequence), null, target.packageName,
-            width, height, null, null, config.sensitiveKeywords, bindActions = true)
+            width, height, null, null, config.sensitiveKeywords, bindActions = true,
+            refreshPicker = refreshPicker).also { snapshot -> refreshPicker = snapshot.alarmPicker }
     }
 
     override suspend fun observe(forceImage: Boolean): ScreenObservation = observeTarget(forceImage, null)
@@ -199,7 +202,9 @@ internal class AndroidScreenDriver(
         }
         if (!canDispatch()) return DispatchResult.STALE
         val startedAt = SystemClock.elapsedRealtime()
-        val plan = action.swipe
+        val plan = if (name == "adjust_time") {
+            bound?.snapshot?.alarmPicker?.input(action.fields["part"], action.fields["direction"])?.drag
+        } else action.swipe
         var receipt: ScrollReceipt? = null
         suspend fun send(): DispatchResult = executor.execute(action, bound, displayId) guard@{
             if (!canDispatch()) return@guard false

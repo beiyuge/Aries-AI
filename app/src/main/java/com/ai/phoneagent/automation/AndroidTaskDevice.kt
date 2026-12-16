@@ -6,6 +6,7 @@ import com.ai.phoneagent.PhoneAgentAccessibilityService
 import com.ai.phoneagent.ShizukuBridge
 import com.ai.phoneagent.core.automation.AndroidScreenDriver
 import com.ai.phoneagent.core.automation.DeviceAction
+import com.ai.phoneagent.core.automation.alarm.PickerInfo
 import com.ai.phoneagent.core.automation.ListInfo
 import com.ai.phoneagent.core.automation.ListPlan
 import com.ai.phoneagent.core.automation.DispatchResult
@@ -68,7 +69,7 @@ internal class AndroidTaskDevice(
             context, service, spec.config.copy(screenMode = mode), ScreenshotManager(guard),
             overlay, spec.runId, started, {},
         )
-        apps.initializeCache(context)
+        if (spec.reviewedAlarm == null) apps.initializeCache(context)
         prepared = driver.prepare()
         return prepared
     }
@@ -106,6 +107,7 @@ internal class AndroidTaskDevice(
                 put("width", o.width)
                 put("height", o.height)
                 if (!host && !sensitive && o.target != null && screen != null) {
+                    screen.alarmPicker?.let { put("picker", Json.encodeToJsonElement(PickerInfo.serializer(), it.info)) }
                     put("lists", buildJsonArray {
                         for (region in screen.scrollRegions) {
                             add(Json.encodeToJsonElement(ListInfo.serializer(), region.info(o.width, o.height)))
@@ -132,6 +134,21 @@ internal class AndroidTaskDevice(
         val list = a["list"]?.let { Json.decodeFromJsonElement(ListPlan.serializer(), it) }
         if ((name == "scroll") != (list != null) || list != null && (!list.valid() || fields.isNotEmpty())) {
             return dispatchEvent("INVALID_ARGUMENT")
+        }
+        val reviewed = spec.reviewedAlarm
+        val goal = reviewed?.goal ?: spec.clockGoal
+        val clockInput = name == "adjust_time" || name == "save_alarm"
+        if (clockInput && goal != null && (goal.packageName != current?.target?.packageName || !goal.validNow())) {
+            return dispatchEvent("DENIED")
+        }
+        if (reviewed != null && (!clockInput || reviewed.key != fields["key"] || !reviewed.validNow())) {
+            return dispatchEvent("DENIED")
+        }
+        if (name == "save_alarm") {
+            val picker = current?.snapshot?.alarmPicker?.info ?: return dispatchEvent("STALE")
+            if ((reviewed?.matches(picker) ?: goal?.matches(picker)) != true || fields["key"] != picker.key) {
+                return dispatchEvent("DENIED")
+            }
         }
         val action = DeviceAction(name, fields, swipe, point, list)
         if (!prepared || !connected() || isStopping()) return dispatchEvent("DENIED")
@@ -163,7 +180,10 @@ internal class AndroidTaskDevice(
             fresh
         }
         val job = currentCoroutineContext()
-        val dispatched = driver.execute(action, observation) { job.ensureActive(); !isStopping() && connected() }
+        val dispatched = driver.execute(action, observation) {
+            job.ensureActive()
+            !isStopping() && connected() && (!clockInput || (reviewed?.validNow() ?: goal?.validNow() ?: true))
+        }
         return dispatchEvent(when (dispatched) {
             DispatchResult.UNKNOWN -> "OUTCOME_UNKNOWN"
             DispatchResult.REFUSED -> "DENIED"

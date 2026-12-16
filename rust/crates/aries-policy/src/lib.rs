@@ -358,6 +358,25 @@ pub fn action(a: &Action, obs: &Observation, level: Level, visited: bool) -> Dec
     {
         return Decision::Allow;
     }
+    if a.name == "save_alarm" {
+        let Some(time) = obs
+            .picker
+            .as_ref()
+            .filter(|p| p.adding && p.can_save_once && p.key == a.field("key"))
+            .and_then(|p| p.selected())
+        else {
+            return Decision::Deny("无法核对闹钟保存目标");
+        };
+        return Decision::Confirm(format!("允许在 {pkg} 保存 {time} 的单次闹钟？"));
+    }
+    if a.name == "set_time" {
+        let Some(time) = aries_core::clock::Time::parse(a) else {
+            return Decision::Deny("闹钟时间无效");
+        };
+        return Decision::Confirm(format!(
+            "允许在 {pkg} 中把闹钟滚轮调到 {time}？本次仅调整时间，保存需另行确认。"
+        ));
+    }
     let operation = match a.name.as_str() {
         "type" => "输入文字",
         "longpress" => "长按",

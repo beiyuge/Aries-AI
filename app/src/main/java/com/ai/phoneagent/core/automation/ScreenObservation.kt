@@ -52,6 +52,20 @@ internal data class ScreenObservation(
     }
 
     fun matchesTree(fresh: ScreenSnapshot?, action: DeviceAction): Boolean {
+        if (action.name == "adjust_time" || action.name == "save_alarm") {
+            val original = snapshot?.alarmPicker ?: return false
+            val candidate = fresh?.alarmPicker ?: return false
+            if (fresh.protectedContent || snapshot.protectedContent || original.info != candidate.info ||
+                action.fields["key"] != original.info.key) return false
+            return if (action.name == "save_alarm") {
+                original.saveOnce != null && original.saveOnce == candidate.saveOnce
+            } else {
+                val part = action.fields["part"]
+                val direction = action.fields["direction"]
+                val input = original.input(part, direction) ?: return false
+                input == candidate.input(part, direction)
+            }
+        }
         action.list?.let { plan ->
             if (!canBindScroll(action) || fresh == null || fresh.protectedContent) return false
             val bound = snapshot?.scrollRegion(plan) ?: return false
@@ -80,6 +94,7 @@ internal data class ScreenObservation(
         if (target == null || target != fresh.target || width != fresh.width || height != fresh.height ||
             snapshot?.protectedContent == true || !matchesTree(fresh.snapshot, action)
         ) return false
+        if (action.name == "adjust_time" || action.name == "save_alarm") return true
         if (canBindScroll(action)) return fresh.canBindScroll(action)
         if (bindingKey != fresh.bindingKey) return false
         return (hasActionAnchor(action) && fresh.hasActionAnchor(action)) || image == fresh.image

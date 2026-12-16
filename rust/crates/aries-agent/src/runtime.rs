@@ -108,6 +108,11 @@ fn progress(effect: &Effect, trigger: Trigger, session: &Session) -> &'static st
         Effect::Request { .. } => "model",
         Effect::Prepare { background: true } => "background",
         Effect::Prepare { background: false } => "foreground",
+        Effect::Observe { .. } | Effect::Wait { .. } if session.agent.edit.is_some() => {
+            "clock_verify"
+        }
+        Effect::Dispatch { action, .. } if action.name == "adjust_time" => "clock_adjust",
+        Effect::Dispatch { action, .. } if action.name == "save_alarm" => "clock_save",
         Effect::Observe { .. } | Effect::Wait { .. } if session.agent.navigation.is_some() => {
             "list_verify"
         }
@@ -195,6 +200,12 @@ struct Session {
 
 impl Session {
     fn startup(&self, delay_ms: u64) -> Effect {
+        // A reviewed handoff must never ask for routing or prepare another display.
+        if self.agent.config.reviewed_alarm.is_some()
+            && self.route.as_ref().is_none_or(|r| r.background)
+        {
+            return done(Terminal::Stop, "无法在其他屏幕继续系统闹钟请求");
+        }
         let Some(route) = &self.route else {
             return Effect::Request {
                 messages: route::messages(&self.agent.config.goal, self.available, self.correction),

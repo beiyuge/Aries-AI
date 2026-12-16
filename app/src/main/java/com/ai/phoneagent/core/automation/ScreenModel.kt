@@ -18,6 +18,8 @@
 package com.ai.phoneagent.core.automation
 
 import android.graphics.Rect
+import com.ai.phoneagent.core.automation.alarm.AlarmPicker
+import com.ai.phoneagent.core.automation.alarm.AlarmPickerReader
 import android.os.Build
 import android.view.accessibility.AccessibilityNodeInfo
 import java.security.MessageDigest
@@ -67,6 +69,7 @@ data class ScreenSnapshot(
     /** Includes every control, state and text except ticks of passive clock labels. */
     val actionIdentity: String? = treeIdentity,
     val scrollRegions: List<ScrollRegion> = emptyList(),
+    val alarmPicker: AlarmPicker? = null,
 ) {
     fun element(id: Int): ScreenElement? =
             elements.getOrNull(id - 1)?.takeIf { it.id == id } ?: elements.firstOrNull { it.id == id }
@@ -95,8 +98,9 @@ fun buildScreenSnapshot(
     sensitiveWords: List<String>,
     charBudget: Int = ScreenTextCaps.CHAR_BUDGET,
     bindActions: Boolean = false,
+    refreshPicker: AlarmPicker? = null,
 ): ScreenSnapshot {
-    val walker = TreeWalker(sensitiveWords, bindActions, Rect(0, 0, screenWidth, screenHeight))
+    val walker = TreeWalker(sensitiveWords, bindActions, Rect(0, 0, screenWidth, screenHeight), refreshPicker)
     walker.collect(root)
     val items = walker.items.sortedWith(compareBy({ it.bounds?.top ?: 0 }, { it.bounds?.left ?: 0 }, { -(it.bounds?.height() ?: 0) }))
     val protected = walker.protectedContent
@@ -112,7 +116,7 @@ fun buildScreenSnapshot(
     val poorTree = items.size <= 4 || items.any { it.password }
     return ScreenSnapshot(screenId, appLabel, text, visible, keys, poorTree, hidden,
         protectedContent = protected, treeIdentity = identity, actionIdentity = actions,
-        scrollRegions = walker.scrollRegions)
+        scrollRegions = walker.scrollRegions, alarmPicker = if (protected) null else walker.picker?.read())
 }
 
 private val clockWithSeconds = Regex("""(?:[01]?\d|2[0-3])[:：][0-5]\d[:：][0-5]\d""")
@@ -140,9 +144,14 @@ private fun AccessibilityNodeInfo.passiveClock(insideControl: Boolean): Boolean 
 }
 
 /** 走一遍无障碍树，折叠布局节点，保留文本/交互节点。 */
-private class TreeWalker(sensitiveWords: List<String>, bindActions: Boolean, private val display: Rect) {
+private class TreeWalker(
+    sensitiveWords: List<String>, bindActions: Boolean, private val display: Rect,
+    private val refreshPicker: AlarmPicker?,
+) {
     val items = mutableListOf<Item>()
     val scrollRegions = mutableListOf<ScrollRegion>()
+    var picker = if (bindActions) AlarmPickerReader(display) else null
+        private set
     private val path = mutableListOf<Int>()
     private val sensitive = sensitiveWords.filter(String::isNotBlank)
     private val digest = if (bindActions) MessageDigest.getInstance("SHA-256") else null
@@ -179,6 +188,7 @@ private class TreeWalker(sensitiveWords: List<String>, bindActions: Boolean, pri
             })
         ) protectedContent = true
         val hash = digest ?: return
+        if (!protectedContent) picker?.inspect(node, bounds, path)
         fun add(value: String) {
             hash.update(value.length.toString().toByteArray())
             hash.update(':'.code.toByte())
@@ -245,11 +255,15 @@ private class TreeWalker(sensitiveWords: List<String>, bindActions: Boolean, pri
         if (depth > 24) return
         for (i in 0 until node.childCount) {
             val child = node.getChild(i) ?: continue
+            path.add(i)
+            if (picker != null && refreshPicker?.needsRefresh(child.windowId, path) == true && !child.refresh()) {
+                // A removed virtual child cannot be used to authorize or verify an alarm.
+                picker = null
+            }
             val bounds = Rect()
             child.getBoundsInScreen(bounds)
             val text = nodeText(child)
             val interactive = insideControl || child.interactive()
-            path.add(i)
             inspect(child, bounds, text, interactive)
             if (child.isPassword || child.isClickable || child.isFocusable || child.isEditable || child.isLongClickable || text.isNotBlank()) {
                 items += Item(

@@ -3,6 +3,8 @@ package com.ai.phoneagent.automation
 import androidx.annotation.Keep
 import com.ai.phoneagent.core.config.AgentConfiguration
 import com.ai.phoneagent.core.automation.ScreenMode
+import com.ai.phoneagent.core.automation.alarm.ClockGoal
+import com.ai.phoneagent.core.automation.alarm.ReviewedAlarm
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -56,6 +58,8 @@ internal class RunSpec(
     val enforceDescription: Boolean,
     val mirrorToChat: Boolean,
     val background: Boolean? = null,
+    val reviewedAlarm: ReviewedAlarm? = null,
+    val clockGoal: ClockGoal? = null,
 ) {
     val config = if (level == AutomationLevel.FULL) {
         config.copy(sensitiveKeywords = AgentConfiguration.credentials)
@@ -64,6 +68,16 @@ internal class RunSpec(
     fun configJson() = buildJsonObject {
         put("runId", runId)
         put("goal", goal)
+        (reviewedAlarm?.goal ?: clockGoal)?.let { alarm ->
+            put(if (reviewedAlarm != null) "reviewedAlarm" else "clockGoal", buildJsonObject {
+                put("package", alarm.packageName)
+                reviewedAlarm?.let { put("key", it.key) }
+                put("time", buildJsonObject {
+                    put("hour", alarm.occurrence.hour)
+                    put("minute", alarm.occurrence.minute)
+                })
+            })
+        }
         background?.let { put("background", it) }
         put("backgroundAvailable", config.screenMode != ScreenMode.ACCESSIBILITY)
         put("idleTimeoutMs", config.idleTimeoutMs)
