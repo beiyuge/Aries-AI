@@ -336,11 +336,11 @@ class SettingsViewModel(
                 removeApiKey = clearApiValue,
                 useThirdParty = useThirdPartyApi,
                 useLocalModel = useLocalModel,
+                useAries = useAriesApi,
                 thirdPartyBaseUrl = apiBaseUrlText.trim(),
                 thirdPartyModel = apiModelText.trim(),
                 clearCheckResults = true,
             )
-            prefs.setUseAriesApi(useAriesApi)
         }
         updateStatusText()
     }
@@ -610,7 +610,7 @@ class SettingsViewModel(
                 useThirdPartyApi -> "third_party"
                 else -> "default"
             }
-        // 与 MainActivity 共用同一规范：密钥材料经 SHA-256 哈希化，签名不含原始 Key
+        // 密钥材料经 SHA-256 哈希化，签名不含原始 Key
         return ApiConfigSignature.compute(
             apiKey = apiKey,
             baseUrl = baseUrl.ifBlank { AutoGlmClient.DEFAULT_BASE_URL },
@@ -804,9 +804,9 @@ class SettingsViewModel(
         prefs.writeApiConfig(
             useThirdParty = useThirdPartyApi,
             useLocalModel = useLocalModel,
+            useAries = useAriesApi,
             clearCheckResults = clearCheckResults,
         )
-        prefs.setUseAriesApi(useAriesApi)
     }
 
     private fun stringRes(resId: Int, vararg args: Any): String =

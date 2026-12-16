@@ -8,6 +8,6 @@ import com.ai.phoneagent.core.automation.alarm.AlarmPrompt
 @Composable
 internal fun AutomationDialogs(prompt: AlarmPrompt?) {
     if (prompt != null) key(prompt.id) {
-        AlarmDialog(prompt.request, onConfirm = { prompt.answer(it) }, onDismiss = { prompt.dismiss() })
+        AlarmDialog(prompt)
     }
 }

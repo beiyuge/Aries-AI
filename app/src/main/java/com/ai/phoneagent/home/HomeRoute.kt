@@ -22,6 +22,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.dimensionResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -30,11 +31,14 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.navigation.NavHostController
 import com.ai.phoneagent.R
+import com.ai.phoneagent.automation.AlarmFrame
 import com.ai.phoneagent.automation.ComposerFrame
 import com.ai.phoneagent.automation.HistoryPreview
 import com.ai.phoneagent.automation.HomeCommand
 import com.ai.phoneagent.automation.HomeFrame
 import com.ai.phoneagent.automation.VoicePhase
+import com.ai.phoneagent.core.automation.alarm.AlarmPrompt
+import com.ai.phoneagent.core.automation.alarm.title
 import com.ai.phoneagent.ui.flutter.flutterPalette
 import com.ai.phoneagent.data.preferences.VirtualDisplayConfigRepository.AutomationSettings
 import com.ai.phoneagent.ui.home.HomeScreen
@@ -44,8 +48,10 @@ import com.ai.phoneagent.viewmodel.SettingsViewModel
 import org.koin.androidx.compose.koinViewModel
 
 @Composable
-internal fun HomeRoute(nav: NavHostController, router: HomeRouter, voice: HomeVoice, code: CodeBlockPrefs) {
-    val settings: SettingsViewModel = koinViewModel()
+internal fun HomeRoute(
+    nav: NavHostController, router: HomeRouter, voice: HomeVoice, alarm: AlarmPrompt?, code: CodeBlockPrefs,
+) {
+    var settingsAtRoot by remember { mutableStateOf(true) }
     val chat = router.chat
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     var resumed by remember { mutableStateOf(false) }
@@ -61,16 +67,16 @@ internal fun HomeRoute(nav: NavHostController, router: HomeRouter, voice: HomeVo
             voice.keyboard()
         }
     }
-    LaunchedEffect(router.showModels) {
-        if (router.showModels) {
-            settings.openModelApiPage()
-            router.showModels = false
-        }
-    }
     val book = chat.book
     val failed by chat.saveFailed.collectAsState()
     val visible = resumed && router.page == 1
-    val reading = visible && !router.pickerVisible
+    val reading = visible && !router.pickerVisible && alarm == null
+    LaunchedEffect(alarm) {
+        if (alarm != null) {
+            router.pickerVisible = false
+            voice.keyboard()
+        }
+    }
     SideEffect { chat.homeVisible(reading && book != null) }
     if (book == null) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -82,7 +88,8 @@ internal fun HomeRoute(nav: NavHostController, router: HomeRouter, voice: HomeVo
     Column(Modifier.fillMaxSize()) {
         Box(Modifier.weight(1f)) {
             HomeScreen(
-                gesturesEnabled = !voice.active && !router.pickerVisible,
+                gesturesEnabled = !voice.active && !router.pickerVisible && alarm == null,
+                composerModal = alarm != null,
                 empty = book.active.messages.isEmpty(),
                 selectedPage = router.page,
                 onPageSelected = {
@@ -95,9 +102,18 @@ internal fun HomeRoute(nav: NavHostController, router: HomeRouter, voice: HomeVo
                 },
                 historyContent = { HistoryTab(router, book, resumed && router.page == 0) },
                 transcriptPaneContent = { top, bottom -> HomeTranscript(router, reading, code, top, bottom) },
-                inputBarContent = { Composer(router, voice, book, visible) },
-                settingsAtRoot = settings.currentPage == SettingsViewModel.SettingsPage.Home,
+                inputBarContent = { Composer(router, voice, book, visible, alarm) },
+                settingsAtRoot = settingsAtRoot,
                 settingsContent = { active ->
+                    val settings: SettingsViewModel = koinViewModel()
+                    val root = settings.currentPage == SettingsViewModel.SettingsPage.Home
+                    SideEffect { settingsAtRoot = root }
+                    LaunchedEffect(router.showModels) {
+                        if (router.showModels) {
+                            settings.openModelApiPage()
+                            router.showModels = false
+                        }
+                    }
                     SettingsRoute(navController = nav, viewModel = settings, isActive = active,
                         onExitToChat = { router.page = 1 }, embedded = true)
                 },
@@ -143,7 +159,9 @@ private fun HistoryTab(router: HomeRouter, book: ConversationBook, visible: Bool
 }
 
 @Composable
-private fun Composer(router: HomeRouter, voice: HomeVoice, book: ConversationBook, visible: Boolean) {
+private fun Composer(
+    router: HomeRouter, voice: HomeVoice, book: ConversationBook, visible: Boolean, alarm: AlarmPrompt?,
+) {
     val chat = router.chat
     val files by chat.attachments.attachments.collectAsState()
     val profile by chat.profile.collectAsState()
@@ -161,10 +179,24 @@ private fun Composer(router: HomeRouter, voice: HomeVoice, book: ConversationBoo
         editable = profile != null && options != null && !running && !chat.generating && !chat.importing && !voice.active,
         reasoning = options?.reasoningEffort,
     )
-    val frame = HomeFrame(0, flutterPalette(), book.activeId, visible, composer = input)
+    val review = alarm?.review
+    val editor = if (alarm != null && review != null) AlarmFrame(
+        alarm.id, stringResource(alarm.request.title), review.input,
+        review.description(LocalContext.current), review.invalid, review.valid,
+    ) else null
+    val frame = HomeFrame(0, flutterPalette(), book.activeId, visible, composer = input, alarm = editor)
     HomeSurface(frame) { command, token, value ->
-        if (router.page != 1 || chat.book?.activeId != frame.activeId) return@HomeSurface false
-        router.composeAction(voice, input, options, command, token, value)
+        if (router.page != 1 || chat.book?.activeId != frame.activeId ||
+            alarm !== router.automation.prompt) return@HomeSurface false
+        if (alarm != null && review != null) {
+            if (token != alarm.id) return@HomeSurface false
+            when (command) {
+                HomeCommand.ALARM_TIME -> alarm.edit(value)
+                HomeCommand.CONFIRM_ALARM -> alarm.confirm(review, value)
+                HomeCommand.DISMISS_ALARM -> alarm.dismiss()
+                else -> false
+            }
+        } else router.composeAction(voice, input, options, command, token, value)
     }
 }
 
@@ -220,7 +252,7 @@ private suspend fun HomeRouter.composeAction(
 private fun HomeSurface(frame: HomeFrame, action: suspend (HomeCommand, Long, String) -> Boolean) {
     var host by remember { mutableStateOf<HomeFlutterFragment?>(null) }
     val height = host?.composerHeight ?: 0.0
-    val modifier = if (frame.composer?.empty != false) Modifier.fillMaxSize()
+    val modifier = if (frame.alarm != null || frame.composer?.empty != false) Modifier.fillMaxSize()
     else Modifier.fillMaxWidth().height(if (height > 0) height.dp else dimensionResource(R.dimen.m3t_home_bottom_fade_height))
     Box(modifier, contentAlignment = Alignment.Center) {
         if (host?.rendered == null) CircularProgressIndicator()

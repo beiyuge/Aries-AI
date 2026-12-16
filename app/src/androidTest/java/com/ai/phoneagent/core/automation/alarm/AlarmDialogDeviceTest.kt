@@ -4,6 +4,7 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.provider.AlarmClock
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -39,17 +40,16 @@ class AlarmDialogDeviceTest {
             context.checkSelfPermission("com.android.alarm.permission.SET_ALARM"),
         )
         val request = checkNotNull(AlarmRequest.parse("定个闹钟"))
+        val prompt = AlarmPrompt(request)
         val captured = mutableListOf<Intent>()
         var result: AlarmHandoff? = null
         compose.setContent {
             AriesMaterialTheme {
-                AlarmDialog(
-                    request,
-                    onConfirm = { time ->
-                        result = sendAlarm(request, time, LocalDateTime.now(), context) { captured += it }
-                    },
-                    onDismiss = { error("Unexpected dismissal") },
-                )
+                AlarmDialog(prompt)
+                LaunchedEffect(prompt) {
+                    val time = checkNotNull(prompt.await())
+                    result = sendAlarm(request, time, LocalDateTime.now(), context) { captured += it }
+                }
             }
         }
         compose.onNodeWithText(context.getString(R.string.alarm_ask_time)).assertIsDisplayed()
@@ -81,10 +81,12 @@ class AlarmDialogDeviceTest {
     @Test
     fun cancellingAPrefilledAlarmDoesNotDispatch() {
         val request = checkNotNull(AlarmRequest.parse("帮我定个晚上七点半的闹钟"))
+        val prompt = AlarmPrompt(request)
         var dismissed = false
         compose.setContent {
             AriesMaterialTheme {
-                AlarmDialog(request, onConfirm = { error("Unexpected dispatch") }, onDismiss = { dismissed = true })
+                AlarmDialog(prompt)
+                LaunchedEffect(prompt) { dismissed = prompt.await() == null }
             }
         }
         compose.onNodeWithText("19:30", substring = true).assertIsDisplayed()

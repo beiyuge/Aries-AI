@@ -136,7 +136,103 @@ Future<void> tap(WidgetTester t, Finder finder) async {
 Finder get field => find.byKey(const ValueKey('draft'));
 Finder get voice => find.byKey(const ValueKey('voice-capsule'));
 
+HomeFrame alarm({
+  int revision = 1,
+  int token = 91,
+  String input = '10:00',
+  bool valid = true,
+  bool visible = true,
+  bool empty = true,
+}) =>
+    composer(revision: revision, empty: empty, visible: visible, draft: '原草稿')
+      ..alarm = AlarmFrame(
+        token: token,
+        title: '确认闹钟时间',
+        input: input,
+        description: valid ? '12月17日 $input 响铃，仅一次。' : '请填写有效时间。',
+        invalid: !valid && input.length >= 3,
+        valid: valid,
+      );
+
 void main() {
+  testWidgets(
+    'the alarm waits for a matching Android preview and confirms only once',
+    (t) async {
+      final host = FakeHome(alarm());
+      await show(t, host);
+      final time = find.byKey(const ValueKey('alarm-input'));
+      final submit = find.widgetWithText(FilledButton, HomeCopy.alarmConfirm);
+      expect(find.textContaining('12月17日 10:00'), findsOneWidget);
+      await t.enterText(time, '2367');
+      await t.pump();
+      expect(host.events.single, (1, HomeCommand.alarmTime, 91, '2367'));
+      expect(t.widget<FilledButton>(submit).onPressed, isNull);
+      expect(find.textContaining('12月17日'), findsNothing);
+      await t.enterText(time, '0815');
+      await update(t, host, alarm(revision: 2, input: '2367', valid: false));
+      expect(t.widget<TextField>(time).controller!.text, '0815');
+      expect(t.widget<FilledButton>(submit).onPressed, isNull);
+      await update(t, host, alarm(revision: 3, input: '0815'));
+      expect(t.widget<FilledButton>(submit).onPressed, isNotNull);
+      final reply = Completer<bool>();
+      host.pending = reply.future;
+      await t.tap(submit);
+      await t.tap(submit);
+      await t.pump();
+      expect(
+        host.events.where((e) => e.$2 == HomeCommand.confirmAlarm).single,
+        (3, HomeCommand.confirmAlarm, 91, '0815'),
+      );
+      reply.complete(true);
+      await update(t, host, composer(revision: 4, draft: '原草稿'));
+      expect(find.text('原草稿'), findsOneWidget);
+      expect(time, findsNothing);
+    },
+  );
+
+  testWidgets(
+    'empty and replacement alarms never reuse time or interact with the draft',
+    (t) async {
+      final host = FakeHome(alarm(input: '', valid: false));
+      await show(t, host, width: 320, height: 338, scale: 1.35);
+      final time = find.byKey(const ValueKey('alarm-input'));
+      final submit = find.widgetWithText(FilledButton, HomeCopy.alarmConfirm);
+      expect(t.widget<FilledButton>(submit).onPressed, isNull);
+      await t.enterText(time, '0915');
+      await t.pump();
+      await update(
+        t,
+        host,
+        alarm(revision: 2, token: 92, input: '11:00', empty: false),
+      );
+      expect(t.widget<TextField>(time).controller!.text, '11:00');
+      await tap(t, find.widgetWithText(TextButton, HomeCopy.cancel));
+      expect(host.events.last, (2, HomeCommand.dismissAlarm, 92, '11:00'));
+      expect(host.events.map((e) => e.$2), [
+        HomeCommand.alarmTime,
+        HomeCommand.dismissAlarm,
+      ]);
+      expect(t.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'a rejected alarm must be reviewed again and cannot replay in background',
+    (t) async {
+      final host = FakeHome(alarm());
+      await show(t, host);
+      host.pending = Future.value(false);
+      host.frame = alarm(revision: 2, valid: false);
+      final submit = find.widgetWithText(FilledButton, HomeCopy.alarmConfirm);
+      await tap(t, submit);
+      expect(find.text('请填写有效时间。'), findsOneWidget);
+      expect(t.widget<FilledButton>(submit).onPressed, isNull);
+      await update(t, host, alarm(revision: 3, visible: false));
+      expect(t.widget<FilledButton>(submit).onPressed, isNull);
+      expect(host.events.length, 1);
+    },
+  );
+
   testWidgets(
     'suggestions fill the draft without sending and preserve Chinese input through a palette change',
     (t) async {

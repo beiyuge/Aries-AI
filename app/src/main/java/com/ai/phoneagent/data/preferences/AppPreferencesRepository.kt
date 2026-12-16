@@ -185,12 +185,14 @@ class AppPreferencesRepository(
             prefs.readSecret(Keys.autoglmApiKey)
         }
 
-    /** Non-secret provider selection from one DataStore revision. */
+    /** Resolve old, conflicting flags before the settings UI is ever opened. */
     internal val chatProfileFlow: Flow<ChatProfile> = readyPrefsFlow.map { prefs ->
+        val unlocked = prefs[Keys.ariesApiSectionUnlocked] == true
+        val aries = unlocked && prefs[Keys.useAriesApi] == true
+        val local = unlocked && !aries && prefs[Keys.apiUseLocalModel] == true
         ChatProfile(
-            local = prefs[Keys.apiUseLocalModel] ?: false,
-            aries = prefs[Keys.useAriesApi] ?: false,
-            thirdParty = prefs[Keys.apiUseThirdParty] ?: false,
+            local = local, aries = aries,
+            thirdParty = !aries && !local && prefs[Keys.apiUseThirdParty] == true,
             endpoint = prefs[Keys.apiThirdPartyBaseUrl].orEmpty(),
             model = prefs[Keys.apiThirdPartyModel].orEmpty(),
             selected = prefs[Keys.ariesSelectedModel].orEmpty(),
@@ -771,6 +773,7 @@ class AppPreferencesRepository(
         lastCheckTime: Long? = null,
         lastCheckSig: String? = null,
         clearCheckResults: Boolean = false,
+        useAries: Boolean? = null,
     ): Boolean {
         var secretsOk = true
         // 敏感字段（apiKey / lastCheckKey / lastCheckSig）写入独立 secrets DataStore；
@@ -792,6 +795,7 @@ class AppPreferencesRepository(
         editPrefs { prefs ->
             useThirdParty?.let { prefs[Keys.apiUseThirdParty] = it }
             useLocalModel?.let { prefs[Keys.apiUseLocalModel] = it }
+            useAries?.let { prefs[Keys.useAriesApi] = it }
             thirdPartyBaseUrl?.let { prefs[Keys.apiThirdPartyBaseUrl] = it }
             thirdPartyModel?.let { prefs[Keys.apiThirdPartyModel] = it }
             if (clearCheckResults) {

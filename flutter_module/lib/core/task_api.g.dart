@@ -159,6 +159,9 @@ enum HomeCommand {
   record,
   release,
   cancel,
+  alarmTime,
+  confirmAlarm,
+  dismissAlarm,
 }
 
 enum VoicePhase {
@@ -664,6 +667,73 @@ class ComposerFrame {
   int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
 }
 
+/// A confirmation is scoped to one Android alarm request. Android resolves
+/// calendar dates and rechecks the exact displayed time before dispatch.
+class AlarmFrame {
+  AlarmFrame({
+    required this.token,
+    required this.title,
+    required this.input,
+    required this.description,
+    required this.invalid,
+    required this.valid,
+  });
+
+  int token;
+
+  String title;
+
+  String input;
+
+  String description;
+
+  bool invalid;
+
+  bool valid;
+
+  List<Object?> _toList() {
+    return <Object?>[
+      token,
+      title,
+      input,
+      description,
+      invalid,
+      valid,
+    ];
+  }
+
+  Object encode() {
+    return _toList();  }
+
+  static AlarmFrame decode(Object result) {
+    result as List<Object?>;
+    return AlarmFrame(
+      token: result[0]! as int,
+      title: result[1]! as String,
+      input: result[2]! as String,
+      description: result[3]! as String,
+      invalid: result[4]! as bool,
+      valid: result[5]! as bool,
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! AlarmFrame || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(token, other.token) && _deepEquals(title, other.title) && _deepEquals(input, other.input) && _deepEquals(description, other.description) && _deepEquals(invalid, other.invalid) && _deepEquals(valid, other.valid);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+}
+
 class HomeFrame {
   HomeFrame({
     required this.revision,
@@ -672,6 +742,7 @@ class HomeFrame {
     required this.visible,
     this.history,
     this.composer,
+    this.alarm,
   });
 
   int revision;
@@ -686,6 +757,8 @@ class HomeFrame {
 
   ComposerFrame? composer;
 
+  AlarmFrame? alarm;
+
   List<Object?> _toList() {
     return <Object?>[
       revision,
@@ -694,6 +767,7 @@ class HomeFrame {
       visible,
       history,
       composer,
+      alarm,
     ];
   }
 
@@ -709,6 +783,7 @@ class HomeFrame {
       visible: result[3]! as bool,
       history: (result[4] as List<Object?>?)?.cast<HistoryPreview>(),
       composer: result[5] as ComposerFrame?,
+      alarm: result[6] as AlarmFrame?,
     );
   }
 
@@ -721,7 +796,7 @@ class HomeFrame {
     if (identical(this, other)) {
       return true;
     }
-    return _deepEquals(revision, other.revision) && _deepEquals(palette, other.palette) && _deepEquals(activeId, other.activeId) && _deepEquals(visible, other.visible) && _deepEquals(history, other.history) && _deepEquals(composer, other.composer);
+    return _deepEquals(revision, other.revision) && _deepEquals(palette, other.palette) && _deepEquals(activeId, other.activeId) && _deepEquals(visible, other.visible) && _deepEquals(history, other.history) && _deepEquals(composer, other.composer) && _deepEquals(alarm, other.alarm);
   }
 
   @override
@@ -770,8 +845,11 @@ class _PigeonCodec extends StandardMessageCodec {
     }    else if (value is ComposerFrame) {
       buffer.putUint8(139);
       writeValue(buffer, value.encode());
-    }    else if (value is HomeFrame) {
+    }    else if (value is AlarmFrame) {
       buffer.putUint8(140);
+      writeValue(buffer, value.encode());
+    }    else if (value is HomeFrame) {
+      buffer.putUint8(141);
       writeValue(buffer, value.encode());
     } else {
       super.writeValue(buffer, value);
@@ -809,6 +887,8 @@ class _PigeonCodec extends StandardMessageCodec {
       case 139:
         return ComposerFrame.decode(readValue(buffer)!);
       case 140:
+        return AlarmFrame.decode(readValue(buffer)!);
+      case 141:
         return HomeFrame.decode(readValue(buffer)!);
       default:
         return super.readValueOfType(type, buffer);

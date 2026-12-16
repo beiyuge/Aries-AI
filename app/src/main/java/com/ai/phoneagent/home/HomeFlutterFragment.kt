@@ -79,7 +79,8 @@ class HomeFlutterFragment : AriesFlutterFragment(), HomeHost {
         val perform = handler
         val current = frame
         val gestureEnd = command == HomeCommand.RELEASE || command == HomeCommand.CANCEL
-        val edit = command == HomeCommand.INPUT && current?.composer?.version == token
+        val edit = (command == HomeCommand.INPUT && current?.composer?.version == token) ||
+            (command == HomeCommand.ALARM_TIME && current?.alarm?.token == token)
         if (perform == null || current == null || !isResumed || !current.visible ||
             (!gestureEnd && !edit && (submitting || revision != current.revision || rendered?.revision != revision))) {
             return callback(Result.success(false))

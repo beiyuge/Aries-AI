@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import '../../core/task_api.g.dart';
 import '../../design_system/aries_theme.dart';
+import 'alarm.dart';
 import 'composer.dart';
 import 'history.dart';
 import 'home_copy.dart';
@@ -54,7 +55,9 @@ class _AriesHomeState extends State<AriesHome> implements HomeListener {
   @override
   void changed(HomeFrame next) {
     if (!mounted || next.revision < (frame?.revision ?? 0)) return;
-    if (!next.visible || frame?.activeId != next.activeId) {
+    if (!next.visible ||
+        frame?.activeId != next.activeId ||
+        frame?.alarm?.token != next.alarm?.token) {
       FocusManager.instance.primaryFocus?.unfocus();
     }
     setState(() {
@@ -100,7 +103,8 @@ class _AriesHomeState extends State<AriesHome> implements HomeListener {
       if (!ok &&
           mounted &&
           identical(frame, origin) &&
-          command != HomeCommand.input) {
+          command != HomeCommand.input &&
+          command != HomeCommand.alarmTime) {
         await connect();
       }
       return ok;
@@ -115,12 +119,35 @@ class _AriesHomeState extends State<AriesHome> implements HomeListener {
         send(current, c, token, value);
     final input = current.composer;
     if (input == null) return HistoryPage(frame: current, send: submit);
-    return NotificationListener<SizeChangedLayoutNotification>(
-      onNotification: (_) {
-        reportLayout(current);
-        return false;
-      },
-      child: ComposerPage(measureKey: composer, frame: current, send: submit),
+    final alarm = current.alarm;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        ExcludeFocus(
+          excluding: alarm != null,
+          child: ExcludeSemantics(
+            excluding: alarm != null,
+            child: NotificationListener<SizeChangedLayoutNotification>(
+              onNotification: (_) {
+                reportLayout(current);
+                return false;
+              },
+              child: ComposerPage(
+                measureKey: composer,
+                frame: current,
+                send: submit,
+              ),
+            ),
+          ),
+        ),
+        if (alarm != null)
+          AlarmEditor(
+            key: ValueKey(alarm.token),
+            frame: alarm,
+            send: submit,
+            visible: current.visible,
+          ),
+      ],
     );
   }
 

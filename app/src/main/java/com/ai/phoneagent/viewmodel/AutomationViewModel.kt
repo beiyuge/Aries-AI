@@ -32,8 +32,7 @@ import com.ai.phoneagent.core.automation.alarm.ClockGoal
 import com.ai.phoneagent.core.config.AgentConfiguration
 import com.ai.phoneagent.core.automation.ReasoningEffort
 import com.ai.phoneagent.data.preferences.AppPreferencesRepository
-import com.ai.phoneagent.net.AriesApiClient
-import com.ai.phoneagent.net.AutoGlmClient
+import com.ai.phoneagent.net.remoteEndpoint
 import com.ai.phoneagent.net.ChatModelResolver
 import com.ai.phoneagent.net.ModelScopeModelDownloader
 import com.ai.phoneagent.data.preferences.VirtualDisplayConfigRepository.AutomationSettings
@@ -169,12 +168,18 @@ class AutomationViewModel(
             is ExecutionPlan.Screen -> {
                 // Resolve the provider off the main thread and freeze the settings for this run.
                 val spec = withContext(Dispatchers.IO) {
-                    val local = isLocalModelEnabled()
-                    RunSpec(runId, goal, plan.config, level, if (local) "" else getApiKey(),
-                        resolveApiBaseUrl(), resolveAutomationModel(local), local,
+                    val profile = appPrefsRepository.chatProfileFlow.first()
+                    val key = when {
+                        profile.local -> ""
+                        profile.aries -> appPrefsRepository.getActiveAriesApiKey()
+                        else -> appPrefsRepository.getApiKey().ifBlank { appPrefsRepository.getAutoglmApiKey() }
+                    }
+                    if (appPrefsRepository.chatProfileFlow.first() != profile) return@withContext null
+                    val model = ChatModelResolver.automation(profile.local, profile.aries, profile.thirdParty, profile.model)
+                    RunSpec(runId, goal, plan.config, level, key, profile.remoteEndpoint(), model, profile.local,
                         args.background, clockGoal = ClockGoal.from(appContext, plan.editor),
-                        reasoningEffort = if (local) ReasoningEffort.DEFAULT else ReasoningEffort.from(settings.reasoningEffort))
-                }
+                        reasoningEffort = if (profile.local) ReasoningEffort.DEFAULT else ReasoningEffort.from(settings.reasoningEffort))
+                } ?: return toast(R.string.home_profile_changed)
                 if (plan.editor?.verifyList == true && spec.clockGoal == null) {
                     return toast(R.string.alarm_clock_unresolved)
                 }
@@ -349,40 +354,5 @@ class AutomationViewModel(
         if (setServicesResult == null || setServicesResult.exitCode != 0) return false
         if (enableServiceResult == null || enableServiceResult.exitCode != 0) return false
         return DeviceCapabilities.read(appContext).accessibilityEnabled
-    }
-
-    private fun getApiKey(): String {
-        if (appPrefsRepository.getUseAriesApiBlocking()) {
-            return appPrefsRepository.getActiveAriesApiKeyBlocking()
-        }
-        val key = appPrefsRepository.getApiKeyBlocking()
-        if (key.isNotBlank()) return key
-        return appPrefsRepository.getAutoglmApiKeyBlocking()
-    }
-
-    private fun isLocalModelEnabled(): Boolean {
-        return appPrefsRepository.getApiUseLocalModelBlocking()
-    }
-
-    private fun resolveApiBaseUrl(): String {
-        if (appPrefsRepository.getUseAriesApiBlocking()) {
-            return AriesApiClient.ARIES_API_V1_BASE_URL
-        }
-        val useThirdParty = appPrefsRepository.getApiUseThirdPartyBlocking()
-        val useLocalModel = appPrefsRepository.getApiUseLocalModelBlocking()
-        if (useLocalModel) return AutoGlmClient.DEFAULT_BASE_URL
-        if (!useThirdParty) return AutoGlmClient.DEFAULT_BASE_URL
-        val rawUrl = appPrefsRepository.getApiThirdPartyBaseUrlBlocking().trim()
-        return rawUrl.ifBlank { AutoGlmClient.DEFAULT_BASE_URL }
-    }
-
-    private fun resolveAutomationModel(local: Boolean): String {
-        val thirdParty = appPrefsRepository.getApiUseThirdPartyBlocking()
-        return ChatModelResolver.automation(
-            local = local,
-            aries = appPrefsRepository.getUseAriesApiBlocking(),
-            thirdParty = thirdParty,
-            custom = if (thirdParty) appPrefsRepository.getApiThirdPartyModelBlocking() else "",
-        )
     }
 }

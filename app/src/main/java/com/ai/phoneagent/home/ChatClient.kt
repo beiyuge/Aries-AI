@@ -8,7 +8,7 @@ import com.ai.phoneagent.data.local.StoredMessageRecord
 import com.ai.phoneagent.data.model.ChatContent
 import com.ai.phoneagent.data.preferences.AppPreferencesRepository
 import com.ai.phoneagent.data.preferences.ChatProfile
-import com.ai.phoneagent.net.AriesApiClient
+import com.ai.phoneagent.net.remoteEndpoint
 import com.ai.phoneagent.net.AutoGlmClient
 import com.ai.phoneagent.net.ChatModelResolver
 import com.ai.phoneagent.net.ChatRequestMessage
@@ -101,11 +101,7 @@ internal class ChatClient(
         if (key.isBlank()) throw SetupRequired(
             if (profile.aries) R.string.settings_model_api_aries_login_required else R.string.settings_api_key_missing_entry,
         )
-        val endpoint = when {
-            profile.aries -> AriesApiClient.ARIES_API_V1_BASE_URL
-            !profile.thirdParty || profile.endpoint.isBlank() -> AutoGlmClient.DEFAULT_BASE_URL
-            else -> profile.endpoint.trim().let { if ("://" in it) it else "https://$it" }
-        }
+        val endpoint = profile.remoteEndpoint()
         val url = endpoint.toHttpUrlOrNull() ?: throw SetupRequired(R.string.home_invalid_endpoint)
         val insecure = !url.isHttps && url.host !in setOf("localhost", "127.0.0.1", "0.0.0.0", "::1")
         ChatConnection(context, null, key, endpoint, model, insecure, effort)

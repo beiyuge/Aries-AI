@@ -95,6 +95,7 @@ fun HomeScreen(
     historyContent: @Composable () -> Unit,
     transcriptPaneContent: @Composable (top: Dp, bottom: Dp) -> Unit,
     inputBarContent: @Composable () -> Unit,
+    composerModal: Boolean = false,
     selectedPage: Int = 1,
     onPageSelected: (Int) -> Unit = {},
     settingsAtRoot: Boolean = true,
@@ -143,16 +144,22 @@ fun HomeScreen(
         // 外层路由请求切页：仅当 pager 未在向该页飞行（含已抵达）时才导航，防止回声。
         if (pager.settledPage != selectedPage && navigationTarget != selectedPage) navigate(selectedPage)
     }
+    // The pager keeps its neighbours composed for gestures. Only start an
+    // adjacent screen (and its ViewModel) when it is actually requested.
     var historyRequested by remember { mutableStateOf(selectedPage == 0) }
+    var settingsRequested by remember { mutableStateOf(selectedPage == 2) }
     LaunchedEffect(pager.targetPage) {
-        if (pager.targetPage == 0) historyRequested = true
+        when (pager.targetPage) {
+            0 -> historyRequested = true
+            2 -> settingsRequested = true
+        }
     }
     BackHandler(enabled = com.ai.phoneagent.navigation.homeBackAction(pager.settledPage, settingsAtRoot) == com.ai.phoneagent.navigation.HomeBackAction.HOME) {
         navigate(1)
     }
     val navRegion =
         WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + spacingSm * 2 + navHeight
-    val navVisible = pager.currentPage != 2 || settingsAtRoot
+    val navVisible = !composerModal && (pager.currentPage != 2 || settingsAtRoot)
     var bottomOverlayHeightPx by remember { mutableIntStateOf(0) }
     // 内容层 backdrop：让悬浮胶囊真正折射其下方滚动的对话内容。
     val contentBackdrop = rememberLayerBackdrop()
@@ -214,14 +221,14 @@ fun HomeScreen(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .fillMaxWidth()
-                            .padding(top = navRegion)
+                            .padding(top = if (composerModal) WindowInsets.statusBars.asPaddingValues().calculateTopPadding() else navRegion)
                             .onSizeChanged { size ->
-                                if (!empty && bottomOverlayHeightPx != size.height) bottomOverlayHeightPx = size.height
+                                if (!composerModal && !empty && bottomOverlayHeightPx != size.height) bottomOverlayHeightPx = size.height
                             },
                     ) { inputBarContent() }
                 }
                 2 -> Box(Modifier.fillMaxSize().padding(top = if (settingsAtRoot) navRegion else 0.dp)) {
-                    settingsContent(pager.currentPage == 2)
+                    if (settingsRequested || selectedPage == 2) settingsContent(pager.currentPage == 2)
                 }
             }
         }

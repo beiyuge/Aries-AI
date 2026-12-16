@@ -14,7 +14,7 @@ internal val AlarmRequest.title: Int get() =
 /** One preview for the in-app dialog and the floating card. Revalidate its date on submission. */
 internal class AlarmReview(
     private val request: AlarmRequest,
-    input: String,
+    val input: String,
     now: LocalDateTime = LocalDateTime.now(),
 ) {
     private val time = parseAlarmInput(input)

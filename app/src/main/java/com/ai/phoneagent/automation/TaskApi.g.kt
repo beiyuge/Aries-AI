@@ -266,7 +266,10 @@ enum class HomeCommand(val raw: Int) {
   KEYBOARD(16),
   RECORD(17),
   RELEASE(18),
-  CANCEL(19);
+  CANCEL(19),
+  ALARM_TIME(20),
+  CONFIRM_ALARM(21),
+  DISMISS_ALARM(22);
 
   companion object {
     fun ofRaw(raw: Int): HomeCommand? {
@@ -704,6 +707,65 @@ data class ComposerFrame (
   }
 }
 
+/**
+ * A confirmation is scoped to one Android alarm request. Android resolves
+ * calendar dates and rechecks the exact displayed time before dispatch.
+ *
+ * Generated class from Pigeon that represents data sent in messages.
+ */
+data class AlarmFrame (
+  val token: Long,
+  val title: String,
+  val input: String,
+  val description: String,
+  val invalid: Boolean,
+  val valid: Boolean
+)
+ {
+  companion object {
+    fun fromList(pigeonVar_list: List<Any?>): AlarmFrame {
+      val token = pigeonVar_list[0] as Long
+      val title = pigeonVar_list[1] as String
+      val input = pigeonVar_list[2] as String
+      val description = pigeonVar_list[3] as String
+      val invalid = pigeonVar_list[4] as Boolean
+      val valid = pigeonVar_list[5] as Boolean
+      return AlarmFrame(token, title, input, description, invalid, valid)
+    }
+  }
+  fun toList(): List<Any?> {
+    return listOf(
+      token,
+      title,
+      input,
+      description,
+      invalid,
+      valid,
+    )
+  }
+  override fun equals(other: Any?): Boolean {
+    if (other == null || other.javaClass != javaClass) {
+      return false
+    }
+    if (this === other) {
+      return true
+    }
+    val other = other as AlarmFrame
+    return TaskApiPigeonUtils.deepEquals(this.token, other.token) && TaskApiPigeonUtils.deepEquals(this.title, other.title) && TaskApiPigeonUtils.deepEquals(this.input, other.input) && TaskApiPigeonUtils.deepEquals(this.description, other.description) && TaskApiPigeonUtils.deepEquals(this.invalid, other.invalid) && TaskApiPigeonUtils.deepEquals(this.valid, other.valid)
+  }
+
+  override fun hashCode(): Int {
+    var result = javaClass.hashCode()
+    result = 31 * result + TaskApiPigeonUtils.deepHash(this.token)
+    result = 31 * result + TaskApiPigeonUtils.deepHash(this.title)
+    result = 31 * result + TaskApiPigeonUtils.deepHash(this.input)
+    result = 31 * result + TaskApiPigeonUtils.deepHash(this.description)
+    result = 31 * result + TaskApiPigeonUtils.deepHash(this.invalid)
+    result = 31 * result + TaskApiPigeonUtils.deepHash(this.valid)
+    return result
+  }
+}
+
 /** Generated class from Pigeon that represents data sent in messages. */
 data class HomeFrame (
   val revision: Long,
@@ -711,7 +773,8 @@ data class HomeFrame (
   val activeId: Long,
   val visible: Boolean,
   val history: List<HistoryPreview>? = null,
-  val composer: ComposerFrame? = null
+  val composer: ComposerFrame? = null,
+  val alarm: AlarmFrame? = null
 )
  {
   companion object {
@@ -722,7 +785,8 @@ data class HomeFrame (
       val visible = pigeonVar_list[3] as Boolean
       val history = pigeonVar_list[4] as List<HistoryPreview>?
       val composer = pigeonVar_list[5] as ComposerFrame?
-      return HomeFrame(revision, palette, activeId, visible, history, composer)
+      val alarm = pigeonVar_list[6] as AlarmFrame?
+      return HomeFrame(revision, palette, activeId, visible, history, composer, alarm)
     }
   }
   fun toList(): List<Any?> {
@@ -733,6 +797,7 @@ data class HomeFrame (
       visible,
       history,
       composer,
+      alarm,
     )
   }
   override fun equals(other: Any?): Boolean {
@@ -743,7 +808,7 @@ data class HomeFrame (
       return true
     }
     val other = other as HomeFrame
-    return TaskApiPigeonUtils.deepEquals(this.revision, other.revision) && TaskApiPigeonUtils.deepEquals(this.palette, other.palette) && TaskApiPigeonUtils.deepEquals(this.activeId, other.activeId) && TaskApiPigeonUtils.deepEquals(this.visible, other.visible) && TaskApiPigeonUtils.deepEquals(this.history, other.history) && TaskApiPigeonUtils.deepEquals(this.composer, other.composer)
+    return TaskApiPigeonUtils.deepEquals(this.revision, other.revision) && TaskApiPigeonUtils.deepEquals(this.palette, other.palette) && TaskApiPigeonUtils.deepEquals(this.activeId, other.activeId) && TaskApiPigeonUtils.deepEquals(this.visible, other.visible) && TaskApiPigeonUtils.deepEquals(this.history, other.history) && TaskApiPigeonUtils.deepEquals(this.composer, other.composer) && TaskApiPigeonUtils.deepEquals(this.alarm, other.alarm)
   }
 
   override fun hashCode(): Int {
@@ -754,6 +819,7 @@ data class HomeFrame (
     result = 31 * result + TaskApiPigeonUtils.deepHash(this.visible)
     result = 31 * result + TaskApiPigeonUtils.deepHash(this.history)
     result = 31 * result + TaskApiPigeonUtils.deepHash(this.composer)
+    result = 31 * result + TaskApiPigeonUtils.deepHash(this.alarm)
     return result
   }
 }
@@ -817,6 +883,11 @@ private open class TaskApiPigeonCodec : StandardMessageCodec() {
       }
       140.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
+          AlarmFrame.fromList(it)
+        }
+      }
+      141.toByte() -> {
+        return (readValue(buffer) as? List<Any?>)?.let {
           HomeFrame.fromList(it)
         }
       }
@@ -869,8 +940,12 @@ private open class TaskApiPigeonCodec : StandardMessageCodec() {
         stream.write(139)
         writeValue(stream, value.toList())
       }
-      is HomeFrame -> {
+      is AlarmFrame -> {
         stream.write(140)
+        writeValue(stream, value.toList())
+      }
+      is HomeFrame -> {
+        stream.write(141)
         writeValue(stream, value.toList())
       }
       else -> super.writeValue(stream, value)

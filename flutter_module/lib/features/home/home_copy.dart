@@ -24,6 +24,8 @@ abstract final class HomeCopy {
   static const confirmDelete = '确认删除';
   static const cancel = '取消';
 
+  static const alarmLabel = '时间（24 小时制）';
+  static const alarmConfirm = '设置闹钟';
   static const attach = '添加附件';
   static const closePicker = '收起附件选项';
   static const camera = '拍照';

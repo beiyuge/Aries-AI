@@ -5,12 +5,17 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.getAllSemanticsNodes
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
+import android.app.Activity
+import android.content.Intent
+import android.provider.AlarmClock
 import android.view.ViewGroup
+import android.view.WindowManager
 import androidx.core.view.descendants
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.ai.phoneagent.AutomationOverlay
 import com.ai.phoneagent.MainActivity
 import com.ai.phoneagent.R
 import com.ai.phoneagent.automation.AutomationRuntime
@@ -20,6 +25,10 @@ import com.ai.phoneagent.data.local.ConversationRecord
 import com.ai.phoneagent.data.local.ConversationStorageRepository
 import com.ai.phoneagent.data.local.StoredMessageRecord
 import com.ai.phoneagent.data.preferences.AppPreferencesRepository
+import com.ai.phoneagent.data.preferences.AutomationResultsRepository
+import com.ai.phoneagent.core.automation.TaskStatus
+import com.ai.phoneagent.viewmodel.AutomationViewModel
+import org.koin.androidx.viewmodel.ext.android.viewModel
 import java.io.File
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
@@ -120,7 +129,9 @@ class HomeDeviceTest {
                     assertTrue(active.composer!!.draft.isBlank())
                     assertFalse(send(active, HomeCommand.INPUT, "迟到的输入", restored.composer!!.version))
                     capture("home-transcript")
-                    assertTrue(send(active, HomeCommand.NEW_CHAT))
+                    checkAlarm(scenario, active, ::send, ::painted)
+                    val afterAlarm = painted { it.activeId == id && it.alarm == null && it.composer?.editable == true }
+                    assertTrue(send(afterAlarm, HomeCommand.NEW_CHAT))
                     painted { it.activeId == restored.activeId && it.composer?.draft == "保留这份草稿" }
                     openHistory(scenario)
                     val current = painted { it.history != null }
@@ -146,6 +157,90 @@ class HomeDeviceTest {
             prefs.setApiUseLocalModel(local)
             prefs.setPermGuideShown(shown)
             prefs.setUserAgreementAccepted(accepted)
+        }
+    }
+
+    /** Exercise the real home path including a non-empty transcript. Intercept
+     * the final intent, so this test cannot schedule an alarm on the host. */
+    private suspend fun checkAlarm(
+        scenario: ActivityScenario<MainActivity>,
+        active: HomeFrame,
+        send: suspend (HomeFrame, HomeCommand, String, Long) -> Boolean,
+        painted: suspend ((HomeFrame) -> Boolean) -> HomeFrame,
+    ) {
+        val graph = GlobalContext.get()
+        val runtime = graph.get<AutomationRuntime>()
+        val results = graph.get<AutomationResultsRepository>()
+        val overlay = graph.get<AutomationOverlay>()
+        val before = runtime.restoredTask()
+        val saved = results.resultFlow.first()
+        val launches = mutableListOf<Intent>()
+        lateinit var vm: AutomationViewModel
+        lateinit var recorder: Activity
+        scenario.onActivity { activity ->
+            vm = activity.viewModel<AutomationViewModel>().value
+            recorder = object : Activity() {
+                init { attachBaseContext(activity) }
+                override fun startActivity(intent: Intent) { launches.add(intent) }
+            }
+            vm.attachHostActivity(recorder)
+        }
+        var run: String? = null
+        try {
+            val question = "定个闹钟"
+            assertTrue(send(active, HomeCommand.SEND, question, active.composer!!.version))
+            run = withTimeout(30_000) { runtime.task.filterNotNull().first {
+                it.status == TaskStatus.WAITING_INPUT && it.goal == question
+            }.runId }
+            // If the test device has granted the overlay permission, exercise
+            // the same fallback as revoking it while an answer is outstanding.
+            withTimeout(30_000) {
+                var ready = false
+                while (!ready) {
+                    scenario.onActivity {
+                        overlay.view?.takeIf { panel -> panel.isAttachedToWindow }?.let { panel ->
+                            panel.context.getSystemService(WindowManager::class.java).removeViewImmediate(panel)
+                        }
+                        ready = vm.prompt != null
+                    }
+                    if (!ready) delay(100)
+                }
+            }
+            val initial = painted { it.alarm != null }
+            val token = initial.alarm!!.token
+            assertFalse(initial.alarm.valid)
+            assertFalse(send(initial, HomeCommand.SEND, question, active.composer.version))
+            assertFalse(send(initial, HomeCommand.ALARM_TIME, "1000", token + 1))
+            assertTrue(send(initial, HomeCommand.ALARM_TIME, "2661", token))
+            val invalid = painted { it.alarm?.invalid == true }
+            assertFalse(send(invalid, HomeCommand.CONFIRM_ALARM, "2661", token))
+            assertTrue(send(invalid, HomeCommand.ALARM_TIME, "1000", token))
+            val valid = painted { it.alarm?.valid == true }
+            assertTrue(valid.alarm!!.description.contains("10:00"))
+            assertFalse(send(invalid, HomeCommand.CONFIRM_ALARM, "1000", token))
+            assertFalse(send(valid, HomeCommand.CONFIRM_ALARM, "0700", token))
+            assertTrue(launches.isEmpty())
+            assertTrue(send(valid, HomeCommand.CONFIRM_ALARM, "1000", token))
+            assertFalse(send(valid, HomeCommand.CONFIRM_ALARM, "1000", token))
+            withTimeout(30_000) { runtime.taskActive.first { !it } }
+            assertEquals(TaskStatus.SUBMITTED, runtime.task.value?.status)
+            val intent = launches.single()
+            assertEquals(AlarmClock.ACTION_SET_ALARM, intent.action)
+            assertEquals(10, intent.getIntExtra(AlarmClock.EXTRA_HOUR, -1))
+            assertEquals(0, intent.getIntExtra(AlarmClock.EXTRA_MINUTES, -1))
+        } finally {
+            scenario.onActivity {
+                if (runtime.task.value?.runId == run) vm.prompt?.dismiss()
+                vm.attachHostActivity(it)
+                assertFalse(recorder.isFinishing)
+            }
+            if (run != null && runtime.task.value?.runId == run) {
+                withTimeout(30_000) { runtime.taskActive.first { !it } }
+                if (results.resultFlow.first().runId == run) with(saved) {
+                    results.saveResult(success, message, steps, time, log, runId, goal, startedAt, status, level)
+                }
+                if (runtime.task.value?.runId == run) runtime.mutableTask.value = before
+            }
         }
     }
 

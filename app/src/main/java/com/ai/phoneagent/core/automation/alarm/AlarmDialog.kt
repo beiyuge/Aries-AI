@@ -11,7 +11,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -21,25 +20,15 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import com.ai.phoneagent.R
-import java.time.LocalDateTime
-import java.time.LocalTime
 
-/** One explicit confirmation for both a complete command and a command with no time. */
+/** Fallback when the home composer is unavailable, e.g. during an external launch. */
 @Composable
-fun AlarmDialog(request: AlarmRequest, onConfirm: (LocalTime) -> Unit, onDismiss: () -> Unit) {
-    var input by rememberSaveable(request) {
-        mutableStateOf(request.initialText)
-    }
-    var reference by remember(request, input) { mutableStateOf(LocalDateTime.now()) }
-    var submitted by remember(request) { mutableStateOf(false) }
+internal fun AlarmDialog(prompt: AlarmPrompt) {
+    val request = prompt.request
+    val review = prompt.review
+    var submitted by remember(prompt) { mutableStateOf(false) }
     val focus = remember { FocusRequester() }
-    val review = AlarmReview(request, input, reference)
-    val dismiss = {
-        if (!submitted) {
-            submitted = true
-            onDismiss()
-        }
-    }
+    val dismiss: () -> Unit = { if (!submitted) submitted = prompt.dismiss() }
     AlertDialog(
         onDismissRequest = dismiss,
         title = {
@@ -47,8 +36,8 @@ fun AlarmDialog(request: AlarmRequest, onConfirm: (LocalTime) -> Unit, onDismiss
         },
         text = {
             OutlinedTextField(
-                value = input,
-                onValueChange = { input = it },
+                value = review.input,
+                onValueChange = { prompt.edit(it) },
                 label = { Text(stringResource(R.string.alarm_time_label)) },
                 supportingText = { Text(review.description(LocalContext.current)) },
                 modifier = Modifier.fillMaxWidth().focusRequester(focus),
@@ -61,19 +50,7 @@ fun AlarmDialog(request: AlarmRequest, onConfirm: (LocalTime) -> Unit, onDismiss
         confirmButton = {
             TextButton(
                 enabled = review.valid && !submitted,
-                onClick = {
-                    if (!submitted) {
-                        val now = LocalDateTime.now()
-                        val time = review.confirmedTime(now)
-                        if (time == null) {
-                            // Never silently move today's alarm to tomorrow while the dialog is open.
-                            reference = now
-                        } else {
-                            submitted = true
-                            onConfirm(time)
-                        }
-                    }
-                },
+                onClick = { if (!submitted) submitted = prompt.confirm(review, review.input) },
             ) { Text(stringResource(R.string.alarm_submit)) }
         },
         dismissButton = {

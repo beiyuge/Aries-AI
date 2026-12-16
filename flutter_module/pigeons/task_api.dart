@@ -168,6 +168,9 @@ enum HomeCommand {
   record,
   release,
   cancel,
+  alarmTime,
+  confirmAlarm,
+  dismissAlarm,
 }
 
 enum VoicePhase {
@@ -240,6 +243,25 @@ class ComposerFrame {
   String? reasoning;
 }
 
+/// A confirmation is scoped to one Android alarm request. Android resolves
+/// calendar dates and rechecks the exact displayed time before dispatch.
+class AlarmFrame {
+  AlarmFrame({
+    required this.token,
+    required this.title,
+    required this.input,
+    required this.description,
+    required this.invalid,
+    required this.valid,
+  });
+  int token;
+  String title;
+  String input;
+  String description;
+  bool invalid;
+  bool valid;
+}
+
 class HomeFrame {
   HomeFrame({
     required this.revision,
@@ -248,6 +270,7 @@ class HomeFrame {
     required this.visible,
     this.history,
     this.composer,
+    this.alarm,
   });
   int revision;
   TaskPalette palette;
@@ -255,6 +278,7 @@ class HomeFrame {
   bool visible;
   List<HistoryPreview>? history;
   ComposerFrame? composer;
+  AlarmFrame? alarm;
 }
 
 @HostApi()

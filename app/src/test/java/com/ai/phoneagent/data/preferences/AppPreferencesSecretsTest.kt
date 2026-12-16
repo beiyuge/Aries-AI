@@ -73,6 +73,26 @@ class AppPreferencesSecretsTest {
     private lateinit var legacyStore: DataStore<Preferences>
     private lateinit var repo: AppPreferencesRepository
 
+    @Test
+    fun providerSelectionIsReadyBeforeSettingsOpens() = runBlocking {
+        repo.writeApiConfig(useThirdParty = true, useLocalModel = true, useAries = true, thirdPartyModel = "custom")
+        assertTrue(repo.getUseAriesApiBlocking())
+        // Legacy preferences can have multiple toggles. The locked providers must
+        // not become active just because the settings screen has not been opened.
+        val third = repo.chatProfileFlow.first()
+        assertTrue(third.thirdParty)
+        assertEquals("custom", third.model)
+        assertFalse(third.local || third.aries)
+        repo.setAriesApiSectionUnlocked(true)
+        val aries = repo.chatProfileFlow.first()
+        assertTrue(aries.aries)
+        assertFalse(aries.local || aries.thirdParty)
+        repo.setUseAriesApi(false)
+        val local = repo.chatProfileFlow.first()
+        assertTrue(local.local)
+        assertFalse(local.aries || local.thirdParty)
+    }
+
     @Before
     fun setUp() {
         secretStore = TestSecretStore()

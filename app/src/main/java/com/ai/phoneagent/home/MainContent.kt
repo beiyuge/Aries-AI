@@ -1,6 +1,7 @@
 package com.ai.phoneagent.home
 
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.LocalOverscrollFactory
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -10,6 +11,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.ai.phoneagent.MainOnboardingOverlay
 import com.ai.phoneagent.core.designsystem.theme.AriesMaterialTheme
@@ -17,6 +19,7 @@ import com.ai.phoneagent.core.designsystem.theme.ThemeColorStyle
 import com.ai.phoneagent.core.designsystem.theme.ThemeMode
 import com.ai.phoneagent.data.preferences.AppPreferencesRepository
 import com.ai.phoneagent.navigation.AriesNavGraph
+import com.ai.phoneagent.navigation.Routes
 import com.ai.phoneagent.ui.automation.AutomationDialogs
 import com.ai.phoneagent.ui.messages.CodeBlockPrefs
 
@@ -64,17 +67,26 @@ internal fun MainContent(
             else -> FontFamily.Default
         },
     ) {
-        AutomationDialogs(router.automation.prompt)
         CompositionLocalProvider(LocalOverscrollFactory provides null) {
             val nav = rememberNavController()
+            val entry by nav.currentBackStackEntryAsState()
+            val prompt = router.automation.prompt
+            val inline = prompt?.takeIf {
+                entry?.destination?.route == Routes.Home.route && router.page == 1 &&
+                    !onboarding.isShowing() && chat.book != null
+            }
             AriesNavGraph(
                 navController = nav,
-                onStartNextTask = { router.navigate(com.ai.phoneagent.navigation.Routes.Home.route) },
+                onStartNextTask = { router.navigate(Routes.Home.route) },
                 homeContent = {
                     if (onboarding.isShowing()) onboarding.Render()
-                    else HomeRoute(nav, router, voice, CodeBlockPrefs(autoWrap = wrap, lineNumbers = numbers, autoCollapse = collapse))
+                    else HomeRoute(nav, router, voice, inline, CodeBlockPrefs(autoWrap = wrap, lineNumbers = numbers, autoCollapse = collapse))
                 },
             )
+            // External launches can arrive during onboarding or above another route.
+            // Only one renderer can own the prompt. On home, reuse the existing Flutter window.
+            if (inline != null) BackHandler { inline.dismiss() }
+            else AutomationDialogs(prompt)
             DisposableEffect(nav, router) {
                 router.attach(nav)
                 onDispose { router.attach(null) }
