@@ -152,6 +152,9 @@ class AutomationSettingsDeviceTest {
         button(R.string.automation_reasoning_high).performClick()
         compose.onNodeWithText(context.getString(R.string.automation_reasoning_high)).assertIsSelected()
         captureUi("reasoning-options")
+        compose.onNodeWithText(context.getString(R.string.action_cancel)).performClick()
+        compose.runOnIdle { assertEquals(ReasoningEffort.HIGH, effort.value) }
+        button(R.string.automation_reasoning_high).performClick()
         compose.runOnIdle { idle.value = false }
         compose.onNodeWithText(context.getString(R.string.automation_reasoning_title)).assertDoesNotExist()
         button(R.string.automation_reasoning_high).assertIsNotEnabled()

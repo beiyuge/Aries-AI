@@ -11,8 +11,10 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -43,6 +45,8 @@ internal fun AutomationReasoningControl(
     onChange: (ReasoningEffort) -> Unit,
 ) {
     val editable = enabled && !localModel
+    // Some light palettes use a pale primary accent on the input bar gradient.
+    val textColors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurfaceVariant)
     var expanded by rememberSaveable(editable) { mutableStateOf(false) }
     val title = stringResource(R.string.automation_reasoning_title)
     val label = stringResource(if (localModel) R.string.automation_reasoning_unavailable else effort.label())
@@ -52,6 +56,7 @@ internal fun AutomationReasoningControl(
         TextButton(
             onClick = { expanded = true },
             enabled = editable,
+            colors = textColors,
             modifier = Modifier.semantics { contentDescription = description },
             contentPadding = PaddingValues(horizontal = dimensionResource(DesignR.dimen.m3t_spacing_xs)),
         ) {
@@ -90,7 +95,11 @@ internal fun AutomationReasoningControl(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(spacing),
                             ) {
-                                RadioButton(selected, onClick = null)
+                                RadioButton(
+                                    selected = selected,
+                                    onClick = null,
+                                    colors = RadioButtonDefaults.colors(selectedColor = MaterialTheme.colorScheme.onSurface),
+                                )
                                 Text(stringResource(option.label()))
                             }
                         }
@@ -98,7 +107,9 @@ internal fun AutomationReasoningControl(
                 }
             },
             confirmButton = {
-                TextButton(onClick = { expanded = false }) { Text(stringResource(android.R.string.cancel)) }
+                TextButton(onClick = { expanded = false }, colors = textColors) {
+                    Text(stringResource(R.string.action_cancel))
+                }
             },
         )
     }
