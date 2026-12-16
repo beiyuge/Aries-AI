@@ -66,7 +66,7 @@ internal class MainOnboardingOverlay(
         val window = activity.window
         window.statusBarColor = color
         window.navigationBarColor = color
-        val light = activity.resources.getBoolean(R.bool.m3t_light_system_bars)
+        val light = activity.resources.getBoolean(DesignR.bool.m3t_light_system_bars)
         WindowCompat.getInsetsController(window, window.decorView).apply {
             isAppearanceLightStatusBars = light
             isAppearanceLightNavigationBars = light

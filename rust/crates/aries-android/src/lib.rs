@@ -196,6 +196,27 @@ pub extern "system" fn Java_com_ai_phoneagent_automation_NativeAgent_providerPla
     })
 }
 
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_ai_phoneagent_automation_NativeAgent_changeProviders(
+    mut env: JNIEnv,
+    _object: JObject,
+    request: JString,
+) -> jstring {
+    json_reply(&mut env, request, |raw| {
+        let change: aries_model::registry::Change = serde_json::from_str(raw).ok()?;
+        change.apply()
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_ai_phoneagent_automation_NativeAgent_discoverModels(
+    mut env: JNIEnv,
+    _object: JObject,
+    listing: JString,
+) -> jstring {
+    json_reply(&mut env, listing, aries_model::registry::discover)
+}
+
 /// No JSON round-trip per token. Null skips an event, an empty array ends
 /// the stream and a pair is the two independent display channels.
 #[unsafe(no_mangle)]

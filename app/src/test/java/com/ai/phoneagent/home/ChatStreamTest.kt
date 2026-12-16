@@ -4,7 +4,6 @@ import android.content.Context
 import com.ai.phoneagent.core.automation.ReasoningEffort
 import com.ai.phoneagent.net.AutoGlmClient
 import com.ai.phoneagent.net.ChatRequestMessage
-import com.ai.phoneagent.ui.messages.StreamingTranscriptMessageState
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import io.mockk.mockk
@@ -72,7 +71,7 @@ class ChatStreamTest {
         }
         return ChatStream(
             ChatConnection(context, null, "fixture", "http://127.0.0.1:${server.address.port}/$name/", "fixture", effort = effort),
-            StreamingTranscriptMessageState(1L, 0, name, "Aries", "打开时钟", "", null, ""),
+            LiveTurn(1L, name, "Aries"),
         )
     }
 
@@ -90,9 +89,9 @@ class ChatStreamTest {
             send("data: [DONE]")
         }
         val result = async { stream.collect(history, false) }
-        withTimeout(5_000) { while (stream.display.copyText.isEmpty()) delay(10) }
-        assertEquals("好的。", stream.display.copyText)
-        assertEquals("准备", stream.display.thinking)
+        withTimeout(5_000) { while (stream.display.reply.body.isEmpty()) delay(10) }
+        assertEquals("好的。", stream.display.reply.body)
+        assertEquals("准备", stream.display.reply.thinking)
         resume.countDown()
         val reply = checkNotNull(result.await())
         assertEquals("好的。", reply.text)
@@ -114,9 +113,9 @@ class ChatStreamTest {
         val one = blocked("one")
         val two = blocked("two")
         val a = async { one.collect(history, false) }
-        withTimeout(5_000) { while (one.display.copyText.isEmpty()) delay(10) }
+        withTimeout(5_000) { while (one.display.reply.body.isEmpty()) delay(10) }
         val b = async { two.collect(history, false) }
-        withTimeout(5_000) { while (two.display.copyText.isEmpty()) delay(10) }
+        withTimeout(5_000) { while (two.display.reply.body.isEmpty()) delay(10) }
         one.stop()
         assertNull(withTimeout(3_000) { a.await() })
         assertFalse(b.isCompleted)

@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
+import '../../design_system/expressive.dart';
 import 'package:flutter/services.dart';
 import '../../core/task_api.g.dart';
-import '../automation/panel_copy.dart';
+import 'composer_toolbar.dart';
 import 'attachments.dart';
-import 'home.dart';
+import '../conversation/timeline.dart';
+import 'home_actions.dart';
 import 'home_copy.dart';
 import 'voice.dart';
 import 'welcome.dart';
@@ -13,11 +15,11 @@ class ComposerPage extends StatefulWidget {
     super.key,
     required this.frame,
     required this.send,
-    required this.measureKey,
+    required this.host,
   });
   final HomeFrame frame;
   final HomeSend send;
-  final GlobalKey measureKey;
+  final HomeHost host;
 
   @override
   State<ComposerPage> createState() => _ComposerPageState();
@@ -77,6 +79,7 @@ class _ComposerPageState extends State<ComposerPage> {
   Future<void> act(HomeCommand command, {String? value, int? token}) async {
     if (submitting || !widget.frame.visible) return;
     final send = command == HomeCommand.send;
+    final origin = widget.frame;
     final version = model.version;
     focus.unfocus();
     HapticFeedback.selectionClick();
@@ -90,7 +93,10 @@ class _ComposerPageState extends State<ComposerPage> {
         token: token ?? version,
         value: send ? text.text : value,
       );
-      if (!ok && command == HomeCommand.reasoning && mounted) {
+      if (!ok &&
+          command == HomeCommand.reasoning &&
+          mounted &&
+          identical(widget.frame, origin)) {
         setState(() => options = editable);
       }
     } finally {
@@ -98,138 +104,13 @@ class _ComposerPageState extends State<ComposerPage> {
     }
   }
 
-  Widget toolbar(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    final effort =
-        PanelCopy.efforts[model.reasoning] ?? PanelCopy.efforts['default']!;
-    final active = idle && !submitting && !model.generating;
-    final mode = model.agent ? HomeCopy.agent : HomeCopy.chat;
-    final name = model.model.isEmpty ? HomeCopy.model : model.model;
-    final chooseModel = Expanded(
-      child: TextButton(
-        onPressed: active ? () => act(HomeCommand.model) : null,
-        style: TextButton.styleFrom(
-          alignment: AlignmentDirectional.centerStart,
-          padding: EdgeInsets.symmetric(horizontal: p.gap / 2),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Flexible(
-              child: Text(name, overflow: TextOverflow.ellipsis, maxLines: 1),
-            ),
-            const Icon(Icons.expand_more_rounded, size: 18),
-          ],
-        ),
-      ),
-    );
-    final chooseMode = Semantics(
-      toggled: model.agent,
-      label: HomeCopy.mode,
-      child: TextButton(
-        onPressed: active
-            ? () => act(HomeCommand.agent, value: (!model.agent).toString())
-            : null,
-        style: TextButton.styleFrom(
-          backgroundColor: model.agent ? colors.primaryContainer : null,
-          foregroundColor: model.agent
-              ? colors.onPrimaryContainer
-              : colors.primary,
-          padding: EdgeInsets.symmetric(horizontal: p.gap * .8),
-          minimumSize: const Size(48, 36),
-        ),
-        child: Text(mode),
-      ),
-    );
-    final chooseEffort = Tooltip(
-      message: model.local ? PanelCopy.localNote : PanelCopy.reasoning,
-      child: TextButton(
-        onPressed: editable && !submitting
-            ? () {
-                focus.unfocus();
-                setState(() => options = !options);
-              }
-            : null,
-        style: TextButton.styleFrom(
-          padding: EdgeInsets.symmetric(horizontal: p.gap * .7),
-        ),
-        child: Text(
-          '${HomeCopy.effort} · $effort',
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-        ),
-      ),
-    );
-    final newChat = IconButton(
-      tooltip: HomeCopy.newChat,
-      onPressed: active ? () => act(HomeCommand.newChat) : null,
-      icon: const Icon(Icons.add_comment_outlined, size: 20),
-    );
-    return LayoutBuilder(
-      builder: (context, bounds) {
-        final labelSize =
-            Theme.of(context).textTheme.labelLarge?.fontSize ?? 14;
-        final scale =
-            MediaQuery.textScalerOf(context).scale(labelSize) / labelSize;
-        if (bounds.maxWidth >= 234 * scale + (model.empty ? 0 : 48)) {
-          return Row(
-            children: [
-              chooseModel,
-              chooseMode,
-              chooseEffort,
-              if (!model.empty) newChat,
-            ],
-          );
-        }
-        return Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Row(children: [chooseModel, if (!model.empty) newChat]),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                chooseMode,
-                Flexible(child: chooseEffort),
-              ],
-            ),
-          ],
-        );
-      },
-    );
+  void toggleOptions() {
+    focus.unfocus();
+    setState(() => options = !options);
   }
 
-  Widget efforts(BuildContext context) => Padding(
-    padding: EdgeInsets.symmetric(horizontal: p.gap, vertical: p.gap / 2),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          PanelCopy.reasoning,
-          style: Theme.of(context).textTheme.titleSmall,
-        ),
-        Wrap(
-          spacing: p.gap / 2,
-          children: [
-            for (final option in PanelCopy.efforts.entries)
-              ChoiceChip(
-                showCheckmark: false,
-                label: Text(option.value),
-                selected: model.reasoning == option.key,
-                onSelected: submitting
-                    ? null
-                    : (_) => act(HomeCommand.reasoning, value: option.key),
-              ),
-          ],
-        ),
-        Text(
-          PanelCopy.reasoningNote,
-          style: Theme.of(context).textTheme.bodySmall,
-        ),
-      ],
-    ),
-  );
-
   Widget input(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
     final recording =
         model.voice == VoicePhase.recording ||
         model.voice == VoicePhase.recognizing;
@@ -238,13 +119,20 @@ class _ComposerPageState extends State<ComposerPage> {
       crossAxisAlignment: CrossAxisAlignment.center,
       children: [
         if (keyboard)
-          IconButton(
-            onPressed: canSubmit ? () => act(HomeCommand.attach) : null,
-            icon: Icon(
-              model.picking ? Icons.close : Icons.add_circle_outline_rounded,
+          IconButton.filledTonal(
+            style: IconButton.styleFrom(
+              backgroundColor: model.picking
+                  ? colors.secondaryContainer
+                  : colors.surface,
+              foregroundColor: model.picking
+                  ? colors.onSecondaryContainer
+                  : colors.primary,
             ),
+            onPressed: canSubmit ? () => act(HomeCommand.attach) : null,
+            icon: Icon(model.picking ? Icons.close : Icons.add_rounded),
             tooltip: model.picking ? HomeCopy.closePicker : HomeCopy.attach,
           ),
+        SizedBox(width: p.gap / 2),
         Expanded(
           child: keyboard
               ? TextField(
@@ -297,6 +185,17 @@ class _ComposerPageState extends State<ComposerPage> {
                   canSubmit &&
                   (value.text.trim().isNotEmpty || model.files.isNotEmpty);
               return IconButton.filled(
+                style: IconButton.styleFrom(
+                  backgroundColor: model.generating
+                      ? colors.error
+                      : colors.primary,
+                  foregroundColor: model.generating
+                      ? colors.onError
+                      : colors.onPrimary,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(ready ? 14 : 24),
+                  ),
+                ),
                 tooltip: model.generating ? HomeCopy.stop : HomeCopy.send,
                 onPressed: model.generating
                     ? () => act(HomeCommand.stop)
@@ -318,71 +217,83 @@ class _ComposerPageState extends State<ComposerPage> {
   Widget panel(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    return SizeChangedLayoutNotifier(
-      child: Padding(
-        key: widget.measureKey,
-        padding: EdgeInsets.fromLTRB(
-          p.padding * .75,
-          p.gap * .5,
-          p.padding * .75,
-          p.gap * .75,
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Material(
-              color: colors.surface,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(p.radius * 1.35),
-                side: BorderSide(color: colors.outlineVariant),
+    return Padding(
+      key: const ValueKey('composer-controls'),
+      padding: EdgeInsets.fromLTRB(
+        p.padding * .75,
+        p.gap * .5,
+        p.padding * .75,
+        p.gap * .75,
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Material(
+            color: colors.surfaceContainerLow,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(Expressive.large),
+            ),
+            elevation: 1,
+            shadowColor: colors.shadow.withValues(alpha: .24),
+            child: Padding(
+              padding: EdgeInsets.symmetric(
+                horizontal: p.gap * .8,
+                vertical: p.gap * .45,
               ),
-              elevation: 2,
-              shadowColor: colors.shadow.withValues(alpha: .22),
-              child: Padding(
-                padding: EdgeInsets.symmetric(
-                  horizontal: p.gap * .6,
-                  vertical: p.gap * .45,
-                ),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (model.picking)
-                      AttachmentSources(
-                        onPick: submitting ? null : (source) => act(source),
-                      )
-                    else
-                      toolbar(context),
-                    if (model.files.isNotEmpty)
-                      AttachmentStrip(
-                        files: model.files,
-                        gap: p.gap,
-                        onAction:
-                            !keyboard ||
-                                model.generating ||
-                                model.importing ||
-                                submitting
-                            ? null
-                            : (command, token) => act(command, token: token),
-                      ),
-                    if (model.importing)
-                      const LinearProgressIndicator(
-                        semanticsLabel: HomeCopy.importing,
-                      ),
-                    if (options) efforts(context),
-                    input(context),
-                  ],
-                ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (model.picking)
+                    AttachmentSources(
+                      onPick: submitting ? null : (source) => act(source),
+                    )
+                  else
+                    ComposerToolbar(
+                      model: model,
+                      gap: p.gap,
+                      options: options,
+                      act: idle && !submitting && !model.generating
+                          ? act
+                          : null,
+                      toggle: editable && !submitting ? toggleOptions : null,
+                    ),
+                  if (model.files.isNotEmpty)
+                    AttachmentStrip(
+                      files: model.files,
+                      gap: p.gap,
+                      onAction:
+                          !keyboard ||
+                              model.generating ||
+                              model.importing ||
+                              submitting
+                          ? null
+                          : (command, token) => act(command, token: token),
+                    ),
+                  if (model.importing)
+                    const LinearProgressIndicator(
+                      semanticsLabel: HomeCopy.importing,
+                    ),
+                  if (options)
+                    ReasoningPanel(
+                      gap: p.gap,
+                      value: model.reasoning,
+                      choose: submitting
+                          ? null
+                          : (key) => act(HomeCommand.reasoning, value: key),
+                    ),
+                  input(context),
+                ],
               ),
             ),
-            SizedBox(height: p.gap / 2),
-            Text(
-              HomeCopy.generated,
-              style: theme.textTheme.labelSmall?.copyWith(
-                color: colors.onSurfaceVariant,
-              ),
+          ),
+          SizedBox(height: p.gap / 2),
+          Text(
+            HomeCopy.generated,
+            style: theme.textTheme.labelSmall?.copyWith(
+              color: colors.onSurfaceVariant,
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
@@ -396,7 +307,24 @@ class _ComposerPageState extends State<ComposerPage> {
           Expanded(
             child: Welcome(
               palette: p,
-              suggest: keyboard && !model.generating ? suggest : null,
+              suggest: keyboard && !model.generating && !submitting
+                  ? suggest
+                  : null,
+            ),
+          )
+        else if (widget.frame.transcript case final transcript?)
+          Expanded(
+            child: ChatTimeline(
+              key: ValueKey(widget.frame.activeId),
+              host: widget.host,
+              frame: transcript,
+              conversationId: widget.frame.activeId,
+              palette: p,
+              save: (extension, bytes) =>
+                  widget.host.saveFile(widget.frame.revision, extension, bytes),
+              active: widget.frame.visible && widget.frame.alarm == null,
+              busy: model.importing || model.generating || !idle || submitting,
+              send: widget.send,
             ),
           ),
         ConstrainedBox(

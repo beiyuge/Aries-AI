@@ -48,8 +48,8 @@ val uiModule = module {
             modelScopeModelDownloader = get(),
         )
     }
-    viewModel { SettingsViewModel(get(), get(), get(), get(), get()) }
+    viewModel { SettingsViewModel(get(), get(), get(), get()) }
     viewModel { AppearanceViewModel(get(), get()) }
     viewModel { AboutViewModel(get(), get(), get()) }
-    viewModel { UpdateHistoryViewModel(get(), get()) }
+    viewModel { UpdateHistoryViewModel(get()) }
 }

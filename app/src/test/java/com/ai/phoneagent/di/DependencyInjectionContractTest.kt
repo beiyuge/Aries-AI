@@ -18,7 +18,6 @@ class DependencyInjectionContractTest {
         listOf(
             "VirtualDisplayController.initialize",
             "koin.get<AutomationLiveNotification>()",
-            "koin.get<ImageLoader>()",
             "koin.get<TelemetryHeartbeatManager>()",
         ).forEach { initialization ->
             assertTrue(

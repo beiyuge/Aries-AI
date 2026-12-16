@@ -2,8 +2,10 @@ package com.ai.phoneagent.home
 
 import com.ai.phoneagent.net.AutoGlmClient
 import com.ai.phoneagent.net.ChatRequestMessage
-import com.ai.phoneagent.ui.messages.StreamingTranscriptMessageState
-import com.ai.phoneagent.ui.messages.buildStreamingTranscriptBodyPreview
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.ai.phoneagent.automation.LiveReply
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancelAndJoin
@@ -15,10 +17,21 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+/** Only the Rust-filtered body is visible while the transport is live.
+ * Markdown layout belongs to Flutter and never modifies the source text. */
+internal class LiveTurn(val conversationId: Long, id: String, author: String) {
+    var reply by mutableStateOf(LiveReply(id, author, ""))
+        private set
+
+    fun update(body: String, thinking: String?) {
+        reply = reply.copy(body = body, thinking = thinking)
+    }
+}
+
 /** One child coroutine samples display frames. The complete buffers never drop tokens. */
 internal class ChatStream(
     private val connection: ChatConnection,
-    val display: StreamingTranscriptMessageState,
+    val display: LiveTurn,
 ) {
     private val answer = StringBuilder()
     private val thinking = StringBuilder()
@@ -51,9 +64,8 @@ internal class ChatStream(
                 changes.tryReceive()
                 val (text, reasoning) = snapshot()
                 val visible = ChatProtocol.preview(text)
-                val preview = buildStreamingTranscriptBodyPreview(visible.text)
                 withContext(Dispatchers.Main.immediate) {
-                    if (!stopped) display.update(visible.text, reasoning.ifBlank { visible.thinking }, visible.text, preview)
+                    if (!stopped) display.update(visible.text, reasoning.ifBlank { visible.thinking })
                 }
             }
         }

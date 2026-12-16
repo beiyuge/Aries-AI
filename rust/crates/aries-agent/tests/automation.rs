@@ -90,6 +90,12 @@ fn request(effect: Effect, image: bool) -> Vec<Message> {
         assert_eq!(pair[0].tool_calls.len(), 1);
         let call = &pair[0].tool_calls[0];
         assert_eq!(call["type"], "function");
+        assert!(
+            tools
+                .iter()
+                .any(|t| t["function"]["name"] == call["function"]["name"]),
+            "history advertised a tool outside the current scope"
+        );
         assert_eq!(pair[1].role, "tool");
         assert_eq!(
             pair[1].tool_call_id.as_deref().unwrap(),
@@ -103,8 +109,12 @@ fn request(effect: Effect, image: bool) -> Vec<Message> {
 fn result(effect: Effect, ok: bool, code: &str) -> Value {
     let messages = request(effect, code == "image");
     let latest = messages.last().unwrap();
-    assert_eq!(latest.role, "tool");
-    let receipt: Value = serde_json::from_str(&latest.content).unwrap();
+    let body: Value = serde_json::from_str(&latest.content).unwrap();
+    let receipt = match latest.role.as_str() {
+        "tool" => body,
+        "user" if messages.len() == 2 => body["previous_result"].clone(),
+        _ => panic!("missing paired tool receipt or scope transition"),
+    };
     assert_eq!(receipt["code"], code, "{receipt}");
     assert_eq!(receipt["ok"], ok, "{receipt}");
     receipt
@@ -243,6 +253,36 @@ fn find_only_authorizes_matching_ids_and_does_not_upload_the_whole_page() {
 }
 
 #[test]
+fn read_tools_preserve_control_state_and_numeric_order_across_pages() {
+    let mut o = screen("A");
+    for id in [3, 11, 53] {
+        o.targets.insert(id.to_string(), "在此选择".into());
+        o.controls.insert(
+            id.to_string(),
+            aries_core::Control {
+                role: "开关".into(),
+                checked: Some(id == 3),
+                clickable: true,
+                disabled: id == 11,
+                ..Default::default()
+            },
+        );
+    }
+    let mut a = requested(config(), o.clone());
+    let first = read(&mut a, o.clone());
+    assert_eq!(first["elements"][2]["checked"], true);
+    assert_eq!(first["elements"][2]["actions"], json!(["tap"]));
+    reobserve(a.advance(call("find_element", json!({"query":"在此选择"}))));
+    let receipt = result(a.advance(observed(o)), true, "matches");
+    let hits = &receipt["data"]["matches"];
+    assert_eq!(hits[0]["id"], 3);
+    assert_eq!(hits[1]["id"], 11);
+    assert_eq!(hits[1]["disabled"], true);
+    assert!(hits[1]["actions"].is_null());
+    assert_eq!(hits[2]["id"], 53);
+}
+
+#[test]
 fn paginated_reads_expose_only_visible_page_ids_and_compact_previous_results() {
     let mut o = screen("A");
     for id in 4..=49 {
@@ -269,7 +309,7 @@ fn missing_focus_is_actionable() {
     let error = result(
         a.advance(call("type", json!({"text":"hello"}))),
         false,
-        "precondition",
+        "focus_required",
     );
     assert!(error["message"].as_str().unwrap().contains("聚焦"));
     dispatched(a.advance(tap(1)), "tap");
@@ -287,11 +327,7 @@ fn unsupported_controls_and_conflicting_selectors_never_reach_device_io() {
         call("swipe", json!({"start":[1,2],"end":[1,3],"duration_ms":-1})),
         call("swipe", json!({"start":[1,2],"end":[1,3],"direction":"up"})),
         call("back", json!({"text":"x"})),
-        call("clipboard", json!({"set":"test"})),
-        call("notify", json!({"text":"test"})),
         call("wait", json!({"duration_ms":60001})),
-        call("select_display", json!({"background":true})),
-        call("save_alarm", json!({})),
     ] {
         let mut a = bound(
             config(),
@@ -624,7 +660,7 @@ fn virtual_display_without_a_target_allows_launch_but_not_input() {
             ..Observation::default()
         },
     );
-    rejected(a.advance(scroll()), "invalid_arguments");
+    rejected(a.advance(scroll()), "no_surface");
     assert_eq!(
         a.advance(call("launch", json!({"app":"Browser"}))),
         Effect::Resolve {
@@ -650,7 +686,7 @@ fn host_content_is_never_shared_or_automated() {
     for forbidden in ["read_screen", "observe_image", "tap", "finish"] {
         assert!(!tools.iter().any(|t| t["function"]["name"] == forbidden));
     }
-    rejected(a.advance(tap(1)), "invalid_arguments");
+    rejected(a.advance(tap(1)), "no_surface");
     assert_eq!(a.steps, 0);
 }
 
@@ -725,12 +761,24 @@ fn answer_survives_window_gaps_and_retry_but_is_not_repeated_as_new_input() {
 
 #[test]
 fn unknown_api_is_not_executed_and_model_can_replan() {
-    let mut a = ready();
-    rejected(
-        a.advance(call("call_api", json!({"url":"https://invalid.invalid"}))),
-        "invalid_arguments",
-    );
-    dispatched(a.advance(scroll()), "swipe");
+    for (candidate, reason) in [
+        (
+            call("call_api", json!({"url":"https://invalid.invalid"})),
+            "unknown_tool",
+        ),
+        (call("clipboard", json!({"set":"test"})), "unknown_tool"),
+        (call("notify", json!({"text":"test"})), "unknown_tool"),
+        (
+            call("select_display", json!({"background":true})),
+            "display_locked",
+        ),
+        (call("save_alarm", json!({})), "unknown_tool"),
+    ] {
+        let mut a = ready();
+        rejected(a.advance(candidate), reason);
+        assert_eq!(a.steps, 0);
+        dispatched(a.advance(scroll()), "swipe");
+    }
 }
 
 #[test]
@@ -806,7 +854,7 @@ fn tools_never_query_the_host_or_an_empty_virtual_display() {
             o,
         );
         for tool in ["get_page_info", "read_screen", "observe_image"] {
-            rejected(a.advance(call(tool, json!({}))), "invalid_arguments");
+            rejected(a.advance(call(tool, json!({}))), "no_surface");
         }
         assert_eq!(a.steps, 0);
     }
@@ -1426,4 +1474,28 @@ fn a_resolver_cannot_substitute_another_app_for_a_label_or_package() {
         );
         assert_eq!(agent.steps, 0);
     }
+}
+
+#[test]
+fn recovering_a_read_precondition_resets_only_the_consecutive_failure_budget() {
+    let mut agent = requested(config(), screen("A"));
+    for _ in 0..4 {
+        rejected(agent.advance(tap(42)), "read_required");
+        read(&mut agent, screen("A"));
+    }
+    assert_eq!(agent.steps, 0);
+    for _ in 0..7 {
+        rejected(agent.advance(tap(42)), "read_required");
+        if agent.steps != 0 {
+            panic!("no action should be dispatched");
+        }
+        reobserve(agent.advance(call("read_screen", json!({}))));
+        let effect = agent.advance(observed(screen("A")));
+        if matches!(effect, Effect::Done { .. }) {
+            terminal(effect, Terminal::Stop);
+            return;
+        }
+        result(effect, true, "screen");
+    }
+    panic!("read-only loops must remain bounded")
 }

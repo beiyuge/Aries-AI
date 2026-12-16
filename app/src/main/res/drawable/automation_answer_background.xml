@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_focused="true">
+        <shape>
+            <solid android:color="@color/m3t_surface_container_high" />
+            <corners android:radius="@dimen/m3t_radius_sm" />
+            <stroke android:width="@dimen/m3t_spacing_xxxs" android:color="@color/m3t_on_surface_variant" />
+        </shape>
+    </item>
+    <item>
+        <shape>
+            <solid android:color="@color/m3t_surface_container_high" />
+            <corners android:radius="@dimen/m3t_radius_sm" />
+        </shape>
+    </item>
+</selector>

@@ -9,12 +9,9 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.EditText
 import android.widget.TextView
-import androidx.activity.ComponentActivity
-import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertIsEnabled
-import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.fragment.app.FragmentActivity
+import com.ai.phoneagent.automation.HomeCommand
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
-import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -46,11 +43,12 @@ import org.koin.core.context.GlobalContext
  */
 @RunWith(AndroidJUnit4::class)
 class AlarmEntryDeviceTest {
-    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+    @get:Rule val compose = createAndroidComposeRule<FragmentActivity>()
 
     @Test
     fun fullOnlySkipsReviewWhenAnExplicitTimeIsAvailable() {
         val host = compose.activity
+        val editor = FlutterAlarmDriver(host)
         val vm = compose.runOnUiThread { host.viewModel<AutomationViewModel>().value }
         val runtime = vm.runtime
         val previousTask = runBlocking { withTimeout(30_000) { runtime.restoredTask() } }
@@ -154,19 +152,20 @@ class AlarmEntryDeviceTest {
                         compose.waitUntil(30_000) { vm.prompt != null }
                         compose.runOnIdle { assertEquals("0730", vm.prompt?.review?.input) }
                         assertTrue(launches.isEmpty())
-                        compose.onNodeWithText(host.getString(R.string.action_cancel)).performClick()
+                        assertTrue(editor.submit(editor.painted("0730"), HomeCommand.DISMISS_ALARM))
                     }
                 } else {
                     compose.runOnIdle { assertTrue(vm.prompt != null) }
-                    val submit = compose.onNodeWithText(host.getString(R.string.alarm_submit))
+                    val rendered = editor.painted()
+                    val alarm = checkNotNull(rendered.alarm)
                     if (goal == "定个闹钟") {
-                        compose.onNodeWithText(host.getString(R.string.alarm_ask_time)).assertIsDisplayed()
-                        submit.assertIsNotEnabled()
+                        assertEquals(host.getString(R.string.alarm_ask_time), alarm.title)
+                        assertFalse(alarm.valid)
                     } else {
-                        compose.onNodeWithText("19:30", substring = true).assertIsDisplayed()
-                        submit.assertIsEnabled()
+                        assertTrue(alarm.description.contains("19:30"))
+                        assertTrue(alarm.valid)
                     }
-                    compose.onNodeWithText(host.getString(R.string.action_cancel)).performClick()
+                    assertTrue(editor.submit(rendered, HomeCommand.DISMISS_ALARM))
                 }
                 compose.waitUntil(30_000) { !runtime.busy }
                 compose.runOnIdle {

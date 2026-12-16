@@ -46,8 +46,8 @@ class AlarmSceneTest {
     private fun cell(
         text: String, vararg path: Int, checked: Boolean? = null, click: Boolean = false, id: Int = 4,
     ) = ScreenElement(
-        id, text, "button", text, "fixture", null, click, false, false, false, checked != null, false,
-        null, null, actionAnchor = click, nodePath = path.toList(), checked = checked,
+        id, text, "button", text, null, click, false, false, false, checked != null, false,
+        null, true, actionAnchor = click, nodePath = path.toList(), checked = checked,
     )
     @Test fun exportsOnlyVisibleNonSecretCellsAndPreservesRowIdentity() {
         val rows = listOf(
@@ -58,7 +58,7 @@ class AlarmSceneTest {
             cell("private", 4).copy(password = true),
             cell("添加闹钟", 1, click = true, id = 7).copy(viewId = "clock:id/add_alarm"),
         )
-        val cells = ScreenSnapshot("frame", null, "", rows, emptySet(), false, 0).alarmCells()
+        val cells = ScreenSnapshot(rows).alarmCells()
         assertEquals(4, cells.size)
         assertEquals("上午 10:00", cells[0].jsonObject.getValue("text").jsonPrimitive.content)
         assertEquals("[2,0,2]", cells[2].jsonObject["path"].toString())

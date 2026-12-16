@@ -126,7 +126,7 @@ impl Agent {
                 return self.observe(false);
             }
             if result == Dispatch::Denied {
-                return failed("权限或策略拒绝了列表操作");
+                return failed("执行通道未接受列表操作，已停止");
             }
             let standalone = nav.standalone;
             let dest = nav.destination.clone();
@@ -157,7 +157,7 @@ impl Agent {
         }
         match result {
             Dispatch::Stale => return self.stale("目标已过期，请根据最新画面重新定位"),
-            Dispatch::Denied => return failed("权限或策略拒绝了操作"),
+            Dispatch::Denied => return failed("执行通道未接受这次操作，已停止"),
             Dispatch::OutcomeUnknown => self.evidence.sent = Some(Sent::Unknown(action)),
             Dispatch::Scrolled => {
                 self.evidence.uncertain = false;

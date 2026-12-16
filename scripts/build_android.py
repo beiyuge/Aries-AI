@@ -56,7 +56,7 @@ def build(check, offline):
         run(RUST, "cargo", "test", "--workspace", "--frozen")
         run(RUST, "cargo", "clippy", "--workspace", "--all-targets", "--frozen", "--", "-D", "warnings")
         run(UI, "dart", "format", "--output=none", "--set-exit-if-changed", "lib/main.dart",
-            "lib/features", "lib/design_system", "test", "pigeons")
+            "lib/core/android_surface.dart", "lib/features", "lib/design_system", "test", "pigeons")
         run(UI, "flutter", "analyze", "--no-pub")
         run(UI, "flutter", "test", "--no-pub")
     # Host JVM tests exercise the same JNI contract as the Android application.

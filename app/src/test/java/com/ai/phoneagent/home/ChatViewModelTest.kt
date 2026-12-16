@@ -62,6 +62,7 @@ class ChatViewModelTest {
         every { archive.saveFailed } returns MutableStateFlow(false)
         every { preferences.chatProfileFlow } returns flowOf(profile)
         every { ui.thinkingExpandedByDefaultFlow } returns flowOf(false)
+        every { ui.plainMessagesFlow } returns flowOf(false)
         every { runtime.task } returns task
         every { runtime.options } returns MutableStateFlow(null)
         coEvery { runtime.restoredTask() } returns null

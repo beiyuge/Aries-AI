@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
+import '../../design_system/expressive.dart';
 import '../../core/task_api.g.dart';
-import 'home.dart';
+import 'home_actions.dart';
 import 'home_copy.dart';
 
 /// Runs in the composer's Flutter view. There is no second platform window
@@ -67,7 +68,13 @@ class _AlarmEditorState extends State<AlarmEditor> {
         AlertDialog(
           scrollable: true,
           insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
-          title: Text(frame.title),
+          icon: const Center(child: FeatureIcon(Icons.alarm_rounded, size: 44)),
+          title: Text(
+            frame.title,
+            style: theme.textTheme.titleLarge?.copyWith(
+              fontWeight: FontWeight.bold,
+            ),
+          ),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -80,10 +87,21 @@ class _AlarmEditorState extends State<AlarmEditor> {
                 keyboardType: TextInputType.number,
                 textInputAction: TextInputAction.done,
                 textAlign: TextAlign.center,
-                style: theme.textTheme.headlineMedium,
-                decoration: const InputDecoration(
+                style: theme.textTheme.headlineLarge?.copyWith(
+                  fontWeight: FontWeight.w600,
+                  color: theme.colorScheme.onPrimaryContainer,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+                decoration: InputDecoration(
                   labelText: HomeCopy.alarmLabel,
-                  border: OutlineInputBorder(),
+                  floatingLabelBehavior: FloatingLabelBehavior.always,
+                  floatingLabelAlignment: FloatingLabelAlignment.center,
+                  filled: true,
+                  fillColor: theme.colorScheme.primaryContainer,
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(Expressive.radius),
+                    borderSide: BorderSide.none,
+                  ),
                 ),
                 onChanged: (value) {
                   setState(() {});

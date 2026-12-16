@@ -10,18 +10,17 @@ import com.ai.phoneagent.data.preferences.AppPreferencesRepository
 import com.ai.phoneagent.data.preferences.ChatProfile
 import com.ai.phoneagent.net.remoteEndpoint
 import com.ai.phoneagent.net.AutoGlmClient
-import com.ai.phoneagent.net.ChatModelResolver
+import com.ai.phoneagent.net.resolvedModel
 import com.ai.phoneagent.net.ChatRequestMessage
 import com.ai.phoneagent.net.LocalMnnInferenceEngine
 import com.ai.phoneagent.net.ModelScopeModelDownloader
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import okhttp3.Call
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 internal fun ChatProfile.displayModel(images: Boolean = false) =
-    ChatModelResolver.resolve(local, aries, thirdParty, selected, model, images)
+    resolvedModel(images)
 
 internal class SetupRequired(val messageId: Int) : Exception()
 
@@ -95,9 +94,12 @@ internal class ChatClient(
             if (!downloader.isQwen35ModelReady(context)) throw SetupRequired(R.string.m3t_sidebar_local_model_not_ready)
             return@withContext ChatConnection(context, local, "", "", model)
         }
-        val key = (if (profile.aries) preferences.getActiveAriesApiKey() else preferences.getApiKey()).trim()
-        // Do not combine an old endpoint with an unrelated newly selected credential.
-        if (preferences.chatProfileFlow.first() != profile) throw SetupRequired(R.string.home_profile_changed)
+        if (model.isBlank()) throw SetupRequired(R.string.settings_select_model_required)
+        val key = try {
+            preferences.providers.credential(profile) ?: throw SetupRequired(R.string.home_profile_changed)
+        } catch (_: java.io.IOException) {
+            throw SetupRequired(R.string.settings_vault_locked)
+        }
         if (key.isBlank()) throw SetupRequired(
             if (profile.aries) R.string.settings_model_api_aries_login_required else R.string.settings_api_key_missing_entry,
         )

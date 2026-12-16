@@ -19,7 +19,7 @@ pub fn messages(goal: &str, available: bool) -> Vec<Message> {
 }
 
 pub fn select(call: &Call) -> Result<Route, &'static str> {
-    let a = Scope::Route.action(call)?;
+    let a = Scope::Route.action(call).map_err(|error| error.reason)?;
     Ok(Route {
         background: a.field("background") == "true",
         app: a.fields.get("app").map(|s| s.trim().to_owned()),

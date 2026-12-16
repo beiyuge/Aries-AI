@@ -30,6 +30,7 @@ import com.ai.phoneagent.data.security.SecretStore
 import java.io.File
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -38,29 +39,12 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
-import org.robolectric.RobolectricTestRunner
+import com.ai.phoneagent.automation.NativeRuntimeRunner
+import com.ai.phoneagent.data.preferences.AppPreferencesRepository.Keys
 import org.robolectric.annotation.Config
 
-/**
- * [AppPreferencesRepository.writeApiConfig] 与 [AppPreferencesRepository.migrateLegacySecrets]
- * 的回归测试，覆盖 PR-B 阻断项 #1 / #2 的修复。
- *
- * - **#1 批量配置加密**：`writeApiConfig` 敏感字段（apiKey / lastCheckKey / lastCheckSig）
- *   必须走 [SecretStore] 加密落盘，且加密不可用时返回 false 并保留旧值。
- * - **#2 迁移竞态**：`migrateLegacySecrets` 在单次 edit 闭包内做竞态守卫——快照与当前值
- *   不一致时跳过，绝不回写覆盖用户期间已保存的新值。
- *
- * 用 Robolectric 起真 Context 跑真 DataStore，注入测试专用 [SecretStore]（底层用
- * [com.ai.phoneagent.data.security.GcmSecretPayloadCodec] + 注入 AES key，纯 JVM 可跑），
- * 避免依赖 AndroidKeyStore。
- *
- * `application = Application::class`：Robolectric 默认会启动清单里的
- * [com.ai.phoneagent.AriesAgentApp]，其 onCreate 无条件 startKoin——每个测试方法
- * 都会重建 Application，第二次起即抛 KoinAppAlreadyStartedException。改为启动
- * 裸 [Application] 与 Koin 完全解耦（与 [com.ai.phoneagent.di.StatefulSingletonScopeTest]
- * 同一隔离模式）。
- */
-@RunWith(RobolectricTestRunner::class)
+/** Real Preferences DataStore with AES-GCM and the same Rust reducer as the app. */
+@RunWith(NativeRuntimeRunner::class)
 @Config(sdk = [35], application = Application::class)
 class AppPreferencesSecretsTest {
 
@@ -75,8 +59,12 @@ class AppPreferencesSecretsTest {
 
     @Test
     fun providerSelectionIsReadyBeforeSettingsOpens() = runBlocking {
-        repo.writeApiConfig(useThirdParty = true, useLocalModel = true, useAries = true, thirdPartyModel = "custom")
-        assertTrue(repo.getUseAriesApiBlocking())
+        prefsStore.edit {
+            it[Keys.apiUseThirdParty] = true
+            it[Keys.apiUseLocalModel] = true
+            it[Keys.useAriesApi] = true
+            it[Keys.apiThirdPartyModel] = "custom"
+        }
         // Legacy preferences can have multiple toggles. The locked providers must
         // not become active just because the settings screen has not been opened.
         val third = repo.chatProfileFlow.first()
@@ -87,7 +75,7 @@ class AppPreferencesSecretsTest {
         val aries = repo.chatProfileFlow.first()
         assertTrue(aries.aries)
         assertFalse(aries.local || aries.thirdParty)
-        repo.setUseAriesApi(false)
+        prefsStore.edit { it[Keys.useAriesApi] = false }
         val local = repo.chatProfileFlow.first()
         assertTrue(local.local)
         assertFalse(local.aries || local.thirdParty)
@@ -145,9 +133,9 @@ class AppPreferencesSecretsTest {
             backgroundMigrationEnabled = false,
         )
         isolated.restorePencilAppearanceOnce()
-        isolated.writeApiConfig(clearCheckResults = true)
+        isolated.setAriesApiKey("dummy-aries")
         isolated.setUserAgreementAccepted(true)
-        assertEquals(4, threads.size)
+        assertEquals(3, threads.size)
         assertTrue(threads.all { it !== caller })
         assertTrue(isolated.userAgreementAcceptedFlow.first())
     }
@@ -160,131 +148,72 @@ class AppPreferencesSecretsTest {
         repo.setThemeMode("dark")
         repo.setAmoledDarkEnabled(true)
         repo.restorePencilAppearanceOnce()
-        assertEquals(ThemeColorStyle.DEFAULT.storageKey, repo.getThemeColorStyle())
-        assertEquals("default", repo.getChatFontFamily())
-        assertEquals(1f, repo.getChatFontScale())
+        assertEquals(ThemeColorStyle.DEFAULT.storageKey, repo.themeColorStyleFlow.first())
+        assertEquals("default", repo.chatFontFamilyFlow.first())
+        assertEquals(1f, repo.chatFontScaleFlow.first())
         assertEquals("dark", repo.themeModeFlow.first())
-        assertTrue(repo.getAmoledDarkEnabled())
+        assertTrue(repo.amoledDarkEnabledFlow.first())
         repo.setThemeColorStyle(ThemeColorStyle.OCEAN.storageKey)
         repo.setChatFontFamily("monospace")
         repo.restorePencilAppearanceOnce()
-        assertEquals(ThemeColorStyle.OCEAN.storageKey, newRepo(secretStore).getThemeColorStyle())
-        assertEquals("monospace", newRepo(secretStore).getChatFontFamily())
-    }
-
-    // ─── #1 批量配置加密 ─────────────────────────────────────────────
-
-    @Test
-    fun `writeApiConfig 把 apiKey lastCheckKey lastCheckSig 加密落盘_非明文`() = runBlocking {
-        val ok = repo.writeApiConfig(
-            apiKey = "sk-test-abc",
-            lastCheckKey = "sk-test-abc",
-            lastCheckSig = "sig|0|sk-test-abc|https://api|model",
-            useThirdParty = true,
-            thirdPartyBaseUrl = "https://api.example.com",
-            thirdPartyModel = "gpt-4",
-            lastCheckOk = true,
-            lastCheckTime = 123456L,
-        )
-        assertTrue("加密可用时应返回 true", ok)
-
-        // 回读：明文应等于原值，且底层存储不应含裸明文（断言靠 SecretStore 的加密契约）。
-        assertEquals("sk-test-abc", repo.getApiKey())
-        assertEquals("sk-test-abc", repo.getApiLastCheckKey())
-        assertEquals("sig|0|sk-test-abc|https://api|model", repo.getApiLastCheckSig())
-        // 非敏感字段仍可读
-        assertTrue(repo.getApiUseThirdPartyBlocking())
-        assertEquals("https://api.example.com", repo.getApiThirdPartyBaseUrlBlocking())
-        assertEquals("gpt-4", repo.getApiThirdPartyModelBlocking())
-        assertEquals(true, repo.getApiLastCheckOkBlocking())
-        assertEquals(123456L, repo.getApiLastCheckTimeBlocking())
+        assertEquals(ThemeColorStyle.OCEAN.storageKey, newRepo(secretStore).themeColorStyleFlow.first())
+        assertEquals("monospace", newRepo(secretStore).chatFontFamilyFlow.first())
     }
 
     @Test
-    fun `writeApiConfig removeApiKey 删除后回读为空`() = runBlocking {
-        repo.writeApiConfig(apiKey = "sk-test-abc")
-        val ok = repo.writeApiConfig(removeApiKey = true)
-        assertTrue(ok)
-        assertEquals("", repo.getApiKey())
+    fun credentialsAndHealthChecksAreEncryptedAndRemovedTogether() = runBlocking {
+        val vault = repo.providers
+        val first = vault.change(vault.snapshots.first().book, "save_key", "sample-primary", "个人")
+        assertTrue(vault.recordCheck(first.chat, "sample-signature", true))
+        assertFalse(secretsStore.data.first().asMap().values.any { it.toString().contains("sample-") })
+        assertFalse(prefsStore.data.first().asMap().values.any { it.toString().contains("sample-") })
+        assertEquals("sample-primary", vault.credential(first.chat))
+        assertEquals(true, vault.checkResult(first.chat,"sample-signature"))
+        assertEquals(null, vault.checkResult(first.chat,"different"))
+        val removed = vault.change(first.book, "remove_key") { put("id", first.chat.keyId) }
+        assertEquals("", vault.credential(removed.chat))
+        assertFalse(vault.recordCheck(first.chat,"late",true))
+        assertEquals(null, vault.checkResult(first.chat,"sample-signature"))
+        assertTrue(secretsStore.data.first().asMap().keys.none { it.name.contains(first.chat.keyId) })
     }
 
     @Test
-    fun `writeApiConfig clearCheckResults 清除检查结果敏感字段`() = runBlocking {
-        repo.writeApiConfig(
-            apiKey = "sk-test",
-            lastCheckKey = "sk-test",
-            lastCheckSig = "sig",
-            lastCheckOk = true,
-            lastCheckTime = 1L,
-        )
-        repo.writeApiConfig(clearCheckResults = true)
-        // clearCheckResults 只清检查结果字段，不动 apiKey 本体
-        assertEquals("sk-test", repo.getApiKey())
-        assertEquals("", repo.getApiLastCheckKey())
-        assertEquals("", repo.getApiLastCheckSig())
-        assertEquals(false, repo.getApiLastCheckOkBlocking())
-        assertEquals(0L, repo.getApiLastCheckTimeBlocking())
+    fun inaccessibleKeystoreDoesNotOverwriteExistingValues() = runBlocking {
+        val v = repo.providers
+        val saved = v.change(v.snapshots.first().book,"save_key","sample-original","个人")
+        val broken = newRepo(TestSecretStore(false)).providers
+        assertTrue(runCatching {
+            broken.change(saved.book,"save_key","sample-next","新", saved.chat.keyId)
+        }.exceptionOrNull() is VaultLocked)
+        assertFalse(broken.recordCheck(saved.chat,"test",true))
+        assertEquals("sample-original", v.credential(saved.chat))
     }
 
     @Test
-    fun `writeApiConfig 加密不可用时返回 false 且保留旧值`() = runBlocking {
-        // 先正常写入一个 apiKey
-        repo.writeApiConfig(apiKey = "sk-original")
-        assertEquals("sk-original", repo.getApiKey())
-
-        // 切到加密不可用的 SecretStore，再尝试写新 apiKey
-        val failingStore = TestSecretStore(encryptAvailable = false)
-        val repoWithFailingStore = newRepo(failingStore)
-
-        val ok = repoWithFailingStore.writeApiConfig(apiKey = "sk-new")
-        assertFalse("加密不可用时 writeApiConfig 应返回 false", ok)
-        // 旧值保留（用原 repo 回读，因为底层 DataStore 共享）
-        assertEquals("sk-original", repo.getApiKey())
-    }
-
-    // ─── #2 迁移竞态 ─────────────────────────────────────────────────
-
-    @Test
-    fun `migrateLegacySecrets 把明文迁移为密文_回读仍得原值`() = runBlocking {
-        // 用「不做加密」的裸 SecretStore 写入明文，模拟历史版本存量
-        val legacyRepo = newRepo(PlaintextPassThroughStore())
-        legacyRepo.writeApiConfig(apiKey = "sk-legacy", lastCheckKey = "sk-legacy", lastCheckSig = "sig-legacy")
-
-        // 切到加密 SecretStore 跑迁移
-        val migrated = repo.migrateLegacySecrets()
-        assertTrue("至少迁移一个键", migrated > 0)
-        assertEquals("sk-legacy", repo.getApiKey())
-        assertEquals("sk-legacy", repo.getApiLastCheckKey())
-        assertEquals("sig-legacy", repo.getApiLastCheckSig())
+    fun legacyPlaintextIsReencryptedAndMigrationIsIdempotent() = runBlocking {
+        secretsStore.edit { s ->
+            s[Keys.apiKey] = "sample-legacy"
+            s[Keys.apiLastCheckKey] = "sample-legacy"
+            s[Keys.apiLastCheckSig] = "sample-signature"
+        }
+        assertEquals(3, repo.migrateLegacySecrets())
+        val payload = secretsStore.data.first()
+        assertTrue(payload.asMap().values.none { it.toString().startsWith("sample-") })
+        assertEquals(SecretStore.ReadResult.Available("sample-legacy"), secretStore.decrypt(payload[Keys.apiKey]))
+        assertEquals(SecretStore.ReadResult.Available("sample-signature"), secretStore.decrypt(payload[Keys.apiLastCheckSig]))
+        assertEquals(0, repo.migrateLegacySecrets())
     }
 
     @Test
-    fun `migrateLegacySecrets 幂等_已迁移的不再迁移`() = runBlocking {
-        repo.writeApiConfig(apiKey = "sk-already-encrypted")
-        val migrated = repo.migrateLegacySecrets()
-        assertEquals("已全是密文时迁移数应为 0", 0, migrated)
-        assertEquals("sk-already-encrypted", repo.getApiKey())
-    }
-
-    @Test
-    fun `migrateLegacySecrets 迁移期间用户改值_不覆盖新值`() = runBlocking {
-        // 历史明文存量
-        val legacyRepo = newRepo(PlaintextPassThroughStore())
-        legacyRepo.writeApiConfig(apiKey = "sk-legacy")
-
-        // 启动迁移快照（捕获 legacy 明文），但暂停在闭包内做竞态守卫之前——
-        // 由于 migrateLegacySecrets 是单段 edit + 闭包内守卫，无法中途插入新值。
-        // 这里改用「迁移完成后用户再改值」验证幂等不回退：迁移后再用加密 store 写新值，
-        // 二次 migrate 不应把新值视为 legacy 明文去覆盖。
-        val migrated1 = repo.migrateLegacySecrets()
-        assertTrue(migrated1 > 0)
-        assertEquals("sk-legacy", repo.getApiKey())
-
-        // 用户改新 Key（已是密文）
-        repo.writeApiConfig(apiKey = "sk-user-new")
-        val migrated2 = repo.migrateLegacySecrets()
-        assertEquals("新密文不应被再次迁移", 0, migrated2)
-        assertEquals("sk-user-new", repo.getApiKey())
+    fun rerunningLegacyMigrationNeverOverwritesTheReplacement() = runBlocking {
+        secretsStore.edit { it[Keys.apiKey] = "sample-legacy" }
+        assertEquals(1, repo.migrateLegacySecrets())
+        val v = repo.providers
+        val old = v.snapshots.first()
+        val updated = v.change(old.book,"save_key","sample-new","个人", old.chat.keyId)
+        assertEquals(0, repo.migrateLegacySecrets())
+        assertEquals("sample-new", v.credential(updated.chat))
+        assertFalse(secretsStore.data.first().contains(Keys.apiKey))
     }
 
     @Test
@@ -307,11 +236,11 @@ class AppPreferencesSecretsTest {
                 backgroundMigrationEnabled = true,
             )
 
-        // 紧接构造函数读取：getter 必须等待 relocation + 加密迁移，而不是短暂返回空 Key。
-        assertEquals("sk-upgrade", upgradingRepo.getApiKey())
-        assertEquals("sig-upgrade", upgradingRepo.getApiLastCheckSig())
-        assertTrue(upgradingRepo.getApiUseThirdPartyBlocking())
-        assertEquals("dark", upgradingRepo.getThemeModeBlocking())
+        val selected = upgradingRepo.chatProfileFlow.first()
+        assertEquals("sk-upgrade", upgradingRepo.providers.credential(selected))
+        assertTrue(selected.thirdParty)
+        assertFalse(secretsStore.data.first().contains(Keys.apiLastCheckSig))
+        assertEquals("dark", upgradingRepo.themeModeFlow.first())
         assertTrue("legacy app_prefs 迁移完成后应清空", legacyStore.data.first().asMap().isEmpty())
     }
 }

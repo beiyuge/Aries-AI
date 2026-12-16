@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_read_failed">暂时无法读取设置，请重试。</string>
+    <string name="settings_check_not_saved">本次连接测试结果未保存，请稍后重试。</string>
+    <string name="settings_model_downloading">模型文件下载中，可在系统通知查看进度</string>
+    <string name="settings_select_model_required">请先在“模型与 API”选择或输入模型</string>
+    <string name="settings_vault_locked">暂时无法访问加密密钥，原有配置已保留</string>
+    <string name="settings_model_not_selected">未选择模型</string>
+    <string name="settings_invalid_provider">无法保存。请检查名称是否重复、密钥格式和服务地址。</string>
+    <string name="provider_listing_auth">当前密钥没有模型目录的访问权限，可检查密钥或手动填写。</string>
+    <string name="provider_listing_unsupported">服务未提供模型目录，请手动填写模型 ID。</string>
+    <string name="provider_listing_limited">请求过于频繁，请稍后刷新。</string>
+    <string name="provider_listing_network">暂时无法连接模型目录，请检查网络和服务地址。</string>
+    <string name="provider_listing_invalid">无法识别模型目录，请检查地址或手动填写。</string>
+    <string name="provider_listing_empty">当前密钥没有列出模型，请手动填写或切换密钥。</string>
+    <string name="provider_listing_insecure">当前地址未启用 HTTPS，请使用安全的服务地址。</string>
+    <string name="settings_provider_local">本地模型</string>
+    <string name="settings_provider_aries">Aries 托管</string>
+    <string name="provider_listing_unlisted">发现 %1$d 个模型。当前模型未在此密钥的目录中列出，你仍可手动测试。</string>
+</resources>

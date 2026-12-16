@@ -1,16 +1,11 @@
 package com.ai.phoneagent.navigation
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
 import androidx.navigation.NavType
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
@@ -90,16 +85,5 @@ fun AriesNavGraph(
                 flow = entry.arguments?.getString(Routes.Onboarding.FLOW_ARG),
             )
         }
-    }
-}
-
-/** 占位页面（预留路由使用）。 */
-@Composable
-private fun PlaceholderRouteScreen() {
-    Box(
-        modifier = Modifier.fillMaxSize(),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(text = "TODO — T13/T14/T15 will fill this")
     }
 }

@@ -86,6 +86,20 @@ impl Default for Config {
     }
 }
 
+/// Only displayable facts from accessibility nodes. No node paths, app views,
+/// raw resource IDs or arbitrary provider-defined fields are serialized.
+#[derive(Debug, Default, Clone, Deserialize)]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
+pub struct Control {
+    pub role: String,
+    pub clickable: bool,
+    pub long_clickable: bool,
+    pub editable: bool,
+    pub disabled: bool,
+    pub selected: bool,
+    pub checked: Option<bool>,
+}
+
 #[derive(Debug, Default, Deserialize, Clone)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Observation {
@@ -97,6 +111,7 @@ pub struct Observation {
     pub package: String,
     pub text: String,
     pub targets: BTreeMap<String, String>,
+    pub controls: BTreeMap<String, Control>,
     pub lists: Vec<list::ListInfo>,
     pub picker: Option<clock::Picker>,
     pub alarm_cells: Option<Vec<clock::AlarmCell>>,
@@ -163,9 +178,26 @@ pub enum Dispatch {
     OutcomeUnknown,
 }
 
+/// Terminal refusals carry a fixed code only. Server bodies, package names,
+/// screen labels and exception messages must never become execution logs.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Blocker {
+    ModelCredentials,
+    ModelAccess,
+    SystemPermission,
+    AccessibilityLost,
+    ShizukuLost,
+    ProtectedSurface,
+    ReviewChanged,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Event {
+    Blocked {
+        cause: Blocker,
+    },
     Start,
     Prepared {
         ready: bool,

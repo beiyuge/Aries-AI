@@ -25,20 +25,13 @@ import android.view.accessibility.AccessibilityNodeInfo
 import java.security.MessageDigest
 import java.util.Base64
 
-/**
- * 结构化屏幕模型 — 模型可对元素进行 ID 寻址，而不是依赖原始无障碍树。
- *
- * 设计参考参考实现 [a11y.ScreenFormat]：稳定 ID、fingerprint 防对错靶、
- * 预算截断、`+` 标记新元素。
- */
-
-/** 模型读到的一个元素：[id] 即操作入口，[fingerprint] 操作前再次校验。 */
+/** Device-only element. IDs are assigned in reading order, independently of a
+ * model's page size or token limit. Node paths and fingerprints never go to the model. */
 data class ScreenElement(
     val id: Int,
     val label: String,
     val role: String,
     val fullText: String,
-    val fingerprint: String,
     val bounds: Rect?,
     val clickable: Boolean,
     val longClickable: Boolean,
@@ -47,27 +40,22 @@ data class ScreenElement(
     val checkable: Boolean,
     val scrollable: Boolean,
     val viewId: String?,
-    val sensitiveWord: String?,
+    val enabled: Boolean,
     /** A visible, enabled control can bind an action independently of unrelated pixels. */
     val actionAnchor: Boolean = false,
-    /** Local evidence only. These tree paths and switch states never leave the device. */
+    /** Local path for the Rust device procedure. */
     val nodePath: List<Int> = emptyList(),
     val checked: Boolean? = null,
     val visible: Boolean = true,
     val selected: Boolean = false,
-)
+) {
+    val fingerprint get() = listOf(bounds, role, label, viewId, enabled, checked, selected)
+}
 
-/** 一次结构化屏幕读取：紧凑文本（直接给模型）+ 可操作的元素列表。 */
 data class ScreenSnapshot(
-    val screenId: String,
-    val appLabel: String?,
-    val text: String,
     val elements: List<ScreenElement>,
-    /** 本快照全部观察键，交给下一轮用于 `+` 标记。 */
-    val keys: Set<String>,
-    val poorTree: Boolean,
-    val hidden: Int,
-    /** Includes nodes outside the rendered text budget. Never infer privacy from the truncated list. */
+    val poorTree: Boolean = elements.size <= 4 || elements.any { it.password },
+    /** The whole tree participates, including off-screen and unlabeled nodes. */
     val protectedContent: Boolean = elements.any { it.password },
     /** Host-only identity of the unclipped tree. Never sent as text or stored as task history. */
     val treeIdentity: String? = null,
@@ -80,48 +68,26 @@ data class ScreenSnapshot(
             elements.getOrNull(id - 1)?.takeIf { it.id == id } ?: elements.firstOrNull { it.id == id }
 }
 
-/** 屏幕文本截断配置。 */
-object ScreenTextCaps {
-    const val LABEL_CAP = 60
-    const val FULL_CAP = 300
-    const val CHAR_BUDGET = 3000
-}
+internal const val SCREEN_TEXT_LIMIT = 300
 
-/** 屏幕号：主屏 sN，后台虚拟屏 bN。 */
-fun screenId(background: Boolean, index: Int): String = if (background) "b$index" else "s$index"
-
-/** 将无障碍树折叠为结构化屏幕快照（参考 [ScreenFormat.format] 的设计）。 */
-fun buildScreenSnapshot(
+/** Android collects only facts. Rust paginates and searches this same ordered
+ * set, so read_screen, find_element, confirmed IDs and the driver stay aligned. */
+internal fun buildScreenSnapshot(
     root: AccessibilityNodeInfo?,
-    screenId: String,
-    appLabel: String?,
-    packageName: String?,
     screenWidth: Int,
     screenHeight: Int,
-    keyboardShown: Boolean?,
-    previousKeys: Set<String>?,
     sensitiveWords: List<String>,
-    charBudget: Int = ScreenTextCaps.CHAR_BUDGET,
     bindActions: Boolean = false,
     refreshPicker: AlarmPicker? = null,
 ): ScreenSnapshot {
     val walker = TreeWalker(sensitiveWords, bindActions, Rect(0, 0, screenWidth, screenHeight), refreshPicker)
     walker.collect(root)
-    val items = walker.items.sortedWith(compareBy({ it.bounds?.top ?: 0 }, { it.bounds?.left ?: 0 }, { -(it.bounds?.height() ?: 0) }))
-    val protected = walker.protectedContent
     val (identity, actions) = walker.identities()
-    if (items.isEmpty()) {
-        return ScreenSnapshot(screenId, appLabel, "(没有可读的元素)", emptyList(), emptySet(), poorTree = true,
-            hidden = 0, protectedContent = protected, treeIdentity = identity, actionIdentity = actions,
-            scrollRegions = walker.scrollRegions)
-    }
-    val keys = items.mapTo(mutableSetOf()) { it.observationKey() }
-    val all = items.mapIndexed { i, item -> item.toElement(i + 1, previousKeys) }
-    val (text, hidden, visible) = render(all, appLabel, packageName ?: "", screenWidth, screenHeight, keyboardShown, charBudget)
-    val poorTree = items.size <= 4 || items.any { it.password }
-    return ScreenSnapshot(screenId, appLabel, text, visible, keys, poorTree, hidden,
-        protectedContent = protected, treeIdentity = identity, actionIdentity = actions,
-        scrollRegions = walker.scrollRegions, alarmPicker = if (protected) null else walker.picker?.read())
+    val elements = walker.items.sortedWith(compareBy({ it.bounds?.top ?: 0 }, { it.bounds?.left ?: 0 },
+        { -(it.bounds?.height() ?: 0) })).mapIndexed { index, element -> element.copy(id = index + 1) }
+    return ScreenSnapshot(elements, protectedContent = walker.protectedContent, treeIdentity = identity,
+        actionIdentity = actions, scrollRegions = walker.scrollRegions,
+        alarmPicker = if (walker.protectedContent) null else walker.picker?.read())
 }
 
 private val clockWithSeconds = Regex("""(?:[01]?\d|2[0-3])[:：][0-5]\d[:：][0-5]\d""")
@@ -157,7 +123,7 @@ private class TreeWalker(
     sensitiveWords: List<String>, bindActions: Boolean, private val display: Rect,
     private val refreshPicker: AlarmPicker?,
 ) {
-    val items = mutableListOf<Item>()
+    val items = mutableListOf<ScreenElement>()
     val scrollRegions = mutableListOf<ScrollRegion>()
     var picker = if (bindActions) AlarmPickerReader(display) else null
         private set
@@ -172,7 +138,9 @@ private class TreeWalker(
         if (root == null) return
         val interactive = root.interactive()
         val bounds = Rect().also(root::getBoundsInScreen)
-        inspect(root, bounds, nodeText(root), interactive)
+        val text = nodeText(root)
+        inspect(root, bounds, text, interactive)
+        if (root.childCount == 0) collectItem(root, bounds, text)
         walk(root, depth = 0, insideControl = interactive, parent = listContext(root, bounds, null))
     }
 
@@ -187,7 +155,7 @@ private class TreeWalker(
         return Base64.getEncoder().encodeToString(hash.digest()) to stable
     }
 
-    // Inspect before clipping, sorting, or dropping nodes from the model's text budget.
+    // Inspect before clipping, sorting, or dropping off-screen nodes.
     // State changes on a switch need to invalidate a pending approval even if its label is stable.
     private fun inspect(node: AccessibilityNodeInfo, bounds: Rect, text: String, insideControl: Boolean) {
         val state = node.stateDescription?.toString().orEmpty()
@@ -259,7 +227,10 @@ private class TreeWalker(
     }
 
     private fun walk(node: AccessibilityNodeInfo, depth: Int, insideControl: Boolean, parent: ListContext?) {
-        if (depth > 24) return
+        if (depth > 48) {
+            if (node.childCount > 0) protectedContent = true
+            return
+        }
         for (i in 0 until node.childCount) {
             val child = node.getChild(i) ?: continue
             path.add(i)
@@ -272,30 +243,28 @@ private class TreeWalker(
             val text = nodeText(child)
             val interactive = insideControl || child.interactive()
             inspect(child, bounds, text, interactive)
-            if (child.isPassword || child.isClickable || child.isFocusable || child.isEditable || child.isLongClickable || text.isNotBlank()) {
-                items += Item(
-                    bounds = bounds,
-                    role = roleOf(child),
-                    label = clip(labelText(child), ScreenTextCaps.FULL_CAP),
-                    fullText = clip(text, ScreenTextCaps.FULL_CAP),
-                    clickable = child.isClickable,
-                    longClickable = child.isLongClickable,
-                    editable = child.isEditable,
-                    password = child.isPassword,
-                    checkable = child.isCheckable,
-                    nodePath = if (digest == null) emptyList() else path.toList(),
-                    checked = if (child.isCheckable) child.checkState() == 1 else null,
-                    visible = child.isVisibleToUser && !bounds.isEmpty && Rect.intersects(display, bounds),
-                    selected = child.isSelected,
-                    scrollable = child.isScrollable,
-                    viewId = child.viewIdResourceName,
-                    actionAnchor = child.isEnabled && child.isVisibleToUser && !child.isPassword &&
-                        !bounds.isEmpty && (child.isClickable || child.isLongClickable || child.isCheckable || child.isEditable),
-                )
-            }
+            collectItem(child, bounds, text)
             walk(child, depth + 1, interactive, listContext(child, bounds, parent))
             path.removeAt(path.lastIndex)
         }
+    }
+
+    private fun collectItem(child: AccessibilityNodeInfo, bounds: Rect, text: String) {
+        if (!child.isVisibleToUser || bounds.isEmpty || !Rect.intersects(display, bounds)) return
+        if (!child.isPassword && !child.isFocusable && !child.interactive() && text.isBlank()) return
+        val label = if (child.isPassword) "****" else labelText(child).take(SCREEN_TEXT_LIMIT)
+        items += ScreenElement(
+            id = 0, role = roleOf(child), label = label,
+            fullText = if (child.isPassword) "" else text.take(SCREEN_TEXT_LIMIT),
+            bounds = bounds, clickable = child.isClickable, longClickable = child.isLongClickable,
+            editable = child.isEditable, password = child.isPassword, checkable = child.isCheckable,
+            nodePath = if (digest == null) emptyList() else path.toList(),
+            checked = if (child.isCheckable) child.checkState() == 1 else null,
+            selected = child.isSelected, scrollable = child.isScrollable,
+            viewId = child.viewIdResourceName, enabled = child.isEnabled,
+            actionAnchor = child.isEnabled && !child.isPassword &&
+                (child.isClickable || child.isLongClickable || child.isCheckable || child.isEditable),
+        )
     }
 
     private fun nodeText(node: AccessibilityNodeInfo): String =
@@ -312,95 +281,4 @@ private class TreeWalker(
         node.text != null || node.contentDescription != null -> "文本"
         else -> ""
     }
-
-    private fun clip(text: String, cap: Int): String = text.take(cap)
-}
-
-/** 模型看到的一条元素（含脱敏）。 */
-private class Item(
-    val bounds: Rect?,
-    val role: String,
-    val label: String,
-    val fullText: String,
-    val clickable: Boolean,
-    val longClickable: Boolean,
-    val editable: Boolean,
-    val password: Boolean,
-    val checkable: Boolean,
-    val scrollable: Boolean,
-    val viewId: String?,
-    val actionAnchor: Boolean,
-    val nodePath: List<Int>,
-    val checked: Boolean?,
-    val visible: Boolean,
-    val selected: Boolean,
-) {
-    fun observationKey(): String = buildString {
-        append("w|")
-        append(bounds?.let { "l=${it.left},t=${it.top},r=${it.right},b=${it.bottom}" } ?: "")
-        append("|").append(role)
-        append("|").append(label)
-        viewId?.let { append("|").append(it.take(40)) }
-    }
-
-    fun toElement(id: Int, previousKeys: Set<String>?): ScreenElement {
-        val shown = if (password) "****" else label
-        // `+` 标记“本轮新增”的元素：有上一轮参照、且该元素不在上一轮观察键里。
-        val mark = if (previousKeys != null && !previousKeys.contains(observationKey())) "+ " else ""
-        return ScreenElement(
-            id = id,
-            label = buildString {
-                append(mark)
-                append(shown.take(40))
-            }.trim(),
-            role = role,
-            fullText = fullText,
-            fingerprint = observationKey(),
-            bounds = bounds,
-            clickable = clickable,
-            longClickable = longClickable,
-            editable = editable,
-            password = password,
-            checkable = checkable,
-            scrollable = scrollable,
-            viewId = viewId,
-            sensitiveWord = null,
-            actionAnchor = actionAnchor,
-            nodePath = nodePath, checked = checked, visible = visible, selected = selected,
-        )
-    }
-}
-
-/** 紧凑渲染：带预算的文本输出 + 未显示数量。 */
-private fun render(
-    elements: List<ScreenElement>,
-    appLabel: String?,
-    packageName: String,
-    screenWidth: Int,
-    screenHeight: Int,
-    keyboardShown: Boolean?,
-    charBudget: Int,
-): Triple<String, Int, List<ScreenElement>> {
-    val orientation = if (screenWidth > screenHeight) "横屏" else "竖屏"
-    val kb = when (keyboardShown) {
-        true -> "键盘弹出"
-        false -> "键盘收起"
-        else -> "键盘状态未知"
-    }
-    // 预算起算：头部计入预算（参考 ScreenFormat 的 charBudget 用法）。
-    val appName = appLabel?.takeIf { it.isNotBlank() } ?: packageName.ifBlank { null } ?: "未知应用"
-    val header = "屏幕 · $appName · $orientation · $kb · 共"
-    val available = charBudget - header.length - 4
-    val sb = StringBuilder()
-    val visible = mutableListOf<ScreenElement>()
-    for (e in elements) {
-        val line = "  [${e.id}] ${e.label}\n"
-        if (sb.length + line.length > available) break
-        visible += e
-        sb.append(line)
-    }
-    val hidden = elements.size - visible.size
-    if (hidden > 0) sb.append("更多(隐去").append(hidden).append("项)\n")
-    val text = (header + "${visible.size}项\n").trimEnd() + "\n" + sb.toString().trimEnd()
-    return Triple(text, hidden, visible)
 }

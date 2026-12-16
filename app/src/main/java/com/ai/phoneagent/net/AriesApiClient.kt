@@ -2,8 +2,6 @@ package com.ai.phoneagent.net
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.SerialName
-import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.booleanOrNull
@@ -13,37 +11,23 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
-import okhttp3.Cookie
-import okhttp3.CookieJar
-import okhttp3.HttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
-import okhttp3.logging.HttpLoggingInterceptor
 import java.util.concurrent.TimeUnit
 
-/**
- * Aries API 管理接口客户端。
- *
- * 鉴权流程：
- *   1. POST /api/user/login  → Session Cookie
- *   2. POST /api/token/      → API Key (sk-...)
- *
- * 获取的 API Key 可直接用于 OpenAI 兼容接口。
- */
+/** 复用单点登录会话管理 Aries API 模型和令牌。 */
 class AriesApiClient {
+    private val client = OkHttpClient.Builder()
+        .connectTimeout(30, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
+        .writeTimeout(30, TimeUnit.SECONDS)
+        .build()
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
     private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
 
     // ─── 数据模型 ────────────────────────────────────────────────────────────
-
-    /** 登录结果。 */
-    data class LoginResult(
-        val success: Boolean,
-        val userId: Int = 0,
-        val message: String = "",
-    )
 
     /** API Token 获取结果。 */
     data class TokenResult(
@@ -53,20 +37,6 @@ class AriesApiClient {
         val message: String = "",
     )
 
-    /** 登录并获取 API Key 的组合结果。 */
-    data class LoginAndTokenResult(
-        val success: Boolean,
-        val apiKey: String = "",
-        val username: String = "",
-        val message: String = "",
-    )
-
-    /** 模型条目。 */
-    data class ModelInfo(
-        val id: String,
-        val ownedBy: String = "",
-    )
-
     /** Token 列表项摘要。 */
     private data class TokenSummary(
         val id: Int,
@@ -74,28 +44,6 @@ class AriesApiClient {
     )
 
     // ─── Session 管理 ────────────────────────────────────────────────────────
-
-    /** 简单内存 CookieJar，仅用于同一次登录流程。 */
-    private class InMemoryCookieJar : CookieJar {
-        private val store = mutableListOf<Cookie>()
-
-        override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
-            store.addAll(cookies)
-        }
-
-        override fun loadForRequest(url: HttpUrl): List<Cookie> = store.toList()
-    }
-
-    /** 构建带内存 CookieJar 的客户端，保证同一次登录流程内 session 可传递。 */
-    private fun buildClient(): OkHttpClient {
-        val cookieJar = InMemoryCookieJar()
-        return OkHttpClient.Builder()
-            .cookieJar(cookieJar)
-            .connectTimeout(30, TimeUnit.SECONDS)
-            .readTimeout(30, TimeUnit.SECONDS)
-            .writeTimeout(30, TimeUnit.SECONDS)
-            .build()
-    }
 
     /** 规范化 Cookie 头：去重、剔除属性字段，仅保留 name=value。 */
     internal fun normalizeCookieHeader(cookieHeader: String): String {
@@ -119,10 +67,7 @@ class AriesApiClient {
     /** 构建在请求缺少 Cookie 时自动附带指定 Cookie 头的客户端。 */
     private fun buildCookieHeaderClient(cookieHeader: String): OkHttpClient {
         val normalizedCookieHeader = normalizeCookieHeader(cookieHeader)
-        return OkHttpClient.Builder()
-            .connectTimeout(30, TimeUnit.SECONDS)
-            .readTimeout(30, TimeUnit.SECONDS)
-            .writeTimeout(30, TimeUnit.SECONDS)
+        return client.newBuilder()
             .addInterceptor { chain ->
                 val request = chain.request()
                 val updatedRequest =
@@ -138,41 +83,6 @@ class AriesApiClient {
 
     // ─── 接口实现 ────────────────────────────────────────────────────────────
 
-    /**
-     * 登录并自动创建 API Token，一步获取可用的 API Key。
-     *
-     * @param username 账号用户名
-     * @param password 账号密码
-     * @return [LoginAndTokenResult] 包含最终 API Key 或错误信息
-     */
-    suspend fun loginAndGetApiKey(username: String, password: String): LoginAndTokenResult =
-        withContext(Dispatchers.IO) {
-            // 同一个 client 实例共享 CookieJar，保证 session 在两步请求间传递
-            val client = buildClient()
-
-            val loginResult = login(client, username.trim(), password)
-            if (!loginResult.success) {
-                return@withContext LoginAndTokenResult(
-                    success = false,
-                    message = loginResult.message,
-                )
-            }
-
-            val tokenResult = getOrCreateAriesToken(client, loginResult.userId)
-            if (!tokenResult.success) {
-                return@withContext LoginAndTokenResult(
-                    success = false,
-                    message = tokenResult.message,
-                )
-            }
-
-            LoginAndTokenResult(
-                success = true,
-                apiKey = tokenResult.apiKey,
-                username = username.trim(),
-            )
-        }
-
     /** 使用用户 access token 获取或创建 API Token；userId 无效时会先查询当前用户。 */
     suspend fun getOrCreateAriesTokenWithUserAccessToken(
         userAccessToken: String,
@@ -187,10 +97,10 @@ class AriesApiClient {
                 if (userId > 0) {
                     userId
                 } else {
-                    fetchCurrentUserId(buildClient(), token).getOrDefault(0)
+                    fetchCurrentUserId(client, token).getOrDefault(0)
                 }
             getOrCreateAriesToken(
-                client = buildClient(),
+                client = client,
                 userId = resolvedUserId,
                 userAccessToken = token,
             )
@@ -243,48 +153,6 @@ class AriesApiClient {
         }
 
     // ─── 私有步骤 ────────────────────────────────────────────────────────────
-
-    /** 提交账号密码登录，成功时在 CookieJar 中留下 session。 */
-    private fun login(client: OkHttpClient, username: String, password: String): LoginResult {
-        val body = buildJsonObject {
-            put("username", username)
-            put("password", password)
-        }.toString().toRequestBody(JSON_MEDIA_TYPE)
-
-        val request = Request.Builder()
-            .url("$BASE_URL/api/user/login")
-            .post(body)
-            .addHeader("Content-Type", "application/json")
-            .build()
-
-        return try {
-            client.newCall(request).execute().use { response ->
-                val raw = response.body?.string().orEmpty()
-                parseLoginResponse(raw, response.code)
-            }
-        } catch (e: Exception) {
-            LoginResult(success = false, message = e.message?.trim().orEmpty().ifBlank { "网络请求失败" })
-        }
-    }
-
-    /** 解析登录响应，提取 success 与 data.id。 */
-    private fun parseLoginResponse(raw: String, code: Int): LoginResult {
-        return try {
-            val obj = json.parseToJsonElement(raw).jsonObject
-            val success = obj["success"]?.jsonPrimitive?.contentOrNull?.equals("true", ignoreCase = true)
-                ?: (obj["success"]?.jsonPrimitive?.content == "true")
-            val message = obj["message"]?.jsonPrimitive?.contentOrNull.orEmpty()
-            val dataObj = obj["data"]?.jsonObject
-            val userId = dataObj?.get("id")?.jsonPrimitive?.contentOrNull?.toIntOrNull() ?: 0
-            if (success) {
-                LoginResult(success = true, userId = userId, message = message)
-            } else {
-                LoginResult(success = false, message = message.ifBlank { "登录失败 (HTTP $code)" })
-            }
-        } catch (e: Exception) {
-            LoginResult(success = false, message = "响应解析失败: ${e.message?.trim()}")
-        }
-    }
 
     /** 查找已有 Token，存在则取回其 Key，否则新建。 */
     private fun getOrCreateAriesToken(
@@ -532,53 +400,6 @@ class AriesApiClient {
         return successPrimitive?.booleanOrNull
             ?: successPrimitive?.contentOrNull?.equals("true", ignoreCase = true)
             ?: false
-    }
-
-    // ─── 模型列表 ────────────────────────────────────────────────────────────
-
-    /**
-     * 使用已获取的 API Key 获取可用模型列表。
-     *
-     * @param apiKey Bearer token（sk-...）
-     */
-    suspend fun fetchModels(apiKey: String): Result<List<ModelInfo>> =
-        withContext(Dispatchers.IO) {
-            val client = OkHttpClient.Builder()
-                .connectTimeout(30, TimeUnit.SECONDS)
-                .readTimeout(30, TimeUnit.SECONDS)
-                .build()
-            val request = Request.Builder()
-                .url("$BASE_URL/v1/models")
-                .get()
-                .addHeader("Authorization", "Bearer $apiKey")
-                .build()
-            try {
-                client.newCall(request).execute().use { response ->
-                    val raw = response.body?.string().orEmpty()
-                    parseModelsResponse(raw, response.code)
-                }
-            } catch (e: Exception) {
-                Result.failure(Exception("获取模型列表失败: ${e.message?.trim()}"))
-            }
-        }
-
-    /** 解析 /v1/models 响应为按 id 排序的模型列表。 */
-    private fun parseModelsResponse(raw: String, code: Int): Result<List<ModelInfo>> {
-        if (raw.isBlank()) return Result.failure(Exception("模型列表响应为空 (HTTP $code)"))
-        return try {
-            val obj = json.parseToJsonElement(raw).jsonObject
-            val dataArray = obj["data"]?.jsonArray
-                ?: return Result.failure(Exception("响应中无 data 字段"))
-            val models = dataArray.mapNotNull { element ->
-                val o = runCatching { element.jsonObject }.getOrNull() ?: return@mapNotNull null
-                val id = o["id"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
-                val ownedBy = o["owned_by"]?.jsonPrimitive?.contentOrNull.orEmpty()
-                ModelInfo(id = id, ownedBy = ownedBy)
-            }.sortedBy { it.id }
-            Result.success(models)
-        } catch (e: Exception) {
-            Result.failure(Exception("模型列表解析失败: ${e.message?.trim()}"))
-        }
     }
 
     companion object {

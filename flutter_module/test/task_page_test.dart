@@ -41,19 +41,25 @@ class FakeHost extends TaskHost {
   TaskFrame current;
   bool available = true;
   bool accepted = true;
+  Future<void>? receipt;
+  Future<bool>? submission;
+  Future<TaskFrame>? attaching;
+  Future<TaskPalette>? colors;
   final displayedFrames = <(String, int)>[];
   @override
   Future<void> displayed(String runId, int sequence) async {
     displayedFrames.add((runId, sequence));
+    await receipt;
   }
 
   final events = <(String, int, int, TaskCommand, String)>[];
   @override
-  Future<TaskPalette> palette() async => samplePalette();
+  Future<TaskPalette> palette() async =>
+      colors ?? Future.value(samplePalette());
   @override
   Future<TaskFrame> attach() async {
     if (!available) throw StateError('offline');
-    return current;
+    return attaching ?? Future.value(current);
   }
 
   @override
@@ -65,7 +71,7 @@ class FakeHost extends TaskHost {
     String text,
   ) async {
     events.add((runId, sequence, promptId, command, text));
-    return accepted;
+    return submission ?? Future.value(accepted);
   }
 }
 
@@ -318,5 +324,91 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
     expect(find.text('拒绝并停止'), findsOneWidget);
+  });
+  testWidgets('late receipt failure cannot disconnect a newer question', (
+    tester,
+  ) async {
+    final ack = Completer<void>();
+    final host = FakeHost(frame('PAUSED'))..receipt = ack.future;
+    await tester.pumpWidget(AriesTasks(host: host));
+    await tester.pump();
+    host.receipt = null;
+    final listener = tester.state(find.byType(AriesTasks)) as TaskListener;
+    listener.changed(frame('WAITING_INPUT', sequence: 2, prompt: 7));
+    await tester.pump();
+    ack.completeError(StateError('stale'));
+    await tester.pumpAndSettle();
+    expect(find.text('重新连接任务'), findsNothing);
+    expect(find.text('提交回答'), findsOneWidget);
+    expect(host.displayedFrames, [('task-1', 1), ('task-1', 2)]);
+  });
+  testWidgets(
+    'reconnect keeps the same draft and never replays an uncertain reply',
+    (tester) async {
+      final host = FakeHost(frame('WAITING_INPUT', prompt: 5));
+      await tester.pumpWidget(AriesTasks(host: host));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), '明天上午十点');
+      await tester.pump();
+      final reply = Completer<bool>();
+      host.submission = reply.future;
+      await tester.tap(find.text('提交回答'));
+      reply.completeError(StateError('lost'));
+      await tester.pumpAndSettle();
+      expect(find.text('重新连接任务'), findsOneWidget);
+      host.current = frame('WAITING_INPUT', prompt: 5, sequence: 2);
+      await tester.tap(find.text('重新连接任务'));
+      await tester.pumpAndSettle();
+      expect(find.text('明天上午十点'), findsOneWidget);
+      expect(host.events.length, 1);
+      expect(find.byType(SnackBar), findsNothing);
+      final listener = tester.state(find.byType(AriesTasks)) as TaskListener;
+      listener.changed(frame('WAITING_INPUT', sequence: 3, prompt: 6));
+      await tester.pumpAndSettle();
+      expect(find.text('明天上午十点'), findsNothing);
+    },
+  );
+  testWidgets('one layout receipt when a task and palette arrive together', (
+    tester,
+  ) async {
+    final first = Completer<TaskPalette>();
+    final host = FakeHost(frame('PAUSED', sequence: 2))..colors = first.future;
+    await tester.pumpWidget(AriesTasks(host: host));
+    final listener = tester.state(find.byType(AriesTasks)) as TaskListener;
+    listener.changed(frame('WAITING_CONFIRM', sequence: 5, prompt: 5));
+    listener.appearance(samplePalette(dark: true));
+    first.complete(samplePalette());
+    await tester.pumpAndSettle();
+    expect(host.displayedFrames, [('task-1', 5)]);
+    expect(
+      Theme.of(tester.element(find.byType(TaskPage))).brightness,
+      Brightness.dark,
+    );
+    expect(find.text('仅允许本次'), findsOneWidget);
+    expect(find.text('继续'), findsNothing);
+  });
+  testWidgets('unknown or incomplete states cannot dispatch a guessed action', (
+    tester,
+  ) async {
+    final host = FakeHost(frame('FUTURE_STATUS'));
+    await tester.pumpWidget(AriesTasks(host: host));
+    await tester.pumpAndSettle();
+    expect(find.text('暂停'), findsNothing);
+    final listener = tester.state(find.byType(AriesTasks)) as TaskListener;
+    listener.changed(frame('WAITING_CONFIRM', sequence: 2));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('仅允许本次'));
+    await tester.pump();
+    expect(host.events, isEmpty);
+  });
+  testWidgets('an empty prompt can still be explicitly rejected', (
+    tester,
+  ) async {
+    final host = FakeHost(frame('WAITING_INPUT', prompt: 2));
+    await tester.pumpWidget(AriesTasks(host: host));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('拒绝并停止'));
+    await tester.pump();
+    expect(host.events.single.$4, TaskCommand.reject);
   });
 }

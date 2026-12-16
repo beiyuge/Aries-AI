@@ -60,4 +60,5 @@ internal class AutomationRequestFailure(
     val retryAfterMs: Long? = null,
     message: String,
     cause: Throwable? = null,
+    val httpStatus: Int? = null,
 ) : IOException(message, cause)

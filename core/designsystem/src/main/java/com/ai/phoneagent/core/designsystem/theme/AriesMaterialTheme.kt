@@ -3,7 +3,9 @@ package com.ai.phoneagent.core.designsystem.theme
 import android.content.Context
 import android.content.res.Configuration
 import android.os.Build
+import androidx.annotation.ColorRes
 import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,7 +14,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
@@ -25,6 +26,7 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -32,14 +34,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.dimensionResource
+import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.font.FontVariation
-import androidx.compose.ui.text.ExperimentalTextApi
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -96,7 +96,7 @@ fun AriesMaterialTheme(
         }
 
     // 2. 基础配色方案：动态取色或基于资源的预设风格
-    val baseColorScheme: ColorScheme = when {
+    val styledColorScheme: ColorScheme = when {
         effectiveThemeColorStyle.isDynamic && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
             val accents = dynamicDarkColorScheme(context)
             if (darkTheme) accents else dynamicLightColorScheme(context).copy(
@@ -116,25 +116,8 @@ fun AriesMaterialTheme(
                 surfaceTint = accents.surfaceTint,
             )
         }
-        darkTheme -> {
-            buildDarkTokenColorScheme(tokenResourceContext)
-        }
-        else -> {
-            buildLightTokenColorScheme(tokenResourceContext)
-        }
+        else -> fixedColorScheme(tokenResourceContext, darkTheme, effectiveThemeColorStyle)
     }
-
-    val styledColorScheme =
-        if (effectiveThemeColorStyle.isDynamic) {
-            baseColorScheme
-        } else {
-            baseColorScheme
-                .applyThemeAccent(
-                    themeAccent = effectiveThemeColorStyle.accentOrDefault,
-                    context = tokenResourceContext,
-                )
-                .applyTokenSurfaceLadder(tokenResourceContext)
-        }
 
     val colorScheme: ColorScheme = if (darkTheme && amoledDark) {
         styledColorScheme.copy(
@@ -162,42 +145,34 @@ fun AriesMaterialTheme(
             extraLarge = RoundedCornerShape(dimensionResource(R.dimen.m3t_radius_xl)),
         )
 
-    // 动作控件材质（渐变/玻璃表面/高光）：固定风格走资源，动态取色按角色色推导。
-    // 经 CompositionLocal 下发，避免每个控件各自解析资源。
-    val actionStyle = if (effectiveThemeColorStyle.isDynamic) {
-        createDynamicAriesActionStyle(context, colorScheme, darkTheme)
-    } else {
-        createStaticAriesActionStyle(tokenResourceContext, effectiveThemeColorStyle, darkTheme)
-    }
-
-    // 4. 字号缩放 + 字体族：更新全部 M3 字号文本样式
+    // 3. 字号缩放 + 字体族：更新全部 M3 字号文本样式
     val effectiveFontFamily = if (fontFamily == FontFamily.Default) AriesFontFamily else fontFamily
-    val baseTypography = Typography(
-        headlineLarge = TextStyle(fontSize = with(androidx.compose.ui.platform.LocalDensity.current) { dimensionResource(R.dimen.aries_type_hero).toSp() }, fontWeight = FontWeight.SemiBold),
-        headlineMedium = TextStyle(fontSize = with(androidx.compose.ui.platform.LocalDensity.current) { dimensionResource(R.dimen.aries_type_headline).toSp() }, fontWeight = FontWeight.SemiBold),
-        titleLarge = TextStyle(fontSize = with(androidx.compose.ui.platform.LocalDensity.current) { dimensionResource(R.dimen.aries_type_title).toSp() }, fontWeight = FontWeight.SemiBold),
-        bodyLarge = TextStyle(fontSize = with(androidx.compose.ui.platform.LocalDensity.current) { dimensionResource(R.dimen.aries_type_body).toSp() }),
-        bodyMedium = TextStyle(fontSize = with(androidx.compose.ui.platform.LocalDensity.current) { dimensionResource(R.dimen.aries_type_body).toSp() }),
-        bodySmall = TextStyle(fontSize = with(androidx.compose.ui.platform.LocalDensity.current) { dimensionResource(R.dimen.aries_type_caption).toSp() }),
-    )
-    val typography: Typography =
-        Typography(
-            displayLarge = baseTypography.displayLarge.scaledBy(fontScale).withFontFamily(effectiveFontFamily),
-            displayMedium = baseTypography.displayMedium.scaledBy(fontScale).withFontFamily(effectiveFontFamily),
-            displaySmall = baseTypography.displaySmall.scaledBy(fontScale).withFontFamily(effectiveFontFamily),
-            headlineLarge = baseTypography.headlineLarge.scaledBy(fontScale).withFontFamily(effectiveFontFamily),
-            headlineMedium = baseTypography.headlineMedium.scaledBy(fontScale).withFontFamily(effectiveFontFamily),
-            headlineSmall = baseTypography.headlineSmall.scaledBy(fontScale).withFontFamily(effectiveFontFamily),
-            titleLarge = baseTypography.titleLarge.scaledBy(fontScale).withFontFamily(effectiveFontFamily),
-            titleMedium = baseTypography.titleMedium.scaledBy(fontScale).withFontFamily(effectiveFontFamily),
-            titleSmall = baseTypography.titleSmall.scaledBy(fontScale).withFontFamily(effectiveFontFamily),
-            bodyLarge = baseTypography.bodyLarge.scaledBy(fontScale).withFontFamily(effectiveFontFamily),
-            bodyMedium = baseTypography.bodyMedium.scaledBy(fontScale).withFontFamily(effectiveFontFamily),
-            bodySmall = baseTypography.bodySmall.scaledBy(fontScale).withFontFamily(effectiveFontFamily),
-            labelLarge = baseTypography.labelLarge.scaledBy(fontScale).withFontFamily(effectiveFontFamily),
-            labelMedium = baseTypography.labelMedium.scaledBy(fontScale).withFontFamily(effectiveFontFamily),
-            labelSmall = baseTypography.labelSmall.scaledBy(fontScale).withFontFamily(effectiveFontFamily),
+    val typography = remember(fontScale, effectiveFontFamily) {
+        val base = Typography()
+        fun TextStyle.scaled() = copy(
+            fontFamily = effectiveFontFamily,
+            fontSize = fontSize * fontScale,
+            lineHeight = lineHeight * fontScale,
         )
+        Typography(
+            displayLarge = base.displayLarge.scaled(),
+            displayMedium = base.displayMedium.scaled(),
+            displaySmall = base.displaySmall.scaled(),
+            headlineLarge = base.headlineLarge.scaled(),
+            headlineMedium = base.headlineMedium.scaled(),
+            headlineSmall = base.headlineSmall.scaled(),
+            titleLarge = base.titleLarge.scaled(),
+            titleMedium = base.titleMedium.scaled(),
+            titleSmall = base.titleSmall.scaled(),
+            bodyLarge = base.bodyLarge.scaled(),
+            bodyMedium = base.bodyMedium.scaled(),
+            bodySmall = base.bodySmall.scaled(),
+            labelLarge = base.labelLarge.scaled(),
+            labelMedium = base.labelMedium.scaled(),
+            // The floating navigation tabs use their own fixed text size.
+            labelSmall = base.labelSmall.scaled().copy(lineHeight = base.labelSmall.lineHeight),
+        )
+    }
 
     MaterialTheme(
         colorScheme = colorScheme,
@@ -205,8 +180,7 @@ fun AriesMaterialTheme(
         typography = typography,
         content = {
             CompositionLocalProvider(
-                LocalAriesBackdrop provides AriesBackdropStyle(darkTheme, amoledDark, effectiveThemeColorStyle == ThemeColorStyle.DEFAULT),
-                LocalAriesActionStyle provides actionStyle,
+                LocalAriesBackdrop provides AriesBackdropStyle(darkTheme, amoledDark, effectiveThemeColorStyle),
                 androidx.compose.material3.LocalContentColor provides colorScheme.onSurface,
             ) {
                 AriesBackdrop { content() }
@@ -215,13 +189,11 @@ fun AriesMaterialTheme(
     )
 }
 
-/** 按比例缩放文本字号。 */
-private fun TextStyle.scaledBy(factor: Float): TextStyle =
-    copy(fontSize = fontSize * factor)
-
-/** 替换文本样式的字体族。 */
-private fun TextStyle.withFontFamily(fontFamily: FontFamily): TextStyle =
-    copy(fontFamily = fontFamily)
+/** Resolve the chosen palette on Aries surfaces, including forced light/dark resources. */
+internal fun fixedColorScheme(context: Context, dark: Boolean, style: ThemeColorStyle): ColorScheme {
+    val base = if (dark) buildDarkTokenColorScheme(context) else buildLightTokenColorScheme(context)
+    return base.applyThemeAccent(style.accentOrDefault, context).applyTokenSurfaceLadder(context)
+}
 
 /** 基于资源令牌构建深色配色方案。 */
 private fun buildDarkTokenColorScheme(context: Context): ColorScheme =
@@ -304,8 +276,16 @@ private fun ColorScheme.applyTokenSurfaceLadder(context: Context): ColorScheme =
     )
 
 /** 将颜色资源解析为 Compose [Color]。 */
-private fun Context.themeColor(colorResId: Int): Color =
+internal fun Context.themeColor(@ColorRes colorResId: Int): Color =
     Color(ContextCompat.getColor(this, colorResId))
+
+internal fun Context.withNightMode(configuration: Configuration, isDark: Boolean): Context {
+    val themedConfiguration = Configuration(configuration).apply {
+        val mode = if (isDark) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO
+        uiMode = (uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or mode
+    }
+    return createConfigurationContext(themedConfiguration)
+}
 
 /** 主题预览用的示例内容。 */
 @Composable

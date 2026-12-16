@@ -4,8 +4,14 @@ import com.ai.phoneagent.data.preferences.ChatProfile
 
 internal fun ChatProfile.remoteEndpoint(): String = when {
     aries -> AriesApiClient.ARIES_API_V1_BASE_URL
-    !thirdParty || endpoint.isBlank() -> AutoGlmClient.DEFAULT_BASE_URL
-    else -> endpoint.trim().let { if ("://" in it) it else "https://$it" }
+    !thirdParty -> AutoGlmClient.DEFAULT_BASE_URL
+    else -> providerEndpoint(endpoint).orEmpty()
+}
+
+internal fun ChatProfile.resolvedModel(images: Boolean = false, automation: Boolean = false) = when {
+    !local && !aries && (thirdParty || providerId == "official") -> model.trim()
+    else -> ChatModelResolver.resolve(local, aries, thirdParty,
+        if (automation) AriesApiClient.ARIES_AUTOMATION_MODEL else selected, model, images)
 }
 
 /** 为单次请求解析模型；图像与自动化能力保持显式判断。 */

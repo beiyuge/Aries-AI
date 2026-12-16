@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
+import '../../design_system/expressive.dart';
 import '../../core/task_api.g.dart';
-import 'home.dart';
+import 'home_actions.dart';
 import 'home_copy.dart';
 
 class HistoryPage extends StatefulWidget {
@@ -73,7 +74,7 @@ class _HistoryPageState extends State<HistoryPage> {
       .replaceAll(_lines, ' ')
       .trim();
 
-  Widget tile(HistoryPreview row) {
+  Widget tile(HistoryPreview row, int index, int count) {
     final preview = excerpt(row.preview);
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
@@ -92,117 +93,113 @@ class _HistoryPageState extends State<HistoryPage> {
       setState(() => confirming = row.id);
     }
 
-    return Material(
+    return GroupItem(
       key: ValueKey(row.id),
+      index: index,
+      count: count,
       color: deleting
           ? colors.errorContainer
           : selected
           ? colors.primaryContainer
           : colors.surfaceContainer,
-      borderRadius: BorderRadius.circular(p.radius),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: busy || deleting
-            ? null
-            : () => submit(HomeCommand.select, row.id),
-        onLongPress: busy || deleting ? null : confirm,
-        child: Padding(
-          padding: EdgeInsetsDirectional.only(
-            start: p.padding,
-            end: p.gap / 2,
-            top: p.gap,
-            bottom: p.gap,
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  if (selected && !deleting) ...[
-                    Icon(
-                      Icons.chat_bubble_outline_rounded,
-                      color: colors.onPrimaryContainer,
-                      size: 18,
-                    ),
-                    SizedBox(width: p.gap / 2),
-                  ],
-                  Expanded(
-                    child: Text(
-                      row.title.isEmpty ? HomeCopy.untitled : row.title,
-                      style: theme.textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w600,
-                        color: deleting
-                            ? colors.onErrorContainer
-                            : selected
-                            ? colors.onPrimaryContainer
-                            : colors.onSurface,
-                      ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
+      onTap: busy || deleting ? null : () => submit(HomeCommand.select, row.id),
+      onLongPress: busy || deleting ? null : confirm,
+      child: Padding(
+        padding: EdgeInsetsDirectional.only(
+          start: p.padding,
+          end: p.gap / 2,
+          top: p.gap,
+          bottom: p.gap,
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                if (selected && !deleting) ...[
+                  Icon(
+                    Icons.chat_bubble_outline_rounded,
+                    color: colors.onPrimaryContainer,
+                    size: 18,
                   ),
-                  if (!deleting) ...[
-                    SizedBox(width: p.gap / 2),
-                    if (!large)
-                      ConstrainedBox(
-                        constraints: BoxConstraints(
-                          maxWidth: MediaQuery.sizeOf(context).width * .36,
-                        ),
-                        child: date,
-                      ),
-                    IconButton(
-                      tooltip: HomeCopy.delete,
-                      onPressed: busy ? null : confirm,
-                      icon: const Icon(Icons.delete_outline_rounded, size: 20),
-                    ),
-                  ],
+                  SizedBox(width: p.gap / 2),
                 ],
-              ),
-              if (!deleting && large) date,
-              if (deleting) ...[
-                SizedBox(height: p.gap),
-                Text(
-                  HomeCopy.deleteNote,
-                  style: TextStyle(color: colors.onErrorContainer),
-                ),
-                Align(
-                  alignment: Alignment.centerRight,
-                  child: Wrap(
-                    children: [
-                      TextButton(
-                        onPressed: busy
-                            ? null
-                            : () => setState(() => confirming = null),
-                        child: const Text(HomeCopy.cancel),
-                      ),
-                      TextButton(
-                        onPressed: busy
-                            ? null
-                            : () => submit(HomeCommand.delete, row.id),
-                        style: TextButton.styleFrom(
-                          foregroundColor: colors.error,
-                        ),
-                        child: const Text(HomeCopy.confirmDelete),
-                      ),
-                    ],
-                  ),
-                ),
-              ] else if (preview.isNotEmpty && preview != row.title)
-                Padding(
-                  padding: EdgeInsets.only(right: p.gap, bottom: p.gap / 2),
+                Expanded(
                   child: Text(
-                    preview,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      color: selected
+                    row.title.isEmpty ? HomeCopy.untitled : row.title,
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w600,
+                      color: deleting
+                          ? colors.onErrorContainer
+                          : selected
                           ? colors.onPrimaryContainer
-                          : colors.onSurfaceVariant,
+                          : colors.onSurface,
                     ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                   ),
                 ),
-            ],
-          ),
+                if (!deleting) ...[
+                  SizedBox(width: p.gap / 2),
+                  if (!large)
+                    ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxWidth: MediaQuery.sizeOf(context).width * .36,
+                      ),
+                      child: date,
+                    ),
+                  IconButton(
+                    tooltip: HomeCopy.delete,
+                    onPressed: busy ? null : confirm,
+                    icon: const Icon(Icons.delete_outline_rounded, size: 20),
+                  ),
+                ],
+              ],
+            ),
+            if (!deleting && large) date,
+            if (deleting) ...[
+              SizedBox(height: p.gap),
+              Text(
+                HomeCopy.deleteNote,
+                style: TextStyle(color: colors.onErrorContainer),
+              ),
+              Align(
+                alignment: Alignment.centerRight,
+                child: Wrap(
+                  children: [
+                    TextButton(
+                      onPressed: busy
+                          ? null
+                          : () => setState(() => confirming = null),
+                      child: const Text(HomeCopy.cancel),
+                    ),
+                    TextButton(
+                      onPressed: busy
+                          ? null
+                          : () => submit(HomeCommand.delete, row.id),
+                      style: TextButton.styleFrom(
+                        foregroundColor: colors.error,
+                      ),
+                      child: const Text(HomeCopy.confirmDelete),
+                    ),
+                  ],
+                ),
+              ),
+            ] else if (preview.isNotEmpty && preview != row.title)
+              Padding(
+                padding: EdgeInsets.only(right: p.gap, bottom: p.gap / 2),
+                child: Text(
+                  preview,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: selected
+                        ? colors.onPrimaryContainer
+                        : colors.onSurfaceVariant,
+                  ),
+                ),
+              ),
+          ],
         ),
       ),
     );
@@ -237,7 +234,7 @@ class _HistoryPageState extends State<HistoryPage> {
                   fontWeight: FontWeight.bold,
                 ),
               ),
-              TextButton.icon(
+              FilledButton.tonalIcon(
                 onPressed: busy ? null : () => submit(HomeCommand.newChat),
                 icon: const Icon(Icons.add_comment_outlined),
                 label: const Text(HomeCopy.newChat),
@@ -257,7 +254,7 @@ class _HistoryPageState extends State<HistoryPage> {
                 filled: true,
                 fillColor: theme.colorScheme.surfaceContainer,
                 border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(p.radius),
+                  borderRadius: BorderRadius.circular(Expressive.large),
                   borderSide: BorderSide.none,
                 ),
                 suffixIcon: search.text.isEmpty
@@ -283,8 +280,8 @@ class _HistoryPageState extends State<HistoryPage> {
           );
         }
         return Padding(
-          padding: EdgeInsets.only(bottom: p.gap),
-          child: tile(rows[index - 2]),
+          padding: const EdgeInsets.only(bottom: Expressive.gap),
+          child: tile(rows[index - 2], index - 2, rows.length),
         );
       },
     );

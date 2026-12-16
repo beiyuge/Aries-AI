@@ -45,6 +45,8 @@ class TaskPalette {
     required this.radius,
     required this.padding,
     required this.gap,
+    this.fontScale,
+    this.fontFamily,
   });
   int primary;
   int surface;
@@ -55,6 +57,8 @@ class TaskPalette {
   double radius;
   double padding;
   double gap;
+  double? fontScale;
+  String? fontFamily;
 }
 
 @HostApi()
@@ -171,6 +175,11 @@ enum HomeCommand {
   alarmTime,
   confirmAlarm,
   dismissAlarm,
+  retryMessage,
+  editMessage,
+  taskAction,
+  taskDetails,
+  openLink,
 }
 
 enum VoicePhase {
@@ -262,6 +271,94 @@ class AlarmFrame {
   bool valid;
 }
 
+/// Only names and text used for rendering cross the bridge. The database
+/// retains ownership of attachments, execution records and pending approvals.
+class TranscriptLine {
+  TranscriptLine({
+    required this.index,
+    required this.author,
+    required this.body,
+    required this.isUser,
+    required this.files,
+    required this.retryable,
+    this.thinking,
+    this.thinkingMs,
+  });
+  int index;
+  String author;
+  String body;
+  bool isUser;
+  List<String> files;
+  bool retryable;
+  String? thinking;
+  int? thinkingMs;
+}
+
+enum CardAction { confirm, cancel, retry, setup, authorize }
+
+class TranscriptCard {
+  TranscriptCard({
+    required this.index,
+    required this.command,
+    required this.status,
+    required this.enabled,
+    required this.details,
+    this.summary,
+    this.action,
+    this.background,
+    this.countdown,
+  });
+  int index;
+  String command;
+  String status;
+  bool enabled;
+  bool details;
+  String? summary;
+  CardAction? action;
+  bool? background;
+  int? countdown;
+}
+
+class LiveReply {
+  LiveReply({
+    required this.id,
+    required this.author,
+    required this.body,
+    this.thinking,
+  });
+  String id;
+  String author;
+  String body;
+  String? thinking;
+}
+
+/// Stable messages are pulled a page at a time, independently of microphone
+/// levels, streaming text and countdown frames.
+class TranscriptFrame {
+  TranscriptFrame({
+    required this.version,
+    required this.length,
+    required this.scroll,
+    required this.plain,
+    required this.expandThinking,
+    required this.wrapCode,
+    required this.lineNumbers,
+    required this.collapseCode,
+    required this.cards,
+    this.live,
+  });
+  int version;
+  int length;
+  int scroll;
+  bool plain;
+  bool expandThinking;
+  bool wrapCode;
+  bool lineNumbers;
+  bool collapseCode;
+  List<TranscriptCard> cards;
+  LiveReply? live;
+}
+
 class HomeFrame {
   HomeFrame({
     required this.revision,
@@ -271,6 +368,7 @@ class HomeFrame {
     this.history,
     this.composer,
     this.alarm,
+    this.transcript,
   });
   int revision;
   TaskPalette palette;
@@ -279,13 +377,21 @@ class HomeFrame {
   List<HistoryPreview>? history;
   ComposerFrame? composer;
   AlarmFrame? alarm;
+  TranscriptFrame? transcript;
 }
 
 @HostApi()
 abstract class HomeHost {
   @async
   HomeFrame attach();
-  void displayed(int revision, double height);
+  void displayed(int revision);
+  List<TranscriptLine>? readMessages(
+    int conversationId,
+    int version,
+    int before,
+  );
+  @async
+  bool saveFile(int revision, String extension, Uint8List contents);
   @async
   bool submit(int revision, HomeCommand command, int token, String value);
 }
@@ -293,4 +399,341 @@ abstract class HomeHost {
 @FlutterApi()
 abstract class HomeListener {
   void changed(HomeFrame frame);
+}
+
+enum SettingsDestination { home, model, appearance, membership }
+
+enum SettingsProvider { official, custom, local, aries }
+
+enum SettingsCommand {
+  back,
+  openModel,
+  openAppearance,
+  openMembership,
+  openAutomation,
+  openConsole,
+  openPermissions,
+  openAbout,
+  provider,
+  removeProvider,
+  selectKey,
+  removeKey,
+  verifyConnection,
+  refreshModels,
+  manualModel,
+  keyPortal,
+  download,
+  login,
+  logout,
+  showModels,
+  dismissModels,
+  selectModel,
+  theme,
+  palette,
+  amoled,
+  fontFamily,
+  fontScale,
+  plainMessages,
+  expandThinking,
+  codeWrap,
+  codeNumbers,
+  codeCollapse,
+}
+
+class SettingsSwatch {
+  SettingsSwatch({required this.id, required this.colors});
+  String id;
+  List<int> colors;
+}
+
+class SettingsAppearance {
+  SettingsAppearance({
+    required this.theme,
+    required this.palette,
+    required this.swatches,
+    required this.dark,
+    required this.amoled,
+    required this.fontFamily,
+    required this.fontScale,
+    required this.plainMessages,
+    required this.expandThinking,
+    required this.codeWrap,
+    required this.codeNumbers,
+    required this.codeCollapse,
+  });
+  String theme;
+  String palette;
+  List<SettingsSwatch> swatches;
+  bool dark;
+  bool amoled;
+  String fontFamily;
+  double fontScale;
+  bool plainMessages;
+  bool expandThinking;
+  bool codeWrap;
+  bool codeNumbers;
+  bool codeCollapse;
+}
+
+class ProviderOption {
+  ProviderOption({
+    required this.id,
+    required this.name,
+    required this.endpoint,
+    required this.keyCount,
+  });
+  String id;
+  String name;
+  String endpoint;
+  int keyCount;
+}
+
+class ProviderKey {
+  ProviderKey({required this.id, required this.name});
+  String id;
+  String name;
+}
+
+/// Only the active service's opaque key IDs and labels are projected.
+/// No secret, suffix, length or authentication token is returned to Flutter.
+class SettingsConnection {
+  SettingsConnection({
+    required this.unlocked,
+    required this.activeProvider,
+    required this.services,
+    required this.keys,
+    required this.activeKey,
+    this.downloadLabel,
+    required this.canDownload,
+    required this.signingIn,
+    this.selectedModel,
+    this.models,
+    required this.loadingModels,
+    this.modelCount,
+    this.discoveryHint,
+  });
+  bool unlocked;
+  String activeProvider;
+  List<ProviderOption> services;
+  List<ProviderKey> keys;
+  String activeKey;
+  String? downloadLabel;
+  bool canDownload;
+  bool signingIn;
+  String? selectedModel;
+  List<String>? models;
+  bool loadingModels;
+  int? modelCount;
+  String? discoveryHint;
+}
+
+class SettingsFrame {
+  SettingsFrame({
+    required this.revision,
+    required this.page,
+    required this.palette,
+    required this.embedded,
+    required this.provider,
+    required this.providerName,
+    required this.account,
+    required this.model,
+    required this.status,
+    required this.positive,
+    required this.checking,
+    this.accessibility,
+    this.countdown,
+    this.connection,
+    this.appearance,
+  });
+  int revision;
+  SettingsDestination page;
+  TaskPalette palette;
+  bool embedded;
+  SettingsProvider provider;
+  String providerName;
+  String account;
+  String model;
+  String status;
+  bool positive;
+  bool checking;
+  String? accessibility;
+  bool? countdown;
+  SettingsConnection? connection;
+  SettingsAppearance? appearance;
+}
+
+@HostApi()
+abstract class SettingsHost {
+  @async
+  SettingsFrame attach();
+  void displayed(int revision);
+  @async
+  bool submit(int revision, SettingsCommand command, String value);
+
+  /// A missing ID creates a service. Credentials are one-way editor inputs.
+  @async
+  bool saveProvider(
+    int revision,
+    String? id,
+    String name,
+    String endpoint,
+    String model,
+    String? label,
+    String? credential,
+  );
+  @async
+  bool saveKey(int revision, String? id, String label, String? credential);
+}
+
+@FlutterApi()
+abstract class SettingsListener {
+  void changed(SettingsFrame frame);
+}
+
+/// Only the current page crosses this channel. Downloads use an index into the
+/// rendered release, never a URL or a credential provided by the renderer.
+enum GuidePage {
+  welcome,
+  agreement,
+  terms,
+  permissions,
+  about,
+  feedback,
+  licenses,
+  history,
+  release,
+}
+
+enum GuideCommand {
+  back,
+  next,
+  terms,
+  accept,
+  finish,
+  configure,
+  accessibility,
+  overlay,
+  microphone,
+  checkUpdates,
+  history,
+  agreement,
+  licenses,
+  website,
+  repository,
+  contact,
+  developer,
+  alias,
+  feedback,
+  exportFeedback,
+  prerelease,
+  retry,
+  more,
+  notes,
+  publication,
+  download,
+}
+
+class GuideAction {
+  GuideAction({required this.command, this.flag, this.item, this.source});
+  GuideCommand command;
+  bool? flag;
+  int? item;
+  int? source;
+}
+
+class GuidePermissions {
+  GuidePermissions({
+    required this.accessibility,
+    required this.overlay,
+    required this.microphone,
+  });
+  bool accessibility;
+  bool overlay;
+  bool microphone;
+}
+
+class GuideRelease {
+  GuideRelease({
+    required this.version,
+    required this.title,
+    required this.date,
+    required this.prerelease,
+    required this.sources,
+    this.notes,
+  });
+  String version;
+  String title;
+  String date;
+  bool prerelease;
+  List<String> sources;
+  String? notes;
+}
+
+class GuideHistory {
+  GuideHistory({
+    required this.items,
+    required this.loading,
+    required this.includePrerelease,
+    required this.hasMore,
+    this.error,
+  });
+  List<GuideRelease> items;
+  bool loading;
+  bool includePrerelease;
+  bool hasMore;
+  String? error;
+}
+
+class GuideAbout {
+  GuideAbout({
+    required this.version,
+    required this.promptVersion,
+    required this.checking,
+    required this.current,
+    this.error,
+    this.update,
+  });
+  String version;
+  String promptVersion;
+  bool checking;
+  bool current;
+  String? error;
+  GuideRelease? update;
+}
+
+class GuideFrame {
+  GuideFrame({
+    required this.revision,
+    required this.page,
+    required this.palette,
+    this.firstRun,
+    this.terms,
+    this.permissions,
+    this.about,
+    this.history,
+    this.release,
+  });
+  int revision;
+  GuidePage page;
+  TaskPalette palette;
+  bool? firstRun;
+  String? terms;
+  GuidePermissions? permissions;
+  GuideAbout? about;
+  GuideHistory? history;
+  GuideRelease? release;
+}
+
+@HostApi()
+abstract class GuideHost {
+  @async
+  GuideFrame attach();
+  void displayed(int revision);
+  @async
+  bool submit(int revision, GuideAction action);
+}
+
+@FlutterApi()
+abstract class GuideListener {
+  void changed(GuideFrame frame);
 }

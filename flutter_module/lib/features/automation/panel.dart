@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_localizations/flutter_localizations.dart';
+import '../../core/android_surface.dart';
 import '../../core/task_api.g.dart';
-import '../../design_system/aries_theme.dart';
 import 'panel_copy.dart';
 import 'panel_page.dart';
 
@@ -15,96 +14,44 @@ class AutomationPanel extends StatefulWidget {
   State<AutomationPanel> createState() => _AutomationPanelState();
 }
 
-class _AutomationPanelState extends State<AutomationPanel>
+class _AutomationPanelState extends AndroidSurface<AutomationPanel, PanelFrame>
     implements PanelListener {
-  late final PanelHost host = widget.host ?? PanelHost();
-  final messenger = GlobalKey<ScaffoldMessengerState>();
-  PanelFrame? current;
+  late final host = widget.host ?? PanelHost();
   bool sending = false;
-  bool disconnected = false;
 
   @override
-  void initState() {
-    super.initState();
-    PanelListener.setUp(this);
-    connect();
-  }
-
+  TaskPalette? get palette => frame?.palette;
   @override
-  void dispose() {
-    PanelListener.setUp(null);
-    super.dispose();
-  }
-
-  Future<void> connect() async {
-    try {
-      changed(await host.attach());
-    } catch (_) {
-      if (mounted) setState(() => disconnected = true);
-    }
-  }
-
+  String get retryLabel => PanelCopy.reconnect;
   @override
-  void changed(PanelFrame frame) {
-    if (!mounted || (current?.revision ?? -1) > frame.revision) return;
-    setState(() {
-      current = frame;
-      disconnected = false;
-    });
-    WidgetsBinding.instance.addPostFrameCallback((_) async {
-      if (!mounted || current != frame) return;
-      try {
-        await host.displayed(frame.revision);
-      } catch (_) {
-        if (mounted && current == frame) setState(() => disconnected = true);
-      }
-    });
-  }
+  void listen(bool enabled) => PanelListener.setUp(enabled ? this : null);
+  @override
+  Future<PanelFrame> attach() => host.attach();
+  @override
+  bool accepts(PanelFrame old, PanelFrame next) =>
+      old.revision <= next.revision;
+  @override
+  Future<void> displayed(PanelFrame frame) => host.displayed(frame.revision);
 
   Future<void> submit(
-    PanelFrame frame,
+    PanelFrame origin,
     PanelCommand command, [
     String value = '',
   ]) async {
-    if (sending || disconnected || frame != current) return;
+    if (sending || !active(origin)) return;
     setState(() => sending = true);
     try {
-      final ok = await host.submit(frame.revision, command, value);
-      if (mounted && !ok) {
-        messenger.currentState
-          ?..clearSnackBars()
-          ..showSnackBar(const SnackBar(content: Text(PanelCopy.changed)));
-        await connect();
-      }
-    } catch (_) {
-      if (mounted) setState(() => disconnected = true);
+      await dispatch(
+        origin,
+        () => host.submit(origin.revision, command, value),
+        rejected: PanelCopy.changed,
+      );
     } finally {
       if (mounted) setState(() => sending = false);
     }
   }
 
   @override
-  Widget build(BuildContext context) {
-    final frame = current;
-    return MaterialApp(
-      scaffoldMessengerKey: messenger,
-      debugShowCheckedModeBanner: false,
-      supportedLocales: const [Locale('zh', 'CN')],
-      localizationsDelegates: GlobalMaterialLocalizations.delegates,
-      theme: ariesTheme(frame?.palette),
-      home: disconnected
-          ? Scaffold(
-              body: Center(
-                child: FilledButton.icon(
-                  onPressed: connect,
-                  icon: const Icon(Icons.sync),
-                  label: const Text(PanelCopy.reconnect),
-                ),
-              ),
-            )
-          : frame == null
-          ? const Scaffold(body: Center(child: CircularProgressIndicator()))
-          : PanelView(frame: frame, pending: sending, submit: submit),
-    );
-  }
+  Widget content(PanelFrame frame) =>
+      PanelView(frame: frame, pending: sending, submit: submit);
 }

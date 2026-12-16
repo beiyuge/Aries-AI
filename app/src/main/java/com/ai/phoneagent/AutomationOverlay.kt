@@ -3,8 +3,6 @@ package com.ai.phoneagent
 import android.content.Context
 import android.graphics.PixelFormat
 import android.provider.Settings
-import android.text.InputType
-import android.text.method.ScrollingMovementMethod
 import android.util.Log
 import android.view.ContextThemeWrapper
 import android.view.Gravity
@@ -15,20 +13,16 @@ import android.view.ViewConfiguration
 import android.view.WindowManager
 import android.view.WindowManager.LayoutParams
 import android.view.inputmethod.InputMethodManager
-import android.widget.EditText
 import android.widget.FrameLayout
-import android.widget.TextView
 import androidx.annotation.MainThread
 import androidx.core.view.doOnAttach
 import androidx.core.view.doOnDetach
 import androidx.core.view.isVisible
-import androidx.core.widget.doAfterTextChanged
 import com.ai.phoneagent.automation.ControlEvent
+import com.ai.phoneagent.automation.OverlayContent
 import com.ai.phoneagent.core.automation.TaskSnapshot
 import com.ai.phoneagent.core.automation.TaskStatus
 import com.ai.phoneagent.core.automation.alarm.AlarmPrompt
-import com.ai.phoneagent.core.automation.alarm.initialText
-import com.ai.phoneagent.core.automation.alarm.title
 import com.ai.phoneagent.core.designsystem.R as DesignR
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -181,10 +175,10 @@ class AutomationOverlay(private val notification: AutomationLiveNotification) {
     private class Panel(
         context: Context,
         type: Int,
-        private val alarm: AlarmPrompt?,
-        private val send: (String, Long, ControlEvent) -> Boolean,
+        alarm: AlarmPrompt?,
+        send: (String, Long, ControlEvent) -> Boolean,
     ) {
-        private val theme = ContextThemeWrapper(context, R.style.Theme_PhoneAgent)
+        private val theme = ContextThemeWrapper(context, DesignR.style.Theme_PhoneAgent)
         private val windows = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
         private val margin = theme.resources.getDimensionPixelSize(DesignR.dimen.m3t_spacing_md)
         private val width = theme.resources.getDimensionPixelSize(R.dimen.m3t_automation_panel_width)
@@ -201,27 +195,14 @@ class AutomationOverlay(private val notification: AutomationLiveNotification) {
         }
         val root: View = LayoutInflater.from(theme).inflate(R.layout.automation_overlay, FrameLayout(theme), false)
         private val header = root.findViewById<View>(R.id.automation_panel_header)
-        private val title = root.findViewById<TextView>(R.id.automation_panel_title)
-        private val status = root.findViewById<TextView>(R.id.automation_panel_status)
         private val chevron = root.findViewById<View>(R.id.automation_panel_chevron)
         private val body = root.findViewById<View>(R.id.automation_panel_body)
-        private val message = root.findViewById<TextView>(R.id.automation_panel_message)
-        private val answer = root.findViewById<EditText>(R.id.automation_panel_answer)
-        private val positive = root.findViewById<TextView>(R.id.automation_panel_positive)
-        private val negative = root.findViewById<TextView>(R.id.automation_panel_negative)
-        private var frame: TaskSnapshot? = null
+        private val content = OverlayContent(root, alarm, send) { expand(false) }
+        private val answer get() = content.answer
         private var isolated: VirtualScreenPanel? = null
-        private var pending = false
         private var hidden = 0
 
         fun show(initial: TaskSnapshot, maxSteps: Int) {
-            message.movementMethod = ScrollingMovementMethod.getInstance()
-            if (alarm != null) {
-                answer.inputType = InputType.TYPE_CLASS_NUMBER
-                answer.setSingleLine(true)
-                answer.setHint(R.string.alarm_time_label)
-            }
-            answer.doAfterTextChanged { updateReview() }
             header.setOnClickListener { expand(!body.isVisible) }
             enableDrag()
             bind(initial, maxSteps)
@@ -229,101 +210,18 @@ class AutomationOverlay(private val notification: AutomationLiveNotification) {
         }
 
         fun bind(next: TaskSnapshot, maxSteps: Int) {
-            val previous = frame
-            if (previous != null && next.sequence <= previous.sequence) return
-            frame = next
+            val previous = content.frame
+            if (!content.bind(next, maxSteps)) return
             if (next.isolated && isolated == null) isolated = VirtualScreenPanel(root)
-            pending = false
-            val asking = next.promptId != 0L
-            val input = next.status == TaskStatus.WAITING_INPUT
-            val paused = next.status == TaskStatus.PAUSED
-            title.text = if (alarm != null) theme.getString(alarm.request.title)
-                else theme.getString(R.string.automation_overlay_progress, next.steps, maxSteps)
-            updateStatus()
-            message.text = next.message.ifBlank { next.log.substringAfterLast('\n') }
-            message.scrollTo(0, 0)
-            answer.setText(alarm?.request?.initialText.orEmpty())
-            answer.isVisible = input
-            positive.setText(when (next.status) {
-                TaskStatus.WAITING_CONFIRM -> R.string.automation_overlay_allow
-                TaskStatus.WAITING_INPUT -> if (alarm != null) R.string.alarm_submit else R.string.automation_overlay_submit
-                TaskStatus.TAKE_OVER -> R.string.automation_overlay_continue
-                TaskStatus.VERIFY -> R.string.automation_overlay_verified
-                TaskStatus.PAUSED -> R.string.automation_resume
-                else -> R.string.automation_pause
-            })
-            negative.setText(when {
-                alarm != null -> R.string.action_cancel
-                asking -> R.string.automation_overlay_reject
-                else -> R.string.automation_stop
-            })
-            negative.setOnClickListener { submit(next, if (asking) "reject" else "cancel") }
-            positive.setOnClickListener {
-                val action = when {
-                    asking -> "accept"
-                    paused -> "resume"
-                    else -> "pause"
-                }
-                submit(next, action, if (input) answer.text.toString().trim() else "")
+            if (previous?.status != next.status || previous.promptId != next.promptId) {
+                expand(next.promptId != 0L || next.status == TaskStatus.PAUSED)
+            } else if (body.isVisible) {
+                isolated?.update(true, next.status, params.width)
             }
-            updateButtons()
-            if (asking || previous?.status != next.status) expand(asking || paused)
-            else if (body.isVisible) isolated?.update(true, next.status, params.width)
-        }
-
-        private fun updateStatus() {
-            status.setText(when {
-                pending -> R.string.automation_overlay_sent
-                alarm?.review?.valid == true -> R.string.automation_waiting_confirm
-                else -> when (frame?.status) {
-                    TaskStatus.WAITING_CONFIRM -> R.string.automation_waiting_confirm
-                    TaskStatus.WAITING_INPUT -> R.string.automation_waiting_input
-                    TaskStatus.TAKE_OVER -> R.string.automation_overlay_takeover
-                    TaskStatus.VERIFY -> R.string.automation_overlay_verify
-                    TaskStatus.PAUSED -> R.string.ui_v2_paused
-                    else -> if (frame?.isolated == true) R.string.automation_isolated_running else R.string.automation_scene_running
-                }
-            })
-            status.setTextColor(theme.getColor(
-                if (frame?.promptId != 0L && !pending) DesignR.color.m3t_warning else DesignR.color.m3t_on_surface_variant,
-            ))
-        }
-
-        private fun updateReview() {
-            if (alarm != null && !pending && frame != null) {
-                alarm.edit(answer.text.toString())
-                message.text = alarm.review.description(theme)
-                updateStatus()
-            }
-            updateButtons()
-        }
-
-        private fun updateButtons() {
-            positive.isEnabled = !pending && when {
-                alarm != null -> alarm.review.valid
-                frame?.status == TaskStatus.WAITING_INPUT -> answer.text.isNotBlank()
-                else -> true
-            }
-            positive.alpha = if (positive.isEnabled) 1f else 0.45f
-            negative.isEnabled = !pending
-        }
-
-        private fun submit(displayed: TaskSnapshot, type: String, text: String = "") {
-            if (pending || frame !== displayed) return
-            if (!send(displayed.runId, displayed.sequence, ControlEvent(type, text, displayed.promptId))) {
-                if (alarm != null) updateReview()
-                return
-            }
-            if (frame !== displayed) return
-            pending = true
-            answer.text.clear()
-            updateButtons()
-            updateStatus()
-            expand(false)
         }
 
         private fun expand(open: Boolean) {
-            val editing = open && answer.isVisible && !pending
+            val editing = open && answer.isVisible && !content.pending
             if (!editing) dismissKeyboard()
             params.flags = if (editing) flags else flags or LayoutParams.FLAG_NOT_FOCUSABLE
             body.isVisible = open
@@ -333,7 +231,7 @@ class AutomationOverlay(private val notification: AutomationLiveNotification) {
             )
             params.width = if (open) minOf(width, theme.resources.displayMetrics.widthPixels - 2 * margin)
                 else LayoutParams.WRAP_CONTENT
-            isolated?.update(open && !pending, frame?.status, params.width)
+            isolated?.update(open && !content.pending, content.frame?.status, params.width)
             position(params.x, params.y)
         }
 
@@ -389,9 +287,8 @@ class AutomationOverlay(private val notification: AutomationLiveNotification) {
         }
 
         fun close(removeWindow: Boolean = true) {
-            frame = null
             runCatching { dismissKeyboard() }
-            answer.text.clear()
+            content.clear()
             runCatching { isolated?.close() }
             if (removeWindow) runCatching { windows.removeViewImmediate(root) }
         }

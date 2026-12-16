@@ -1,7 +1,7 @@
 package com.ai.phoneagent.home
 
-import android.content.ClipData
-import android.content.ClipboardManager
+import android.content.Intent
+import androidx.core.net.toUri
 import android.content.Context
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -11,8 +11,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.dimensionResource
-import androidx.compose.ui.unit.Dp
 import com.ai.phoneagent.R
 import com.ai.phoneagent.automation.ControlEvent
 import com.ai.phoneagent.automation.canUseCountdown
@@ -21,31 +19,36 @@ import com.ai.phoneagent.core.automation.ExecutionPlan
 import com.ai.phoneagent.core.automation.TaskSnapshot
 import com.ai.phoneagent.core.automation.TaskStatus
 import com.ai.phoneagent.core.automation.alarm.AlarmRequest
-import com.ai.phoneagent.core.designsystem.R as DesignR
 import com.ai.phoneagent.data.local.StoredMessageRecord
 import com.ai.phoneagent.navigation.Routes
-import com.ai.phoneagent.ui.home.HomeTranscriptPane
-import com.ai.phoneagent.ui.messages.CardAction
-import com.ai.phoneagent.ui.messages.CodeBlockPrefs
-import com.ai.phoneagent.ui.messages.TranscriptAutomationUi
-import com.ai.phoneagent.ui.messages.TranscriptMessageUi
-import kotlinx.collections.immutable.toImmutableList
+import com.ai.phoneagent.automation.CardAction
+import com.ai.phoneagent.automation.HomeCommand
+import com.ai.phoneagent.automation.TranscriptCard
+import com.ai.phoneagent.automation.TranscriptFrame
 import kotlinx.coroutines.delay
 
+internal data class MessageStyle(val wrap: Boolean, val numbers: Boolean, val collapse: Boolean)
+
+internal class HomeTranscript(
+    val window: MessageWindow,
+    val state: TranscriptFrame,
+    val act: (HomeCommand, Long, String) -> Boolean,
+)
+
 @Composable
-internal fun HomeTranscript(
-    router: HomeRouter, visible: Boolean, code: CodeBlockPrefs, top: Dp, bottom: Dp,
-) {
+internal fun rememberTranscript(router: HomeRouter, visible: Boolean, style: MessageStyle): HomeTranscript? {
     val context = LocalContext.current
     val chat = router.chat
-    val row = chat.book?.active ?: return
+    val row = chat.book?.active?.takeIf { it.messages.isNotEmpty() } ?: return null
+    val window = remember(row.id, row.messages) { MessageWindow(row) }
+    val plain by chat.plainMessages.collectAsState(initial = false)
     val runtime = router.automation.runtime
     val frame by runtime.task.collectAsState()
     val running by runtime.taskActive.collectAsState()
     val options by runtime.options.collectAsState()
     val expanded by chat.expandThinking.collectAsState(initial = false)
     var stopping by remember(frame?.runId) { mutableStateOf(false) }
-    var seconds by remember { mutableStateOf<Int?>(null) }
+    var seconds by remember(row.id) { mutableStateOf<Int?>(null) }
     val candidate = chat.countdownCandidate
     val eligible = visible && !running && !chat.generating && options?.countdown == true
     LaunchedEffect(candidate, eligible, row.id) {
@@ -71,79 +74,72 @@ internal fun HomeTranscript(
     }
 
     val capabilities = remember(visible, row.messages, running) {
-        if (visible && row.messages.any { it.card != null }) DeviceCapabilities.read(context) else null
+        if (visible && window.cardIndexes.isNotEmpty()) DeviceCapabilities.read(context) else null
     }
-    val task = frame?.takeIf { current -> row.messages.any { it.runId == current.runId } }
-    val items = remember(row, task, seconds, candidate, stopping, capabilities, running, chat.generating) {
-        var prompt: String? = null
-        row.messages.mapIndexed { index, msg ->
-            if (msg.isUser) prompt = msg.content.ifBlank { msg.attachments.firstOrNull()?.fileName.orEmpty() }
-            val current = task?.takeIf { it.runId == msg.runId && it.goal == msg.card?.instruction }
-            val card = context.taskCard(msg, current, capabilities, running || chat.generating,
+    val cards = remember(window, frame, seconds, candidate, stopping, capabilities, running, chat.generating) {
+        window.cardIndexes.mapNotNull { index ->
+            val msg = row.messages[index]
+            val current = frame?.takeIf { it.runId == msg.runId && it.goal == msg.card?.instruction }
+            context.taskCard(index, msg, current, capabilities, running || chat.generating,
                 stopping && current != null, seconds.takeIf { candidate === msg })
-            TranscriptMessageUi(
-                conversationId = row.id, messageIndex = index,
-                id = "${row.id}-$index-${System.identityHashCode(msg)}",
-                author = msg.author, body = msg.content, thinking = msg.thinking, isUser = msg.isUser,
-                attachments = msg.attachments.map { it.fileName }.toImmutableList(),
-                isAutomation = card != null, automation = card, copyText = msg.content,
-                retryText = prompt?.takeIf { card == null }, runId = current?.runId,
-                thinkingDurationMs = msg.thinkingDurationMs,
-            )
-        }.toImmutableList()
-    }
-
-    fun original(item: TranscriptMessageUi): StoredMessageRecord? {
-        val latest = chat.book?.active ?: return null
-        val message = row.messages.getOrNull(item.messageIndex) ?: return null
-        return message.takeIf {
-            item.conversationId == latest.id && latest.messages.getOrNull(item.messageIndex) === message &&
-                items[item.messageIndex].id == item.id
         }
     }
-
-    fun act(item: TranscriptMessageUi) {
-        val message = original(item) ?: return
-        val current = runtime.task.value?.takeIf { it.runId == message.runId && it.goal == message.card?.instruction }
-        if (item.openTaskDetails) {
-            if (current != null) router.navigate("task/${current.runId}")
-            return
+    val state = TranscriptFrame(
+        version = window.version, length = row.messages.size.toLong(), scroll = chat.scrollSignal,
+        plain = plain, expandThinking = expanded, wrapCode = style.wrap, lineNumbers = style.numbers,
+        collapseCode = style.collapse, cards = cards,
+        live = chat.stream?.display?.takeIf { it.conversationId == row.id }?.reply,
+    )
+    return HomeTranscript(window, state) { command, token, value ->
+        if (!visible || chat.book?.active !== row || token !in 0L until row.messages.size.toLong()) {
+            return@HomeTranscript false
         }
-        val ui = item.automation?.takeIf { it.actionEnabled } ?: return
-        when (ui.action) {
+        val index = token.toInt()
+        val msg = row.messages[index]
+        when (command) {
+            HomeCommand.OPEN_LINK -> {
+                val uri = value.toUri()
+                if (uri.scheme !in setOf("http", "https") || uri.host.isNullOrBlank() || uri.userInfo != null) {
+                    return@HomeTranscript false
+                }
+                context.startActivity(Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE))
+                return@HomeTranscript true
+            }
+            HomeCommand.EDIT_MESSAGE -> return@HomeTranscript msg.isUser && value.isNotBlank() &&
+                chat.generate(index, value)
+            HomeCommand.RETRY_MESSAGE -> return@HomeTranscript msg.card == null && chat.generate(index)
+            HomeCommand.TASK_ACTION, HomeCommand.TASK_DETAILS -> Unit
+            else -> return@HomeTranscript false
+        }
+        val card = cards.firstOrNull { it.index == token } ?: return@HomeTranscript false
+        val current = runtime.task.value?.takeIf { it.runId == msg.runId && it.goal == msg.card?.instruction }
+        if (command == HomeCommand.TASK_DETAILS) {
+            if (!card.details || current == null) return@HomeTranscript false
+            router.navigate("task/${current.runId}")
+            return@HomeTranscript true
+        }
+        if (!card.enabled) return@HomeTranscript false
+        when (card.action) {
             CardAction.AUTHORIZE -> router.automation.authorizeShizukuAndAccessibility(R.string.automation_enable_via_shizuku)
             CardAction.SETUP -> router.navigate(Routes.Automation.route)
-            CardAction.CONFIRM, CardAction.RETRY -> router.confirm(row.id, item.messageIndex, message)
-            CardAction.CANCEL -> if (current != null && runtime.submit(current.runId, current.sequence, ControlEvent("cancel"))) {
+            CardAction.CONFIRM, CardAction.RETRY -> router.confirm(row.id, index, msg)
+            CardAction.CANCEL -> {
+                if (current == null || !runtime.submit(current.runId, current.sequence, ControlEvent("cancel"))) {
+                    return@HomeTranscript false
+                }
                 stopping = true
                 router.toast(R.string.automation_terminate_requested)
             }
-            null -> Unit
+            null -> return@HomeTranscript false
         }
+        true
     }
-    HomeTranscriptPane(
-        transcriptItems = items,
-        streamingTranscriptItem = chat.stream?.display?.takeIf { it.conversationId == row.id },
-        transcriptResetKey = row.id,
-        thinkingExpandedByDefault = expanded,
-        codeBlockPrefs = code,
-        onCopyMessage = {
-            context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText(it.author, it.copyText))
-            router.toast(R.string.home_copied)
-        },
-        onRetryMessage = { if (original(it) != null) chat.generate(it.messageIndex) },
-        onEditMessage = { if (original(it)?.isUser == true && it.body.isNotBlank()) chat.generate(it.messageIndex, it.body) },
-        onAutomationAction = ::act,
-        scrollToBottomSignal = chat.scrollSignal, topOverlayPadding = top, bottomOverlayPadding = bottom,
-        spacingMd = dimensionResource(DesignR.dimen.aries_page_padding),
-        spacingXxxs = dimensionResource(DesignR.dimen.m3t_spacing_xxxs),
-    )
 }
 
-internal fun Context.taskCard(
-    msg: StoredMessageRecord, current: TaskSnapshot?, device: DeviceCapabilities?,
+private fun Context.taskCard(
+    index: Int, msg: StoredMessageRecord, current: TaskSnapshot?, device: DeviceCapabilities?,
     busy: Boolean, stopping: Boolean, seconds: Int?,
-): TranscriptAutomationUi? {
+): TranscriptCard? {
     val card = msg.card ?: return null
     val result = card.outcome?.let { name -> TaskStatus.entries.find { it.name == name } } ?: current?.status
     val finished = card.outcome != null || result?.isTerminal == true
@@ -179,20 +175,10 @@ internal fun Context.taskCard(
         current.promptId != 0L -> R.string.automation_engine_action_needed
         else -> R.string.automation_scene_running
     })
-    return TranscriptAutomationUi(
-        command = card.instruction,
-        background = msg.automationBackground,
-        status = status, logs = (current?.chatLog() ?: card.logs).toImmutableList(),
-        action = action, isDestructive = action == CardAction.CANCEL,
-        actionEnabled = if (action == CardAction.CANCEL) !stopping else !busy && action != null,
-        actionLabel = when (action) {
-            CardAction.RETRY -> getString(R.string.automation_retry)
-            CardAction.SETUP -> getString(R.string.automation_setup_go_enable)
-            CardAction.AUTHORIZE -> getString(R.string.automation_setup_enable_accessibility)
-            CardAction.CANCEL -> getString(if (stopping) R.string.automation_terminating else R.string.automation_terminate)
-            CardAction.CONFIRM -> seconds?.let { getString(R.string.automation_confirm_countdown, it) }
-                ?: getString(R.string.automation_execute_now)
-            null -> null
-        },
+    return TranscriptCard(
+        index = index.toLong(), command = card.instruction, status = status, summary = current?.message,
+        background = msg.automationBackground, details = current != null, action = action,
+        enabled = if (action == CardAction.CANCEL) !stopping else !busy && action != null,
+        countdown = seconds?.toLong(),
     )
 }

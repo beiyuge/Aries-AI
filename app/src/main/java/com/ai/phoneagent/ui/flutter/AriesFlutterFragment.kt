@@ -3,6 +3,9 @@ package com.ai.phoneagent.ui.flutter
 import android.content.Context
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.remember
+import com.ai.phoneagent.core.designsystem.theme.contentColors
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.res.dimensionResource
@@ -36,15 +39,21 @@ abstract class AriesFlutterFragment : FlutterFragment() {
     }
 }
 
+internal data class ReadingStyle(val fontScale: Float, val fontFamily: String)
+internal val LocalReadingStyle = staticCompositionLocalOf { ReadingStyle(1f, "default") }
+
 @Composable
 internal fun flutterPalette(): TaskPalette {
     fun Color.argb() = toArgb().toLong() and 0xffffffffL
-    val colors = MaterialTheme.colorScheme
+    val base = MaterialTheme.colorScheme
+    val colors = remember(base) { base.contentColors() }
+    val typography = LocalReadingStyle.current
     return TaskPalette(
         colors.primary.argb(), colors.surface.argb(), colors.onSurface.argb(),
         colors.surfaceContainer.argb(), colors.outlineVariant.argb(), colors.error.argb(),
         dimensionResource(DesignR.dimen.aries_card_radius).value.toDouble(),
         dimensionResource(DesignR.dimen.aries_page_padding).value.toDouble(),
         dimensionResource(DesignR.dimen.aries_card_gap).value.toDouble(),
+        typography.fontScale.toDouble(), typography.fontFamily,
     )
 }

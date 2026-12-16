@@ -4,6 +4,13 @@ use crate::Call;
 use aries_core::{Action, Observation};
 use serde_json::{Map, Value, json};
 
+/// Stable feedback for the planner and a separate instruction for the model.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ToolError {
+    pub code: &'static str,
+    pub reason: &'static str,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Scope {
     Route,
@@ -14,7 +21,7 @@ pub enum Scope {
 
 impl Scope {
     pub fn for_screen(o: &Observation) -> Self {
-        if o.host || o.package.is_empty() {
+        if o.host || o.protected || o.package.is_empty() {
             Self::Start
         } else if o.picker.is_some() || o.alarm.as_ref().is_some_and(|a| a.editor) {
             Self::Picker
@@ -23,65 +30,73 @@ impl Scope {
         }
     }
 
+    fn permits(self, group: Group) -> bool {
+        match group {
+            Route => self == Self::Route,
+            Always => self != Self::Route,
+            Screen => matches!(self, Self::Surface | Self::Picker),
+            Browse => self == Self::Surface,
+            Clock => self == Self::Picker,
+        }
+    }
+
     fn tools(self) -> impl Iterator<Item = Tool> {
         CATALOG
             .iter()
             .copied()
-            .filter(move |tool| match tool.group {
-                Route => self == Self::Route,
-                Always => self != Self::Route,
-                Screen => matches!(self, Self::Surface | Self::Picker),
-                Browse => self == Self::Surface,
-                Clock => self == Self::Picker,
-            })
+            .filter(move |tool| self.permits(tool.group))
+    }
+
+    pub fn names(self) -> impl Iterator<Item = &'static str> {
+        self.tools().map(|tool| tool.name)
+    }
+
+    pub fn offers(self, name: &str) -> bool {
+        self.names().any(|candidate| candidate == name)
+    }
+
+    // A guessed tool, an unavailable surface and an invalid argument need different remedies.
+    // Never echo a model-supplied name or argument into a notice.
+    fn unavailable(self, known: Option<Tool>) -> ToolError {
+        let (code, reason) = match self {
+            Self::Route => ("route_required", "本轮只允许用 select_display 选择执行屏幕"),
+            _ if known.is_none() => (
+                "unknown_tool",
+                "工具未注册，未执行。请仅使用 available_tools 中的名称和本轮声明的参数",
+            ),
+            _ if known.is_some_and(|tool| matches!(tool.group, Route)) => (
+                "display_locked",
+                "执行屏幕已经固定，请从 available_tools 选择下一步",
+            ),
+            Self::Start => (
+                "no_surface",
+                "还没有可读取的目标应用。任务已指定应用时用 launch 打开，否则可用 interact 询问应用名",
+            ),
+            Self::Picker => (
+                "picker_scope",
+                "时间编辑页不支持普通列表滑动。用 read_clock 核实时间或 read_screen 查找控件",
+            ),
+            Self::Surface => (
+                "clock_unavailable",
+                "当前没有识别到时间编辑器。用 read_screen 定位目标页面",
+            ),
+        };
+        ToolError { code, reason }
     }
 
     pub fn schemas(self) -> Vec<Value> {
         self.tools().map(Tool::schema).collect()
     }
 
-    pub fn action(self, call: &Call) -> Result<Action, &'static str> {
-        let spec = self
-            .tools()
-            .find(|s| s.name == call.name)
-            .ok_or("当前没有此工具，请根据返回的工具列表重新选择")?;
-        let mut action = Action::new(spec.name);
-        for key in call.arguments.keys() {
-            if !spec.args.iter().any(|(k, _, _)| k == key) {
-                return Err("存在未声明的参数");
-            }
-        }
-        for (key, kind, required) in spec.args {
-            if let Some(value) = call.arguments.get(*key) {
-                let field = if *key == "duration_ms" {
-                    "duration"
-                } else {
-                    *key
-                };
-                action.fields.insert(field.into(), kind.read(value)?);
-            } else if *required {
-                return Err("缺少工具必填参数");
-            }
-        }
-        let has = |key: &str| call.arguments.contains_key(key);
-        match spec.name {
-            "tap" if has("id") == has("element") => return Err("点击只选 id 或 element 之一"),
-            "swipe" if has("start") != has("end") || has("start") == has("direction") => {
-                return Err("手指方向和完整坐标轨迹二选一");
-            }
-            "swipe" => crate::swipe::normalize(&mut action, false)?,
-            "scroll_to"
-                if has("position") == has("text")
-                    || (has("position") && has("direction"))
-                    || (has("text") && has("column")) =>
-            {
-                return Err("列表按行列或按文字定位，两种方式不能混用");
-            }
-            "long_press" => action.name = "longpress".into(),
-            "double_tap" => action.name = "doubletap".into(),
-            _ => {}
-        }
-        Ok(action)
+    pub fn action(self, call: &Call) -> Result<Action, ToolError> {
+        let known = CATALOG.iter().copied().find(|s| s.name == call.name);
+        let spec = known
+            .filter(|s| self.permits(s.group))
+            .ok_or_else(|| self.unavailable(known))?;
+        spec.parse(call).map_err(|reason| ToolError {
+            code: "invalid_arguments",
+            reason,
+        })
     }
 }
 
@@ -163,6 +178,46 @@ struct Tool {
 }
 
 impl Tool {
+    fn parse(self, call: &Call) -> Result<Action, &'static str> {
+        let mut action = Action::new(self.name);
+        for key in call.arguments.keys() {
+            if !self.args.iter().any(|(k, _, _)| k == key) {
+                return Err("存在未声明的参数");
+            }
+        }
+        for (key, kind, required) in self.args {
+            if let Some(value) = call.arguments.get(*key) {
+                let field = if *key == "duration_ms" {
+                    "duration"
+                } else {
+                    *key
+                };
+                action.fields.insert(field.into(), kind.read(value)?);
+            } else if *required {
+                return Err("缺少工具必填参数");
+            }
+        }
+        let has = |key: &str| call.arguments.contains_key(key);
+        match self.name {
+            "tap" if has("id") == has("element") => return Err("点击只选 id 或 element 之一"),
+            "swipe" if has("start") != has("end") || has("start") == has("direction") => {
+                return Err("手指方向和完整坐标轨迹二选一");
+            }
+            "swipe" => crate::swipe::normalize(&mut action, false)?,
+            "scroll_to"
+                if has("position") == has("text")
+                    || (has("position") && has("direction"))
+                    || (has("text") && has("column")) =>
+            {
+                return Err("列表按行列或按文字定位，两种方式不能混用");
+            }
+            "long_press" => action.name = "longpress".into(),
+            "double_tap" => action.name = "doubletap".into(),
+            _ => {}
+        }
+        Ok(action)
+    }
+
     fn schema(self) -> Value {
         let mut properties = Map::new();
         let mut required = vec![];
@@ -191,7 +246,7 @@ const CATALOG: &[Tool] = &[
     tool!(Route,"select_display","选择执行屏幕。只在任务明确要求时用后台，可同时提供明确的启动应用。",
         "background": Flag => true, "app": Text(200) => false),
     tool!(Always,"launch","按明确应用名或包名打开应用。","app": Text(200) => true),
-    tool!(Screen,"read_screen","读取当前页文字、元素 ID、列表及焦点。offset 为起始偏移，按 next_offset 续读。",
+    tool!(Screen,"read_screen","读取当前页的可见元素 ID、文字、控件状态、列表及焦点。offset 为起始偏移，按 next_offset 续读。",
         "offset": ID => false),
     tool!(Screen,"find_element","按部分文字查找当前可见元素。","query": Text(120) => true),
     tool!(Screen, "observe_image", "在无障碍信息不足时查看本屏截图。"),

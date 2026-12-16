@@ -141,6 +141,7 @@ class AndroidTaskHostDeviceTest {
                     "assistant" -> {
                         val call = message.getValue("tool_calls").jsonArray.single().jsonObject
                         assertEquals("function", call.string("type"))
+                        assertTrue(call.getValue("function").jsonObject.string("name") in tools)
                         assertTrue(ids.add(call.string("id")))
                         val next = messages[index + 1]
                         assertEquals("tool", next.string("role"))
@@ -469,6 +470,21 @@ class AndroidTaskHostDeviceTest {
         assertEquals(1, result.steps)
     }
 
+    @Test fun modelAccessIsNotReportedAsAMissingPhonePermission(): Unit = runBlocking {
+        for (status in listOf(401, 403)) for (display in listOf(null, false)) {
+            val device = Device()
+            val result = task(device, spec(background = display)) {
+                assertEquals(1, number)
+                throw AutomationRequestFailure(false, message = "private-http", httpStatus = status)
+            }
+            assertEquals(TaskStatus.FAILED, result.status)
+            assertTrue(result.message.contains(status.toString()))
+            assertTrue(result.log.contains(result.message))
+            assertFalse(result.log.contains("private-http"))
+            assertTrue(device.actions.isEmpty())
+        }
+    }
+
     @Test fun transportFailureRequiresVerificationButPermissionDenialStopsImmediately(): Unit = runBlocking {
         for (failure in listOf(IOException("private-transport"), SecurityException("private-permission"))) {
             val device = Device().also { it.failure = failure }
@@ -492,6 +508,11 @@ class AndroidTaskHostDeviceTest {
             assertEquals(if (verified) 1 else 0, result.steps)
             assertEquals(1, device.actions.size)
             assertFalse(result.message.contains("private-"))
+            if (failure is SecurityException) {
+                assertTrue(result.message.contains("Android"))
+                assertTrue(result.log.contains(result.message))
+                assertFalse(result.log.contains("private-"))
+            }
         }
     }
 
@@ -790,7 +811,12 @@ class AndroidTaskHostDeviceTest {
                     assertFalse("select_display" in tools)
                     when (number - if (direct) 1 else 0) {
                         1 -> {
-                            if (direct) receipt("display_bound")
+                            if (direct) {
+                                assertEquals(2, messages.size)
+                                val state = Json.parseToJsonElement(messages.last().string("content")).jsonObject
+                                assertEquals("display_bound", state.getValue("previous_result").jsonObject.string("code"))
+                                assertEquals(tools, state.getValue("available_tools").jsonArray.map { it.jsonPrimitive.content })
+                            }
                             call("launch", """{"app":"$target"}""")
                         }
                         2 -> {

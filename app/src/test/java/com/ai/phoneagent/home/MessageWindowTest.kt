@@ -1,0 +1,35 @@
+package com.ai.phoneagent.home
+
+import com.ai.phoneagent.data.local.ConversationRecord
+import com.ai.phoneagent.data.local.StoredMessageRecord
+import org.junit.Assert.*
+import org.junit.Test
+
+class MessageWindowTest {
+    private fun row(messages: List<StoredMessageRecord>) = ConversationRecord(9L, "test", messages, 123L)
+    private fun line(body: String, user: Boolean = true) = StoredMessageRecord("作者", body, user)
+
+    @Test fun cursorsAreBoundToOneConversationAndOneVersion() {
+        val messages = row(List(31) { line("重复问题") })
+        val window = MessageWindow(messages)
+        val version = window.version
+        assertNull(window.page(8L, version, 31L))
+        assertNull(window.page(9L, MessageWindow(messages).version, 31L))
+        assertNull(window.page(9L, version, 32L))
+        assertNull(window.page(9L, version, -1L))
+        assertTrue(window.page(9L, version, 0L)!!.isEmpty())
+        val page = window.page(9L, version, 31L)!!
+        assertEquals((30L downTo 7L).toList(), page.map { it.index })
+        assertEquals((6L downTo 0L).toList(), window.page(9L, version, page.last().index)!!.map { it.index })
+    }
+
+    @Test fun largeMessagesStillMakeProgressAndNeverTruncateCopyText() {
+        val long = "文".repeat(80_000)
+        val window = MessageWindow(row(listOf(line("欢迎", false), line(long), line("新消息", false))))
+        assertEquals(2L, window.page(9L, window.version, 3L)!!.single().index)
+        val prompt = window.page(9L, window.version, 2L)!!.single()
+        assertEquals(long, prompt.body)
+        assertTrue(prompt.retryable)
+        assertFalse(window.page(9L, window.version, 1L)!!.single().retryable)
+    }
+}

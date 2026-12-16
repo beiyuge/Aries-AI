@@ -21,7 +21,8 @@ import com.ai.phoneagent.data.preferences.AppPreferencesRepository
 import com.ai.phoneagent.navigation.AriesNavGraph
 import com.ai.phoneagent.navigation.Routes
 import com.ai.phoneagent.ui.automation.AutomationDialogs
-import com.ai.phoneagent.ui.messages.CodeBlockPrefs
+import com.ai.phoneagent.ui.flutter.LocalReadingStyle
+import com.ai.phoneagent.ui.flutter.ReadingStyle
 
 @Composable
 internal fun MainContent(
@@ -67,7 +68,10 @@ internal fun MainContent(
             else -> FontFamily.Default
         },
     ) {
-        CompositionLocalProvider(LocalOverscrollFactory provides null) {
+        CompositionLocalProvider(
+            LocalOverscrollFactory provides null,
+            LocalReadingStyle provides ReadingStyle(scale, family),
+        ) {
             val nav = rememberNavController()
             val entry by nav.currentBackStackEntryAsState()
             val prompt = router.automation.prompt
@@ -80,7 +84,7 @@ internal fun MainContent(
                 onStartNextTask = { router.navigate(Routes.Home.route) },
                 homeContent = {
                     if (onboarding.isShowing()) onboarding.Render()
-                    else HomeRoute(nav, router, voice, inline, CodeBlockPrefs(autoWrap = wrap, lineNumbers = numbers, autoCollapse = collapse))
+                    else HomeRoute(nav, router, voice, inline, MessageStyle(wrap, numbers, collapse))
                 },
             )
             // External launches can arrive during onboarding or above another route.

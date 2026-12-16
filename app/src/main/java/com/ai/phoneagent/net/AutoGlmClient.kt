@@ -45,7 +45,6 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.logging.HttpLoggingInterceptor
 import com.ai.phoneagent.BuildConfig
 import java.io.IOException
-import java.net.URI
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -58,7 +57,6 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 
 /**
@@ -76,6 +74,8 @@ private object SharedHttpClient {
                                                 HttpLoggingInterceptor.Level.NONE
                         }
                 OkHttpClient.Builder()
+                        .followRedirects(false)
+                        .followSslRedirects(false)
                         .addInterceptor(logger)
                         .retryOnConnectionFailure(true)
                         // 增加连接超时，适配慢速网络
@@ -105,6 +105,8 @@ private object SharedHttpClient {
                                                 HttpLoggingInterceptor.Level.NONE
                         }
                 OkHttpClient.Builder()
+                        .followRedirects(false)
+                        .followSslRedirects(false)
                         .addInterceptor(logger)
                         .retryOnConnectionFailure(true)
                         .connectTimeout(10, TimeUnit.SECONDS)
@@ -168,19 +170,7 @@ object AutoGlmClient {
                                 "https://$trimmed"
                         }
 
-                val uri = runCatching { URI(withScheme) }.getOrNull()
-                val scheme = uri?.scheme?.lowercase()
-                val host = uri?.host
-
-                require(!scheme.isNullOrBlank() && !host.isNullOrBlank()) {
-                        "Invalid baseUrl: $baseUrl"
-                }
-                require(scheme == "https" || scheme == "http") {
-                        "Unsupported baseUrl scheme: $withScheme"
-                }
-
-                val canonical = "${uri.scheme}://${uri.authority}${uri.path.orEmpty()}"
-                return if (canonical.endsWith("/")) canonical else "$canonical/"
+                return requireNotNull(providerEndpoint(withScheme)) { "Invalid service endpoint" }
         }
 
         /** 解析模型名，空白时回退到默认模型。 */
@@ -188,7 +178,7 @@ object AutoGlmClient {
                 model?.trim()?.takeIf { it.isNotBlank() } ?: DEFAULT_MODEL
 
         /** 去除 API Key 中可能存在的 `Bearer ` 前缀。 */
-        private fun normalizeApiKey(apiKey: String): String {
+        internal fun normalizeApiKey(apiKey: String): String {
                 val trimmed = apiKey.trim()
                 return if (trimmed.startsWith("Bearer ", ignoreCase = true)) {
                         trimmed.substringAfter(" ", "").trim()
@@ -279,21 +269,6 @@ object AutoGlmClient {
                         Result.failure(e)
                 }
         }
-
-        /** 发送一次最小请求验证 API 是否可用。 */
-        suspend fun checkApi(
-                apiKey: String,
-                baseUrl: String = DEFAULT_BASE_URL,
-                model: String = DEFAULT_MODEL,
-        ): Boolean =
-                withContext(Dispatchers.IO) {
-                        checkApiDetailed(
-                                        apiKey = apiKey,
-                                        baseUrl = baseUrl,
-                                        model = model,
-                                )
-                                .ok
-                }
 
         /** 发送最小请求验证 API 可用性，返回状态码与可读错误信息。 */
         suspend fun checkApiDetailed(
@@ -463,29 +438,6 @@ object AutoGlmClient {
         private fun JsonElement.asStringOrNull(): String? =
                 (this as? JsonPrimitive)?.contentOrNull
 
-        /** 发送非流式对话，成功返回正文，失败返回 null。 */
-        suspend fun sendChat(
-                apiKey: String,
-                messages: List<ChatRequestMessage>,
-                baseUrl: String = DEFAULT_BASE_URL,
-                model: String = DEFAULT_MODEL,
-                temperature: Float? = DEFAULT_TEMPERATURE,
-                maxTokens: Int? = DEFAULT_MAX_TOKENS,
-                topP: Float? = DEFAULT_TOP_P,
-                frequencyPenalty: Float? = DEFAULT_FREQUENCY_PENALTY,
-        ): String? =
-                sendChatResult(
-                                apiKey = apiKey,
-                                baseUrl = baseUrl,
-                                messages = messages,
-                                model = model,
-                                temperature = temperature,
-                                maxTokens = maxTokens,
-                                topP = topP,
-                                frequencyPenalty = frequencyPenalty,
-                        )
-                        .getOrNull()
-
         private class AutomationRequestEvents(private val onTransfer: (Boolean?, Long) -> Unit) : EventListener() {
                 @Volatile var sent = false
                 private var openedConnection = false
@@ -566,7 +518,7 @@ object AutoGlmClient {
                                                 if (!it.isSuccessful) throw AutomationRequestFailure(
                                                         retryable = it.code in setOf(429, 500, 502, 503, 504),
                                                         retryAfterMs = parseAutomationRetryAfter(it.header("Retry-After")),
-                                                        message = "HTTP ${it.code}",
+                                                        message = "HTTP ${it.code}", httpStatus = it.code,
                                                 )
                                                 val source = it.body?.source() ?: throw IOException("模型无回复")
                                                 if (source.request(1024 * 1024L + 1)) throw IOException("模型回复过长")

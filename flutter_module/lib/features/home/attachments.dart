@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../design_system/expressive.dart';
 import '../../core/task_api.g.dart';
 import 'home_copy.dart';
 
@@ -14,10 +15,21 @@ class AttachmentSources extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Row(
+    spacing: Expressive.gap,
     children: [
-      for (final (command, icon, name) in _choices)
+      for (final (index, (command, icon, name)) in _choices.indexed)
         Expanded(
-          child: TextButton(
+          child: FilledButton.tonal(
+            style: FilledButton.styleFrom(
+              padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
+              shape: RoundedRectangleBorder(
+                borderRadius: Expressive.join(
+                  index,
+                  _choices.length,
+                  horizontal: true,
+                ),
+              ),
+            ),
             onPressed: onPick == null ? null : () => onPick!(command),
             child: Column(
               mainAxisSize: MainAxisSize.min,

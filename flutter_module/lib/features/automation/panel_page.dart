@@ -1,7 +1,10 @@
 import 'package:flutter/material.dart';
+import '../../design_system/expressive.dart';
+import '../../design_system/page.dart';
 import '../../core/task_api.g.dart';
 import '../../design_system/aries_theme.dart';
 import 'panel_copy.dart';
+import 'effort_options.dart';
 
 typedef SendPanelCommand =
     Future<void> Function(
@@ -88,122 +91,122 @@ class _PanelViewState extends State<PanelView> {
     return widget.pending ? null : () => widget.submit(origin, command);
   }
 
-  Widget section(String title, List<Widget> children) {
-    final fill = colors.surfaceContainer;
-    return Material(
-      color: fill,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(palette.radius),
-        side: BorderSide(color: colors.outlineVariant),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: Padding(
-        padding: EdgeInsets.all(palette.padding),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          spacing: palette.gap,
-          children: [
-            Text(
-              title,
-              style: text.titleMedium?.copyWith(
-                color: legible(colors.onSurface, fill),
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-            ...children,
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget note(String value, {bool danger = false}) => Text(
+  Widget note(String value) => Text(
     value,
     style: text.bodyMedium?.copyWith(
-      color: legible(
-        danger ? colors.error : colors.onSurfaceVariant,
-        colors.surfaceContainer,
-      ),
+      color: legible(colors.onSurfaceVariant, colors.surfaceContainerLow),
     ),
   );
 
   List<Widget> preferences() => [
-    section(PanelCopy.automatic, [
-      note(PanelCopy.automaticNote),
-      if (frame.summary.isNotEmpty) Text(frame.summary, style: text.bodySmall),
-      OutlinedButton.icon(
-        onPressed: action(PanelCommand.showConsole),
-        icon: const Icon(Icons.tune_rounded),
-        label: const Text(PanelCopy.console),
-      ),
-    ]),
+    AriesSection(
+      palette: palette,
+      title: PanelCopy.automatic,
+      icon: Icons.auto_awesome_rounded,
+      featured: true,
+      children: [
+        note(PanelCopy.automaticNote),
+        if (frame.summary.isNotEmpty)
+          Text(frame.summary, style: text.bodySmall),
+        OutlinedButton.icon(
+          onPressed: action(PanelCommand.showConsole),
+          icon: const Icon(Icons.tune_rounded),
+          label: const Text(PanelCopy.console),
+        ),
+      ],
+    ),
     if (frame.level == null)
       const Center(child: CircularProgressIndicator())
     else ...[
       if (!frame.editable) Text(PanelCopy.active, style: text.titleSmall),
-      section(PanelCopy.reasoning, [
-        note(
-          frame.local == true ? PanelCopy.localNote : PanelCopy.reasoningNote,
-        ),
-        if (frame.local != true)
-          Wrap(
-            spacing: palette.gap / 2,
-            runSpacing: palette.gap / 2,
-            children: [
-              for (final entry in PanelCopy.efforts.entries)
-                ChoiceChip(
-                  key: ValueKey('effort-${entry.key}'),
-                  label: Text(entry.value),
-                  showCheckmark: false,
-                  selected: entry.key == frame.reasoning,
-                  onSelected: !editable || frame.local != false
-                      ? null
-                      : (selected) {
-                          if (selected) {
-                            widget.submit(
-                              frame,
-                              PanelCommand.reasoning,
-                              entry.key,
-                            );
-                          }
-                        },
-                ),
-            ],
+      AriesSection(
+        palette: palette,
+        title: PanelCopy.reasoning,
+        icon: Icons.psychology_outlined,
+        children: [
+          note(
+            frame.local == true ? PanelCopy.localNote : PanelCopy.reasoningNote,
           ),
-      ]),
-      section(PanelCopy.policy, [
-        RadioGroup<String>(
-          groupValue: frame.level,
-          onChanged: chooseLevel,
-          child: Column(
-            children: [
-              for (final entry in PanelCopy.levels.entries)
-                RadioListTile<String>(
-                  key: ValueKey('level-${entry.key}'),
-                  enabled: editable,
-                  value: entry.key,
-                  contentPadding: EdgeInsets.zero,
-                  title: Text(entry.value.$1),
-                  subtitle: note(entry.value.$2, danger: entry.key == 'FULL'),
-                ),
-            ],
+          if (frame.local != true)
+            EffortOptions(
+              value: frame.reasoning,
+              choose: !editable || frame.local != false
+                  ? null
+                  : (key) => widget.submit(frame, PanelCommand.reasoning, key),
+            ),
+        ],
+      ),
+      AriesSection(
+        palette: palette,
+        title: PanelCopy.policy,
+        icon: Icons.verified_user_outlined,
+        children: [
+          RadioGroup<String>(
+            groupValue: frame.level,
+            onChanged: chooseLevel,
+            child: Column(
+              spacing: Expressive.gap,
+              children: [
+                for (final (index, entry) in PanelCopy.levels.entries.indexed)
+                  Material(
+                    borderRadius: Expressive.join(
+                      index,
+                      PanelCopy.levels.length,
+                    ),
+                    color: entry.key == frame.level
+                        ? colors.primaryContainer
+                        : colors.surface,
+                    clipBehavior: Clip.antiAlias,
+                    animationDuration: Expressive.motion(context),
+                    child: RadioListTile<String>(
+                      key: ValueKey('level-${entry.key}'),
+                      enabled: editable,
+                      value: entry.key,
+                      contentPadding: EdgeInsetsDirectional.only(
+                        end: palette.gap,
+                      ),
+                      title: Text(
+                        entry.value.$1,
+                        style: text.titleSmall?.copyWith(
+                          fontWeight: FontWeight.w700,
+                          color: entry.key == frame.level
+                              ? colors.onPrimaryContainer
+                              : colors.onSurface,
+                        ),
+                      ),
+                      subtitle: Text(
+                        entry.value.$2,
+                        style: text.bodyMedium?.copyWith(
+                          color: legible(
+                            entry.key == 'FULL'
+                                ? colors.error
+                                : colors.onSurfaceVariant,
+                            entry.key == frame.level
+                                ? colors.primaryContainer
+                                : colors.surface,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
           ),
-        ),
-        const Divider(height: 1),
-        SwitchListTile(
-          contentPadding: EdgeInsets.zero,
-          title: const Text(PanelCopy.countdown),
-          subtitle: note(PanelCopy.countdownNote),
-          value: frame.countdown == true,
-          onChanged: editable
-              ? (value) => widget.submit(
-                  frame,
-                  PanelCommand.countdown,
-                  value.toString(),
-                )
-              : null,
-        ),
-      ]),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text(PanelCopy.countdown),
+            subtitle: note(PanelCopy.countdownNote),
+            value: frame.countdown == true,
+            onChanged: editable
+                ? (value) => widget.submit(
+                    frame,
+                    PanelCommand.countdown,
+                    value.toString(),
+                  )
+                : null,
+          ),
+        ],
+      ),
     ],
   ];
 
@@ -216,45 +219,61 @@ class _PanelViewState extends State<PanelView> {
           icon: const Icon(Icons.open_in_new_rounded),
           label: const Text(PanelCopy.viewTask),
         ),
-      section(PanelCopy.automatic, [note(PanelCopy.automaticNote)]),
-      section(PanelCopy.permissions, [
-        Text(
-          [frame.badge, frame.summary].where((s) => s.isNotEmpty).join(' · '),
-          style: text.titleSmall,
-        ),
-        if (frame.accessibility case final value?) note(value),
-        if (frame.shizuku case final value?) note(value),
-        Wrap(
-          spacing: palette.gap,
-          runSpacing: palette.gap / 2,
-          children: [
-            OutlinedButton(
-              onPressed: action(PanelCommand.accessibility),
-              child: const Text(PanelCopy.accessibility),
-            ),
-            if (frame.permissionAction case final label?)
-              FilledButton(
-                onPressed: action(PanelCommand.shizuku),
-                child: Text(label),
-              ),
-          ],
-        ),
-      ]),
-      section(PanelCopy.logs, [
-        if (log.isEmpty)
-          note(PanelCopy.noLogs)
-        else ...[
-          Align(
-            alignment: Alignment.centerLeft,
-            child: TextButton.icon(
-              onPressed: action(PanelCommand.copyLog),
-              icon: const Icon(Icons.copy_rounded),
-              label: const Text(PanelCopy.copy),
-            ),
+      AriesSection(
+        palette: palette,
+        title: PanelCopy.automatic,
+        icon: Icons.auto_awesome_rounded,
+        featured: true,
+        children: [note(PanelCopy.automaticNote)],
+      ),
+      AriesSection(
+        palette: palette,
+        title: PanelCopy.permissions,
+        icon: Icons.admin_panel_settings_outlined,
+        children: [
+          Text(
+            [frame.badge, frame.summary].where((s) => s.isNotEmpty).join(' · '),
+            style: text.titleSmall,
           ),
-          SelectableText(log, style: text.bodySmall),
+          if (frame.accessibility case final value?) note(value),
+          if (frame.shizuku case final value?) note(value),
+          Wrap(
+            spacing: palette.gap,
+            runSpacing: palette.gap / 2,
+            children: [
+              OutlinedButton(
+                onPressed: action(PanelCommand.accessibility),
+                child: const Text(PanelCopy.accessibility),
+              ),
+              if (frame.permissionAction case final label?)
+                FilledButton(
+                  onPressed: action(PanelCommand.shizuku),
+                  child: Text(label),
+                ),
+            ],
+          ),
         ],
-      ]),
+      ),
+      AriesSection(
+        palette: palette,
+        title: PanelCopy.logs,
+        icon: Icons.history_rounded,
+        children: [
+          if (log.isEmpty)
+            note(PanelCopy.noLogs)
+          else ...[
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                onPressed: action(PanelCommand.copyLog),
+                icon: const Icon(Icons.copy_rounded),
+                label: const Text(PanelCopy.copy),
+              ),
+            ),
+            SelectableText(log, style: text.bodySmall),
+          ],
+        ],
+      ),
     ];
   }
 
@@ -262,15 +281,12 @@ class _PanelViewState extends State<PanelView> {
   Widget build(BuildContext context) {
     final showConsole = frame.page == PanelPage.console;
     return Scaffold(
-      appBar: AppBar(
-        leading: BackButton(onPressed: action(PanelCommand.back)),
-        title: FittedBox(
-          fit: BoxFit.scaleDown,
-          child: Text(showConsole ? PanelCopy.console : PanelCopy.preferences),
-        ),
+      appBar: AriesPageBar(
+        title: showConsole ? PanelCopy.console : PanelCopy.preferences,
+        onBack: action(PanelCommand.back),
         actions: [
           if (showConsole)
-            IconButton(
+            IconButton.filledTonal(
               onPressed: action(PanelCommand.refresh),
               tooltip: PanelCopy.refresh,
               icon: const Icon(Icons.refresh_rounded),

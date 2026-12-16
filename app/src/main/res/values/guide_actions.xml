@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="perm_sheet_microphone_settings_hint">麦克风权限已被禁止，请在应用设置中开启</string>
+    <string name="about_source_code_url" translatable="false">https://github.com/ZG0704666/Aries-AI</string>
+    <string name="about_contact_subtitle" translatable="false">zhangyongqi@njit.edu.cn</string>
+    <string name="about_feedback_export_failed">打包日志包失败：%1$s</string>
+    <string name="about_feedback_share_subject">Aries AI 任务反馈日志包</string>
+    <string name="about_feedback_share_chooser">发送日志包</string>
+</resources>

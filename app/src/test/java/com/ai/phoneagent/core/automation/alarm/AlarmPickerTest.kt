@@ -63,8 +63,7 @@ class AlarmPickerTest {
         add(node(repeat, 480, 830))
         add(save)
         extra?.let { add(it) }
-    }, "s1", "时钟", "com.android.deskclock", 588, 1280, null, null, emptyList(),
-        charBudget = 60, bindActions = true)
+    }, 588, 1280, emptyList(), bindActions = true)
 
     private fun button() = node("确定", 534, 133).apply {
         isClickable = true

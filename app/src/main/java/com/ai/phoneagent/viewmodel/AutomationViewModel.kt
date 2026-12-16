@@ -33,7 +33,7 @@ import com.ai.phoneagent.core.config.AgentConfiguration
 import com.ai.phoneagent.core.automation.ReasoningEffort
 import com.ai.phoneagent.data.preferences.AppPreferencesRepository
 import com.ai.phoneagent.net.remoteEndpoint
-import com.ai.phoneagent.net.ChatModelResolver
+import com.ai.phoneagent.net.resolvedModel
 import com.ai.phoneagent.net.ModelScopeModelDownloader
 import com.ai.phoneagent.data.preferences.VirtualDisplayConfigRepository.AutomationSettings
 import java.lang.ref.WeakReference
@@ -79,7 +79,6 @@ class AutomationViewModel(
                 background = if (intent.hasExtra(EXTRA_AUTOMATION_BACKGROUND)) {
                     intent.getBooleanExtra(EXTRA_AUTOMATION_BACKGROUND, false)
                 } else null,
-                automationSource = intent.getStringExtra(EXTRA_AUTOMATION_SOURCE),
                 automationAutoStart = intent.getBooleanExtra(EXTRA_AUTOMATION_AUTO_START, false),
             )
         }
@@ -88,9 +87,7 @@ class AutomationViewModel(
     data class LaunchArgs(
         val forceTopOnEntry: Boolean = false,
         val automationTask: String? = null,
-        val automationSource: String? = null,
         val automationAutoStart: Boolean = false,
-        val popBackImmediately: Boolean = false,
         val runId: String? = null,
         val background: Boolean? = null,
     )
@@ -148,6 +145,8 @@ class AutomationViewModel(
         starting = viewModelScope.launch {
             try {
                 startTask(runId, goal, args)
+            } catch (_: java.io.IOException) {
+                toast(R.string.settings_vault_locked)
             } finally {
                 // Setup and reservation can fail before the runtime publishes its first frame.
                 if (args.runId != null && runtime.task.value?.runId != runId) rejected.trySend(runId)
@@ -170,13 +169,8 @@ class AutomationViewModel(
                 // Resolve the provider off the main thread and freeze the settings for this run.
                 val spec = withContext(Dispatchers.IO) {
                     val profile = appPrefsRepository.chatProfileFlow.first()
-                    val key = when {
-                        profile.local -> ""
-                        profile.aries -> appPrefsRepository.getActiveAriesApiKey()
-                        else -> appPrefsRepository.getApiKey().ifBlank { appPrefsRepository.getAutoglmApiKey() }
-                    }
-                    if (appPrefsRepository.chatProfileFlow.first() != profile) return@withContext null
-                    val model = ChatModelResolver.automation(profile.local, profile.aries, profile.thirdParty, profile.model)
+                    val key = appPrefsRepository.providers.credential(profile) ?: return@withContext null
+                    val model = profile.resolvedModel(automation = true)
                     RunSpec(runId, goal, plan.config, level, key, profile.remoteEndpoint(), model, profile.local,
                         args.background, clockGoal = ClockGoal.from(appContext, plan.editor),
                         reasoningEffort = if (profile.local) ReasoningEffort.DEFAULT else ReasoningEffort.from(settings.reasoningEffort))
@@ -184,6 +178,8 @@ class AutomationViewModel(
                 if (plan.editor?.verifyList == true && spec.clockGoal == null) {
                     return toast(R.string.alarm_clock_unresolved)
                 }
+                if (spec.modelRequired && !spec.local && spec.baseUrl.isBlank()) return toast(R.string.home_invalid_endpoint)
+                if (spec.modelRequired && spec.model.isBlank()) return toast(R.string.settings_select_model_required)
                 if (spec.modelRequired && !spec.local && spec.apiKey.isBlank()) return toast(R.string.settings_api_key_missing_entry)
                 if (spec.modelRequired && spec.local && !modelScopeModelDownloader.isQwen35ModelReady(appContext)) {
                     return toast(R.string.m3t_sidebar_local_model_not_ready)

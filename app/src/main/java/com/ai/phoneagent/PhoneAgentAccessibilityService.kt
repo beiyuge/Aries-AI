@@ -291,7 +291,7 @@ class PhoneAgentAccessibilityService : AccessibilityService() {
                 "id" -> {
                     val id = expected.toIntOrNull() ?: return null
                     val snapshot = buildScreenSnapshot(
-                        root, "focus", null, packageName, width, height, null, null, emptyList(),
+                        root, width, height, emptyList(),
                     )
                     val target = snapshot.element(id) ?: return null
                     if (target.bounds != bounds || target.viewId != node.viewIdResourceName ||

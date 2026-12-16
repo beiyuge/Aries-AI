@@ -116,6 +116,19 @@ fn done(status: Terminal, message: impl Into<String>) -> Effect {
         message: message.into(),
     }
 }
+fn blocked(cause: aries_core::Blocker) -> Effect {
+    use aries_core::Blocker::*;
+    failed(match cause {
+        ModelCredentials => "模型服务认证失败（401），请在模型设置中检查登录状态或 API 密钥",
+        ModelAccess => "模型服务拒绝请求（403），请检查账号是否有权使用当前模型或接口",
+        SystemPermission => "Android 拒绝了这次操作。请检查目标应用的系统权限和执行通道",
+        AccessibilityLost => "无障碍服务已断开，请重新连接 Aries AI 的无障碍服务",
+        ShizukuLost => "Shizuku 连接或授权已失效，请在控制中心检查服务和授权",
+        ProtectedSurface => "目标已切换到受保护的页面，已停止操作",
+        ReviewChanged => "闹钟日期、时间或目标已变化，请重新确认",
+    })
+}
+
 fn failed(message: impl Into<String>) -> Effect {
     done(Terminal::Failed, message)
 }
@@ -198,6 +211,7 @@ impl Agent {
             (Await::Frame(image), Event::Observed { observation }) => {
                 self.observed(*observation, image)
             }
+            (_, Event::Blocked { cause }) => blocked(cause),
             (Await::Model, Event::Model { message }) => self.choose_tool(&message),
             (
                 Await::Model,

@@ -1,8 +1,6 @@
 package com.ai.phoneagent.ui.automation
 
-import android.app.Activity
-import android.content.Context
-import android.content.ContextWrapper
+import com.ai.phoneagent.ui.findActivity
 import com.ai.phoneagent.automation.AutomationPanel
 import com.ai.phoneagent.automation.PanelPage
 import androidx.compose.runtime.collectAsState
@@ -15,7 +13,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
@@ -86,12 +84,4 @@ fun AutomationScreen(
         onBack = { navController.popBackStack() },
         onOpen = { id -> navController.navigate("task/$id") { launchSingleTop = true } },
     )
-}
-
-private tailrec fun Context.findActivity(): Activity? {
-    return when (this) {
-        is Activity -> this
-        is ContextWrapper -> baseContext.findActivity()
-        else -> null
-    }
 }

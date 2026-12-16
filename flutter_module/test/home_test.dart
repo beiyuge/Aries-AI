@@ -76,7 +76,7 @@ class FakeHome extends HomeHost {
   bool offline = false;
   Future<bool>? pending;
   final events = <(int, HomeCommand, int, String)>[];
-  final paints = <(int, double)>[];
+  final paints = <int>[];
   @override
   Future<HomeFrame> attach() async {
     if (offline) throw StateError('disconnected');
@@ -84,8 +84,8 @@ class FakeHome extends HomeHost {
   }
 
   @override
-  Future<void> displayed(int revision, double height) async {
-    paints.add((revision, height));
+  Future<void> displayed(int revision) async {
+    paints.add(revision);
   }
 
   @override
@@ -133,6 +133,7 @@ Future<void> tap(WidgetTester t, Finder finder) async {
   await t.pumpAndSettle();
 }
 
+Finder get controls => find.byKey(const ValueKey('composer-controls'));
 Finder get field => find.byKey(const ValueKey('draft'));
 Finder get voice => find.byKey(const ValueKey('voice-capsule'));
 
@@ -238,8 +239,8 @@ void main() {
     (t) async {
       final host = FakeHome(composer(version: 5));
       await show(t, host);
-      expect(host.paints.single.$1, 1);
-      expect(host.paints.single.$2, inInclusiveRange(100, 220));
+      expect(host.paints.single, 1);
+      expect(t.getSize(controls).height, inInclusiveRange(100, 220));
       await tap(t, find.text(HomeCopy.suggestions[2]));
       expect(host.events.single, (
         1,
@@ -296,7 +297,7 @@ void main() {
         host,
         composer(revision: 2, id: 10, draft: '迟到的替换', version: 1),
       );
-      expect(host.paints.last.$1, 3);
+      expect(host.paints.last, 3);
       expect(t.widget<TextField>(field).controller!.text, '新会话');
       await update(
         t,
@@ -401,19 +402,19 @@ void main() {
     expect(host.events, isEmpty);
   });
   testWidgets(
-    'multiline and reasoning grow the native inset and collapse it after commit',
+    'multiline and reasoning resize the Flutter controls without resizing the Android host',
     (t) async {
       final host = FakeHome(
         composer(empty: false, model: 'long-model-name-' * 10),
       );
       await show(t, host, width: 320, height: 220);
-      final height = host.paints.last.$2;
+      final height = t.getSize(controls).height;
       await t.enterText(field, '1\n2\n3\n4\n5');
       await t.pumpAndSettle();
-      expect(host.paints.last.$2, greaterThan(height));
+      expect(t.getSize(controls).height, greaterThan(height));
       await t.enterText(field, '');
       await tap(t, find.byTooltip(PanelCopy.reasoning));
-      expect(host.paints.last.$2, greaterThan(height));
+      expect(t.getSize(controls).height, greaterThan(height));
       expect(
         t.widget<ChoiceChip>(find.widgetWithText(ChoiceChip, '默认')).selected,
         isTrue,
@@ -426,7 +427,7 @@ void main() {
         host,
         composer(revision: 2, empty: false, effort: 'high'),
       );
-      expect(host.paints.last.$2, height);
+      expect(t.getSize(controls).height, height);
       await tap(t, find.byTooltip(PanelCopy.reasoning));
       expect(
         t.widget<ChoiceChip>(find.widgetWithText(ChoiceChip, '高')).selected,
@@ -502,7 +503,7 @@ void main() {
     (t) async {
       final host = FakeHome(history());
       await show(t, host);
-      expect(host.paints.single, (1, 0.0));
+      expect(host.paints.single, 1);
       expect(find.text('旅行计划'), findsNWidgets(2));
       await t.enterText(find.byType(TextField), 'readme');
       await t.pumpAndSettle();
@@ -651,5 +652,18 @@ void main() {
     await finger.up();
     await t.pumpAndSettle();
     expect(host.events.single.$2, HomeCommand.record);
+  });
+  testWidgets('stale input failure cannot interrupt a new chat', (t) async {
+    final host = FakeHome(composer());
+    await show(t, host);
+    final reply = Completer<bool>();
+    host.pending = reply.future;
+    await t.enterText(field, '旧草稿');
+    await update(t, host, composer(revision: 2, id: 18, draft: '新草稿'));
+    reply.completeError(StateError('stale send'));
+    await t.pumpAndSettle();
+    expect(find.text(HomeCopy.reconnect), findsNothing);
+    expect(t.widget<TextField>(field).controller!.text, '新草稿');
+    expect(host.events.single.$2, HomeCommand.input);
   });
 }

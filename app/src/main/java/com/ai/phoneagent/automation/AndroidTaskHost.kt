@@ -36,6 +36,11 @@ import kotlinx.serialization.json.put
 
 internal class TaskDeviceUnavailable(val mode: ScreenMode) : Exception()
 
+internal fun blocked(cause: String) = buildJsonObject {
+    put("type", "blocked")
+    put("cause", cause)
+}
+
 internal fun dispatchEvent(code: String) = buildJsonObject {
     put("type", "executed")
     put("result", code)
@@ -97,7 +102,10 @@ internal class AndroidTaskHost(
         val sequence = turn.getValue("sequence").jsonPrimitive.long + offset
         check(turn.string("runId") == task.runId && sequence == task.sequence + 1)
         val effect = turn.getValue("effect").jsonObject
-        val label = progressLabel(turn.string("progress"))
+        // Only these terminal messages originate entirely from a closed Rust enum.
+        // Never copy a model's finish message, an exception or screen text into the log.
+        val progress = turn.string("progress")
+        val label = if (progress == "blocked") displayText(effect.string("message")) else progressLabel(progress)
         val steps = turn.getValue("steps").jsonPrimitive.int
         val line = if (steps == 0) label else strings.getString(R.string.automation_engine_log_line, steps, label)
         val log = buildString {
@@ -132,6 +140,20 @@ internal class AndroidTaskHost(
         "stale" -> R.string.automation_engine_log_stale
         "unknown" -> R.string.automation_engine_log_unknown
         "tool_error" -> R.string.automation_engine_log_tool_error
+        "tool_unknown" -> R.string.automation_engine_log_tool_unknown
+        "tool_display_locked" -> R.string.automation_engine_log_tool_display_locked
+        "tool_no_surface" -> R.string.automation_engine_log_tool_no_surface
+        "tool_read_required" -> R.string.automation_engine_log_tool_read_required
+        "tool_image_required" -> R.string.automation_engine_log_tool_image_required
+        "tool_no_image" -> R.string.automation_engine_log_tool_no_image
+        "tool_focus" -> R.string.automation_engine_log_tool_focus
+        "tool_no_app" -> R.string.automation_engine_log_tool_no_app
+        "tool_clock" -> R.string.automation_engine_log_tool_clock
+        "tool_list" -> R.string.automation_engine_log_tool_list
+        "tool_verify" -> R.string.automation_engine_log_tool_verify
+        "tool_no_repeat" -> R.string.automation_engine_log_tool_no_repeat
+        "tool_unsupported" -> R.string.automation_engine_log_tool_unsupported
+        "tool_precondition" -> R.string.automation_engine_log_tool_precondition
         "tool_read" -> R.string.automation_engine_log_tool_read
         "image" -> R.string.automation_engine_log_image
         "read" -> R.string.automation_engine_log_read
@@ -203,7 +225,7 @@ internal class AndroidTaskHost(
         } catch (e: CancellationException) {
             throw e
         } catch (_: SecurityException) {
-            dispatchEvent("DENIED")
+            blocked("system_permission")
         } catch (_: Exception) {
             // A transport exception can arrive after the device accepted the input.
             // The next effect must re-observe and verify, never retry the write.
@@ -243,6 +265,11 @@ internal class AndroidTaskHost(
             buildJsonObject { put("type", "model"); put("message", response) }
         } catch (e: IOException) {
             val failure = e as? AutomationRequestFailure
+            when (failure?.httpStatus) {
+                401 -> return blocked("model_credentials")
+                403 -> return blocked("model_access")
+                else -> Unit
+            }
             buildJsonObject {
                 put("type", "request_failed")
                 put("retryable", failure?.retryable == true)

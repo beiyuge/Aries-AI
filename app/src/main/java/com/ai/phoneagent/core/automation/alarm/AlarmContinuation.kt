@@ -116,8 +116,8 @@ internal class AlarmContinuation(
                     if (pkg != clock || root.windowId == oldWindow) return@withTimeoutOrNull null
                     opened = true
                     val (width, height) = service.automationDisplaySize()
-                    val snapshot = buildScreenSnapshot(root, "alarm", null, clock, width, height,
-                        null, null, AgentConfiguration.DEFAULT.sensitiveKeywords, bindActions = true, refreshPicker = candidate)
+                    val snapshot = buildScreenSnapshot(root, width, height,
+                        AgentConfiguration.DEFAULT.sensitiveKeywords, bindActions = true, refreshPicker = candidate)
                     if (snapshot.protectedContent) return@withTimeoutOrNull null
                     val picker = snapshot.alarmPicker
                     if (picker == null) {

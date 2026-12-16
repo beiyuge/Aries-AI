@@ -3,11 +3,12 @@
 mod catalog;
 mod conversation;
 pub mod provider;
+pub mod registry;
 pub mod route;
 pub mod stream;
 mod swipe;
 
-pub use catalog::Scope;
+pub use catalog::{Scope, ToolError};
 pub use conversation::{Conversation, Receipt};
 pub use swipe::unbound_scroll;
 

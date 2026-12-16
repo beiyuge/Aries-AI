@@ -3,288 +3,116 @@ package com.ai.phoneagent.ui.settings
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import android.content.Intent
-import android.net.Uri
-import android.os.Build
-import android.os.VibrationEffect
-import android.os.Vibrator
-import android.os.VibratorManager
 import android.widget.Toast
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.navigation.NavController
-import com.ai.phoneagent.feature.settings.R
+import com.ai.phoneagent.automation.GuideAbout
+import com.ai.phoneagent.automation.GuideCommand
+import com.ai.phoneagent.automation.GuideFrame
+import com.ai.phoneagent.automation.GuidePage
+import com.ai.phoneagent.R
 import com.ai.phoneagent.helper.FeedbackLogExporter
 import com.ai.phoneagent.navigation.Routes
-import com.ai.phoneagent.ui.AboutScreen
+import com.ai.phoneagent.ui.flutter.flutterPalette
+import com.ai.phoneagent.ui.onboarding.GuideSurface
+import com.ai.phoneagent.ui.updates.handleRelease
+import com.ai.phoneagent.ui.updates.openPublishedUrl
+import com.ai.phoneagent.ui.updates.project
 import com.ai.phoneagent.viewmodel.AboutViewModel
-import kotlinx.coroutines.launch
 import org.koin.androidx.compose.koinViewModel
 
 @Composable
 fun AboutRoute(
     navController: NavController,
-    viewModel: AboutViewModel = koinViewModel()
+    viewModel: AboutViewModel = koinViewModel(),
+    onBack: () -> Unit = { navController.popBackStack() },
 ) {
-    val uiState by viewModel.uiState.collectAsState()
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var showFeedbackConfirmDialog by remember { mutableStateOf(false) }
-    var isExportingFeedbackBundle by remember { mutableStateOf(false) }
-
-    // 组合期解析资源，Configuration 变化随重组刷新（LocalContextGetResourceValueCall）
-    val websiteUrl = stringResource(R.string.about_website_url)
-    val sourceCodeUrl = stringResource(R.string.about_source_code_url)
-    val feedbackChooserTitle = stringResource(R.string.about_feedback_share_chooser)
-    val feedbackShareSubject = stringResource(R.string.about_feedback_share_subject)
-
-    val vibrateLight = {
-        try {
-            val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                val manager = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
-                manager?.defaultVibrator
-            } else {
-                @Suppress("DEPRECATION")
-                context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
-            }
-            
-            if (vibrator != null) {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    vibrator.vibrate(VibrationEffect.createOneShot(30, VibrationEffect.DEFAULT_AMPLITUDE))
-                } else {
-                    @Suppress("DEPRECATION")
-                    vibrator.vibrate(30)
-                }
-            }
-        } catch (_: Throwable) {}
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val state = viewModel.uiState.collectAsState().value
+    var feedback by remember { mutableStateOf(false) }
+    var exporting by remember { mutableStateOf(false) }
+    val palette = flutterPalette()
+    val repository = stringResource(R.string.about_source_code_url)
+    val website = stringResource(R.string.about_website_url)
+    val frame = remember(state, feedback, palette) {
+        if (feedback) GuideFrame(0, GuidePage.FEEDBACK, palette)
+        else GuideFrame(0, GuidePage.ABOUT, palette, about = GuideAbout(
+            state.version, state.promptVersion, state.checking, state.current, state.error,
+            state.available?.project(withNotes = true),
+        ))
     }
-
-    AboutScreen(
-        appVersionText = uiState.appVersionText,
-        promptVersionText = uiState.promptVersionText,
-        checkUpdateButtonText = uiState.checkUpdateButtonText,
-        onBack = {
-            vibrateLight()
-            navController.popBackStack()
-        },
-        onCheckUpdate = {
-            vibrateLight()
-            viewModel.checkForUpdates()
-        },
-        onOpenChangelog = {
-            vibrateLight()
-            navController.navigate(Routes.UpdateHistory.route)
-        },
-        onOpenUserAgreement = {
-            vibrateLight()
-            navController.navigate(Routes.UserAgreement.route)
-        },
-        onOpenLicenses = {
-            vibrateLight()
-            navController.navigate(Routes.Licenses.route)
-        },
-        onOpenWebsite = {
-            vibrateLight()
-            try {
-                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(websiteUrl)))
-            } catch (_: Exception) {
-                Toast.makeText(context, R.string.about_open_url_failed, Toast.LENGTH_SHORT).show()
-            }
-        },
-        onOpenSourceCode = {
-            vibrateLight()
-            try {
-                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(sourceCodeUrl)))
-            } catch (_: Exception) {
-                Toast.makeText(context, R.string.about_open_url_failed, Toast.LENGTH_SHORT).show()
-            }
-        },
-        onTaskFeedback = {
-            vibrateLight()
-            showFeedbackConfirmDialog = true
-        },
-        onCopyContact = {
-            vibrateLight()
-            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-            clipboard.setPrimaryClip(ClipData.newPlainText("text", "zhangyongqi@njit.edu.cn"))
-            Toast.makeText(context, R.string.about_contact_copied, Toast.LENGTH_SHORT).show()
-        },
-        onDeveloperTap = {
-            vibrateLight()
-            viewModel.handleDeveloperTap()
-        },
-        onAliasTap = {
-            viewModel.handleAliasTap()
-        },
-    )
-
-    if (showFeedbackConfirmDialog) {
-        AlertDialog(
-            onDismissRequest = { showFeedbackConfirmDialog = false },
-            title = { Text(stringResource(R.string.about_feedback_confirm_title)) },
-            text = { Text(stringResource(R.string.about_feedback_confirm_message)) },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        showFeedbackConfirmDialog = false
-                        isExportingFeedbackBundle = true
-                        scope.launch {
-                            val result = FeedbackLogExporter.exportSanitizedBundle(context)
-                            isExportingFeedbackBundle = false
-                            result.onSuccess { bundleFile ->
-                                FeedbackLogExporter.shareBundle(
-                                    context = context,
-                                    file = bundleFile,
-                                    chooserTitle = feedbackChooserTitle,
-                                    subject = feedbackShareSubject,
-                                ).onFailure {
-                                    showExportFailedToast(context, it.message.orEmpty())
-                                }
-                            }.onFailure {
-                                showExportFailedToast(context, it.message.orEmpty())
-                            }
-                        }
-                    },
-                ) {
-                    Text(stringResource(R.string.about_feedback_confirm_action))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showFeedbackConfirmDialog = false }) {
-                    Text(stringResource(R.string.action_cancel))
-                }
-            },
-        )
-    }
-
-    if (isExportingFeedbackBundle) {
-        AlertDialog(
-            onDismissRequest = {},
-            title = { Text(stringResource(R.string.about_feedback_confirm_title)) },
-            text = {
-                Column {
-                    CircularProgressIndicator(modifier = Modifier.fillMaxWidth())
-                    Text(stringResource(R.string.about_feedback_exporting))
-                }
-            },
-            confirmButton = {},
-        )
-    }
-
-    uiState.updateDialogState?.let { state ->
-        AlertDialog(
-            onDismissRequest = { viewModel.dismissUpdateDialog() },
-            title = { Text(stringResource(R.string.m3t_updates_found) + " ${state.entry.versionTag}") },
-            text = { Text(state.entry.body.ifBlank { stringResource(R.string.m3t_updates_no_changelog) }) },
-            confirmButton = {
-                TextButton(onClick = {
-                    viewModel.dismissUpdateDialog()
-                    viewModel.handleDownload(state.entry)
-                }) {
-                    Text(stringResource(R.string.about_check_updates))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = {
-                    viewModel.dismissUpdateDialog()
-                    navController.navigate(Routes.UpdateHistory.route)
-                }) {
-                    Text(stringResource(R.string.about_changelog))
-                }
-            }
-        )
-    }
-
-    uiState.errorDialogState?.let { state ->
-        AlertDialog(
-            onDismissRequest = { viewModel.dismissErrorDialog() },
-            title = { Text(stringResource(R.string.about_check_failed)) },
-            text = { Text(state.message) },
-            confirmButton = {
-                TextButton(onClick = { viewModel.dismissErrorDialog() }) {
-                    Text(stringResource(R.string.action_ok))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = {
-                    viewModel.dismissErrorDialog()
-                    navController.navigate(Routes.UpdateHistory.route)
-                }) {
-                    Text(stringResource(R.string.about_changelog))
-                }
-            }
-        )
-    }
-
-    uiState.upToDateDialogState?.let { state ->
-        AlertDialog(
-            onDismissRequest = { viewModel.dismissUpToDateDialog() },
-            title = { Text(stringResource(R.string.about_up_to_date)) },
-            text = { Text(stringResource(R.string.about_current_version_format, state.currentVersion)) },
-            confirmButton = {
-                TextButton(onClick = { viewModel.dismissUpToDateDialog() }) {
-                    Text(stringResource(R.string.action_ok))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = {
-                    viewModel.dismissUpToDateDialog()
-                    navController.navigate(Routes.UpdateHistory.route)
-                }) {
-                    Text(stringResource(R.string.about_changelog))
-                }
-            }
-        )
-    }
-
-    uiState.downloadOptionsDialogState?.let { state ->
-        AlertDialog(
-            onDismissRequest = { viewModel.dismissDownloadOptionsDialog() },
-            title = { Text(stringResource(R.string.m3t_updates_choose_source)) },
-            text = {
-                Column {
-                    state.options.forEach { option ->
-                        TextButton(
-                            onClick = {
-                                viewModel.dismissDownloadOptionsDialog()
-                                viewModel.openReleaseUrlWithFeedback(option.second)
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(option.first)
-                        }
+    BackHandler(enabled = feedback) { if (!exporting) feedback = false }
+    GuideSurface(frame) { action ->
+        if (exporting || feedback != (frame.page == GuidePage.FEEDBACK)) return@GuideSurface false
+        if (feedback) {
+            when {
+                action.command == GuideCommand.BACK -> feedback = false
+                action.command == GuideCommand.EXPORT_FEEDBACK && action.flag == true -> {
+                    exporting = true
+                    try {
+                        if (context.shareFeedback(lifecycle)) feedback = false
+                    } finally {
+                        exporting = false
                     }
                 }
-            },
-            confirmButton = {
-                TextButton(onClick = { viewModel.dismissDownloadOptionsDialog() }) {
-                    Text(stringResource(R.string.action_cancel))
-                }
+                else -> return@GuideSurface false
             }
-        )
+            return@GuideSurface true
+        }
+        when (action.command) {
+            GuideCommand.BACK -> onBack()
+            GuideCommand.DEVELOPER -> viewModel.handleDeveloperTap()
+            GuideCommand.ALIAS -> viewModel.handleAliasTap()
+            GuideCommand.HISTORY -> navController.navigate(Routes.UpdateHistory.route)
+            GuideCommand.AGREEMENT -> navController.navigate(Routes.UserAgreement.route)
+            GuideCommand.LICENSES -> navController.navigate(Routes.Licenses.route)
+            GuideCommand.FEEDBACK -> feedback = true
+            GuideCommand.REPOSITORY -> context.openPublishedUrl(repository)
+            GuideCommand.WEBSITE -> context.openPublishedUrl(website)
+            GuideCommand.CONTACT -> context.copyContact()
+            GuideCommand.CHECK_UPDATES -> {
+                if (state.checking || viewModel.uiState.value.checking) return@GuideSurface false
+                viewModel.checkForUpdates()
+            }
+            GuideCommand.DOWNLOAD, GuideCommand.PUBLICATION -> {
+                if (viewModel.uiState.value !== state) return@GuideSurface false
+                return@GuideSurface context.handleRelease(state.available, action)
+            }
+            else -> return@GuideSurface false
+        }
+        true
     }
 }
 
-// 导出失败的 Toast 在非 @Composable 函数中按事件时点解析资源：组合期解析的值在 Configuration 变化后会过期，
-// 事件时点解析始终取当前配置（LocalContextGetResourceValueCall）。
-private fun showExportFailedToast(context: Context, reason: String) {
-    Toast.makeText(
-        context,
-        context.getString(R.string.about_feedback_export_failed, reason),
-        Toast.LENGTH_LONG,
-    ).show()
+private fun Context.copyContact() {
+    val clipboard = getSystemService(ClipboardManager::class.java) ?: return
+    clipboard.setPrimaryClip(ClipData.newPlainText("text", getString(R.string.about_contact_subtitle)))
+    Toast.makeText(this, R.string.about_contact_copied, Toast.LENGTH_SHORT).show()
+}
+
+/** Do not launch the system chooser over a different destination after an export. */
+private suspend fun Context.shareFeedback(lifecycle: Lifecycle): Boolean {
+    val result = FeedbackLogExporter.exportSanitizedBundle(this)
+    if (!lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return false
+    val shared = result.fold(
+        onSuccess = { file -> FeedbackLogExporter.shareBundle(
+            this, file, getString(R.string.about_feedback_share_chooser), getString(R.string.about_feedback_share_subject),
+        ) },
+        onFailure = { Result.failure(it) },
+    )
+    shared.exceptionOrNull()?.let { failure ->
+        Toast.makeText(this, getString(R.string.about_feedback_export_failed, failure.javaClass.simpleName), Toast.LENGTH_LONG).show()
+    }
+    return shared.isSuccess
 }

@@ -1,8 +1,9 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import '../../design_system/expressive.dart';
 import 'package:flutter/services.dart';
 import '../../core/task_api.g.dart';
-import 'home.dart';
+import 'home_actions.dart';
 import 'home_copy.dart';
 
 /// A hold keeps its pointer token across native amplitude and recognition frames.
@@ -88,7 +89,7 @@ class _VoiceButtonState extends State<VoiceButton> {
     };
     final ink = live
         ? (cancelling ? colors.onError : colors.onPrimary)
-        : colors.onSurface;
+        : colors.onSecondaryContainer;
     return Semantics(
       button: true,
       label: hint,
@@ -99,14 +100,15 @@ class _VoiceButtonState extends State<VoiceButton> {
         onLongPressMoveUpdate: move,
         onLongPressEnd: (_) => end(false),
         onLongPressCancel: () => end(true),
-        child: Container(
+        child: AnimatedContainer(
+          duration: Expressive.motion(context),
           key: const ValueKey('voice-capsule'),
           constraints: BoxConstraints(minHeight: live ? 76 : height),
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
           decoration: BoxDecoration(
             color: live
                 ? (cancelling ? colors.error : colors.primary)
-                : colors.surfaceContainer,
+                : colors.secondaryContainer,
             borderRadius: BorderRadius.circular(height / 2),
           ),
           child: Column(

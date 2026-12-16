@@ -18,9 +18,7 @@
 package com.ai.phoneagent.di
 
 import com.ai.phoneagent.AppState
-import com.ai.phoneagent.core.automation.ActivityAutomationInstructionGateway
 import com.ai.phoneagent.core.automation.AutomationDispatchAuthenticator
-import com.ai.phoneagent.core.automation.AutomationInstructionGateway
 import com.ai.phoneagent.core.tools.AppPackageManager
 import com.ai.phoneagent.vdiso.ShizukuVirtualDisplayEngine
 import com.ai.phoneagent.input.InputHelper
@@ -60,8 +58,6 @@ val appModule = module {
     // 用进程级 token 守护自动化分发入口。
     single { AutomationDispatchAuthenticator() }
 
-    single { ActivityAutomationInstructionGateway(get()) }
-    single<AutomationInstructionGateway> { get<ActivityAutomationInstructionGateway>() }
 
     single { AutomationLiveNotification(androidContext()) }
     single { AutomationOverlay(get()) }

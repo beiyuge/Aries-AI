@@ -25,6 +25,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -51,6 +52,7 @@ class ScreenModelBuilderTest {
     ): AccessibilityNodeInfo =
         AccessibilityNodeInfo().apply {
             this.text = text
+            isVisibleToUser = true
             if (bounds != null) setBoundsInScreen(bounds)
             this.isClickable = clickable
             this.isPassword = password
@@ -82,8 +84,7 @@ class ScreenModelBuilderTest {
             isEnabled = enabled
         }
         val root = tree(node(bounds = Rect(0, 0, 100, 100)), listOf(row, button))
-        val page = buildScreenSnapshot(root, "s1", null, "clock.app", 100, 100, null, null,
-            listOf("确认支付"), bindActions = true)
+        val page = buildScreenSnapshot(root, 100, 100, listOf("确认支付"), bindActions = true)
         return ScreenObservation(1, page, PhoneAgentAccessibilityService.ScreenshotData(100, 100, pixelData),
             100, 100, ScreenTarget(3, "clock.app", false, 17))
     }
@@ -93,7 +94,7 @@ class ScreenModelBuilderTest {
         val before = clockPage()
         val tick = clockPage(time = "07:30:01", pixelData = "Yg==").copy(revision = 99)
         assertNotEquals(before.snapshot?.treeIdentity, tick.snapshot?.treeIdentity)
-        assertNotEquals(before.snapshot?.text, tick.snapshot?.text)
+        assertNotEquals(before.snapshot?.elements, tick.snapshot?.elements)
         assertEquals(before.contentKey, tick.copy(image = null).contentKey)
         assertEquals(before.bindingKey, tick.bindingKey)
         assertTrue(before.matchesAction(tick, tapButton))
@@ -155,8 +156,7 @@ class ScreenModelBuilderTest {
             addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_DOWN)
         }
         val root = tree(node(bounds = Rect(0, 0, 100, 100)), listOf(list))
-        val screen = buildScreenSnapshot(root, "screen", null, "clock.app", 100,100,
-            null,null, emptyList(), bindActions = true)
+        val screen = buildScreenSnapshot(root, 100, 100, emptyList(), bindActions = true)
         val region = screen.scrollRegions.single()
         assertEquals(listOf(0), region.path)
         val plan = checkNotNull(browse.swipe)
@@ -219,8 +219,7 @@ class ScreenModelBuilderTest {
         }, listOf(node(label, Rect(0, top, 100, top + 10)).apply { isVisibleToUser = true }))
         tree(grid, listOf(row(5, 3, "Visible"), row(120, 36, "Offscreen")))
         val root = tree(node(bounds = bounds).apply { packageName = "example.grid" }, listOf(grid))
-        val screen = buildScreenSnapshot(root, "s1", null, "example.grid", 100, 100,
-            null, null, emptyList(), bindActions = true)
+        val screen = buildScreenSnapshot(root, 100, 100, emptyList(), bindActions = true)
         val region = screen.scrollRegions.single()
         val info = region.info(100, 100)
         assertTrue(info.canPosition)
@@ -291,17 +290,16 @@ class ScreenModelBuilderTest {
                 @Suppress("DEPRECATION") // Test SDK 35 uses binary checkbox state.
                 isChecked = checked
             }
-            val long = node(bounds = Rect(0, 16, 10, 25), text = "a".repeat(ScreenTextCaps.FULL_CAP) + suffix)
+            val long = node(bounds = Rect(0, 16, 10, 25), text = "a".repeat(SCREEN_TEXT_LIMIT) + suffix)
             val root = tree(node(bounds = Rect(0, 0, 100, 100)), listOf(toggle, long))
-            return buildScreenSnapshot(root, "s1", null, null, 100, 100, null, null,
-                listOf("确认支付"), charBudget = 100, bindActions = true)
+            return buildScreenSnapshot(root, 100, 100, listOf("确认支付"), bindActions = true)
         }
         val before = page(false)
         assertNotNull(before.treeIdentity)
         assertEquals(before.treeIdentity, page(false).treeIdentity)
         assertNotEquals(before.treeIdentity, page(true).treeIdentity)
         val hidden = page(false, "确认支付")
-        assertEquals(before.text, hidden.text)
+        assertEquals(before.elements.map { it.label }, hidden.elements.map { it.label })
         assertNotEquals(before.treeIdentity, hidden.treeIdentity)
         assertTrue(!before.protectedContent)
         assertTrue(hidden.protectedContent)
@@ -314,10 +312,9 @@ class ScreenModelBuilderTest {
             node(bounds = null).apply { hintText = "验证码" },
             node(bounds = null).apply { stateDescription = "验证码已发送" },
         )) {
-            val page = buildScreenSnapshot(root, "s1", null, null, 100, 100, null, null,
-                listOf("验证码"), bindActions = true)
+            val page = buildScreenSnapshot(root, 100, 100, listOf("验证码"), bindActions = true)
             assertTrue(page.protectedContent)
-            assertTrue(!page.text.contains("验证码"))
+            assertTrue(page.elements.none { it.label.contains("验证码") })
         }
     }
 
@@ -330,39 +327,39 @@ class ScreenModelBuilderTest {
                 node(bounds = Rect(0, 400, 1080, 500), text = "你好世界"),
             ),
         )
-        val snap = buildScreenSnapshot(root, "s1", null, null, 1080, 1920, null, null, emptyList())
+        val snap = buildScreenSnapshot(root, 1080, 1920, emptyList())
         assertEquals(2, snap.elements.size)
         assertEquals("按钮", snap.elements[0].role)
         assertEquals("你好世界", snap.elements[1].label.take(4))
-        assertTrue(snap.text.contains("[1]"))
-        assertTrue(snap.text.contains("[2]"))
-        assertEquals(2, snap.keys.size)
+        assertEquals(listOf(1,2), snap.elements.map { it.id })
+        assertEquals(snap.elements[1], snap.element(2))
     }
 
     @Test
-    fun `相同坐标的元素fingerprint一致第二轮无加号标记`() {
+    fun `相同坐标与内容的元素保持同一指纹与原始文字`() {
         fun makeRoot(label: String): AccessibilityNodeInfo = tree(
             node(bounds = Rect(0, 0, 1080, 1920)),
             listOf(node(bounds = Rect(0, 100, 800, 140), clickable = true, text = label)),
         )
-        val first = buildScreenSnapshot(makeRoot("开始"), "s1", null, null, 1080, 1920, null, null, emptyList())
+        val first = buildScreenSnapshot(makeRoot("开始"), 1080, 1920, emptyList())
         assertEquals(1, first.elements.size)
-        assertTrue(!first.text.contains("+"))
-        val second = buildScreenSnapshot(makeRoot("开始"), "s1", null, null, 1080, 1920, null, first.keys, emptyList())
+        assertEquals("开始", first.element(1)?.label)
+        val second = buildScreenSnapshot(makeRoot("开始"), 1080, 1920, emptyList())
         assertEquals(first.elements.single().fingerprint, second.elements.single().fingerprint)
-        assertTrue(!second.text.contains("+"))
+        assertEquals("开始", second.element(1)?.label)
     }
 
     @Test
-    fun `元素新增第二轮标记加号`() {
+    fun `新增元素保留原文且不会混入渲染标记`() {
         val rootA = tree(node(bounds = Rect(0, 0, 1080, 1920)), emptyList())
-        val snapA = buildScreenSnapshot(rootA, "s1", null, null, 1080, 1920, null, null, emptyList())
+        val snapA = buildScreenSnapshot(rootA, 1080, 1920, emptyList())
         val rootB = tree(
             node(bounds = Rect(0, 0, 1080, 1920)),
             listOf(node(bounds = Rect(0, 100, 500, 140), clickable = true, text = "新元素")),
         )
-        val snapB = buildScreenSnapshot(rootB, "s1", null, null, 1080, 1920, null, snapA.keys, emptyList())
-        assertTrue(snapB.text.contains("+"))
+        val snapB = buildScreenSnapshot(rootB, 1080, 1920, emptyList())
+        assertTrue(snapA.elements.isEmpty())
+        assertEquals("新元素", snapB.element(1)?.label)
     }
 
     @Test
@@ -371,34 +368,41 @@ class ScreenModelBuilderTest {
             node(bounds = Rect(0, 0, 1080, 1920)),
             listOf(node(bounds = Rect(10, top, 200, top + 40), clickable = true, text = "开始")),
         )
-        val snapA = buildScreenSnapshot(root(100), "s1", null, null, 1080, 1920, null, null, emptyList())
-        val snapB = buildScreenSnapshot(root(101), "s1", null, null, 1080, 1920, null, snapA.keys, emptyList())
+        val snapA = buildScreenSnapshot(root(100), 1080, 1920, emptyList())
+        val snapB = buildScreenSnapshot(root(101), 1080, 1920, emptyList())
         assertNotEquals(snapA.elements.single().fingerprint, snapB.elements.single().fingerprint)
     }
 
     @Test
-    fun `无应用名时回退未知应用`() {
-        val root = tree(node(bounds = Rect(0, 0, 1080, 1920)), listOf(node(bounds = Rect(0, 100, 800, 140), clickable = true, text = "x")))
-        val snap = buildScreenSnapshot(root, "s1", appLabel = null, packageName = "", screenWidth = 1080, screenHeight = 1920, keyboardShown = null, previousKeys = null, sensitiveWords = emptyList())
-        assertTrue(snap.text.contains("未知应用"))
+    fun invisibleOrOffscreenNodesAreNotTargetsButStillProtectThePage() {
+        val root = tree(node(bounds = Rect(0, 0, 120, 300)), listOf(
+            node("验证码", Rect(0, 0, 20, 10)).apply { isVisibleToUser = false },
+            node("屏幕之外", Rect(0, 500, 100, 514)),
+            node("屏幕之内", Rect(0, 60, 100, 100)),
+        ))
+        val result = buildScreenSnapshot(root, 120, 300, listOf("验证码"), bindActions = true)
+        assertTrue(result.protectedContent)
+        assertEquals(listOf("屏幕之内"), result.elements.map { it.label })
     }
 
     @Test
-    fun `空树返回没有可读元素`() {
-        val snap = buildScreenSnapshot(null, "s1", null, null, 1080, 1920, null, null, emptyList())
-        assertTrue(snap.elements.isEmpty())
-        assertEquals("s1", snap.screenId)
-        assertNotNull(snap.text)
+    fun anEmptyTreeHasNoAddressableElements() {
+        val snapshot = buildScreenSnapshot(null, 100, 100, emptyList())
+        assertTrue(snapshot.elements.isEmpty())
+        assertTrue(snapshot.poorTree)
+        assertNull(snapshot.element(1))
     }
 
     @Test
-    fun `预算截断不超出字符预算`() {
-        var root = node(bounds = Rect(0, 0, 1080, 1920))
+    fun lateVisibleElementsRemainSearchableBeyondTheOldThreeThousandCharacterLimit() {
+        val root = node(bounds = Rect(0, 0, 1080, 1920))
         for (i in 0 until 400) {
-            shadowOf(root).addChild(node(bounds = Rect(0, i * 5, 1080, i * 5 + 4), clickable = true, text = "元素编号#$i 内容填充"))
+            shadowOf(root).addChild(node(bounds = Rect(0, i * 4, 1080, i * 4 + 3),
+                clickable = true, text = "元素编号#$i 内容填充"))
         }
-        val snap = buildScreenSnapshot(root, "s1", null, null, 1080, 1920, null, null, emptyList())
-        assertTrue(snap.text.length <= ScreenTextCaps.CHAR_BUDGET + 200)
-        assertTrue(snap.hidden > 0)
+        val snap = buildScreenSnapshot(root, 1080, 1920, emptyList())
+        assertEquals(400, snap.elements.size)
+        assertEquals("元素编号#399 内容填充", snap.element(400)?.label)
+        assertNull(snap.element(401))
     }
 }

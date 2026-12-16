@@ -4,8 +4,6 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Snackbar
 import androidx.compose.material3.Text
@@ -23,9 +21,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.dimensionResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
 import androidx.fragment.compose.AndroidFragment
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -42,7 +38,6 @@ import com.ai.phoneagent.core.automation.alarm.title
 import com.ai.phoneagent.ui.flutter.flutterPalette
 import com.ai.phoneagent.data.preferences.VirtualDisplayConfigRepository.AutomationSettings
 import com.ai.phoneagent.ui.home.HomeScreen
-import com.ai.phoneagent.ui.messages.CodeBlockPrefs
 import com.ai.phoneagent.ui.settings.SettingsRoute
 import com.ai.phoneagent.viewmodel.SettingsViewModel
 import kotlinx.coroutines.CompletableDeferred
@@ -50,7 +45,7 @@ import org.koin.androidx.compose.koinViewModel
 
 @Composable
 internal fun HomeRoute(
-    nav: NavHostController, router: HomeRouter, voice: HomeVoice, alarm: AlarmPrompt?, code: CodeBlockPrefs,
+    nav: NavHostController, router: HomeRouter, voice: HomeVoice, alarm: AlarmPrompt?, style: MessageStyle,
 ) {
     var settingsAtRoot by remember { mutableStateOf(true) }
     val chat = router.chat
@@ -91,7 +86,6 @@ internal fun HomeRoute(
             HomeScreen(
                 gesturesEnabled = !voice.active && !router.pickerVisible && alarm == null,
                 composerModal = alarm != null,
-                empty = book.active.messages.isEmpty(),
                 selectedPage = router.page,
                 onPageSelected = {
                     router.page = it
@@ -102,8 +96,10 @@ internal fun HomeRoute(
                     }
                 },
                 historyContent = { HistoryTab(router, book, resumed && router.page == 0) },
-                transcriptPaneContent = { top, bottom -> HomeTranscript(router, reading, code, top, bottom) },
-                inputBarContent = { Composer(router, voice, book, visible, alarm) },
+                conversationContent = {
+                    val transcript = rememberTranscript(router, reading, style)
+                    Conversation(router, voice, book, visible, alarm, transcript)
+                },
                 settingsAtRoot = settingsAtRoot,
                 settingsContent = { active ->
                     val settings: SettingsViewModel = koinViewModel()
@@ -116,7 +112,7 @@ internal fun HomeRoute(
                         }
                     }
                     SettingsRoute(navController = nav, viewModel = settings, isActive = active,
-                        onExitToChat = { router.page = 1 }, embedded = true)
+                        embedded = true)
                 },
             )
         }
@@ -160,8 +156,9 @@ private fun HistoryTab(router: HomeRouter, book: ConversationBook, visible: Bool
 }
 
 @Composable
-private fun Composer(
+private fun Conversation(
     router: HomeRouter, voice: HomeVoice, book: ConversationBook, visible: Boolean, alarm: AlarmPrompt?,
+    transcript: HomeTranscript?,
 ) {
     val chat = router.chat
     val files by chat.attachments.attachments.collectAsState()
@@ -180,29 +177,16 @@ private fun Composer(
         editable = profile != null && options != null && !running && !chat.generating && !chat.importing && !voice.active,
         reasoning = options?.reasoningEffort,
     )
-    val review = alarm?.review
-    val editor = if (alarm != null && review != null) AlarmFrame(
-        alarm.id, stringResource(alarm.request.title), review.input,
-        review.description(LocalContext.current), review.invalid, review.valid,
-    ) else null
-    val frame = HomeFrame(0, flutterPalette(), book.activeId, visible, composer = input, alarm = editor)
-    var closing by remember(book.activeId) { mutableStateOf<CompletableDeferred<Boolean>?>(null) }
-    DisposableEffect(book.activeId) { onDispose { closing?.complete(false) } }
-    HomeSurface(frame, closing) { command, token, value ->
-        if (router.page != 1 || chat.book?.activeId != frame.activeId ||
-            alarm !== router.automation.prompt) return@HomeSurface false
-        if (alarm != null && review != null) {
-            if (token != alarm.id) return@HomeSurface false
-            when (command) {
-                HomeCommand.ALARM_TIME -> alarm.edit(value)
-                HomeCommand.CONFIRM_ALARM -> {
-                    val dismissed = CompletableDeferred<Boolean>()
-                    alarm.confirm(review, value, dismissed = dismissed).also { if (it) closing = dismissed }
-                }
-                HomeCommand.DISMISS_ALARM -> alarm.dismiss()
-                else -> false
-            }
-        } else router.composeAction(voice, input, options, command, token, value)
+    val frame = HomeFrame(0, flutterPalette(), book.activeId, visible,
+        composer = input, transcript = transcript?.state)
+    ConversationSurface(alarm, frame, transcript?.window, current = {
+        router.page == 1 && chat.book?.activeId == frame.activeId && alarm === router.automation.prompt
+    }) { command, token, value ->
+        when (command) {
+            HomeCommand.EDIT_MESSAGE, HomeCommand.RETRY_MESSAGE, HomeCommand.TASK_ACTION,
+            HomeCommand.TASK_DETAILS, HomeCommand.OPEN_LINK -> transcript?.act?.invoke(command, token, value) == true
+            else -> router.composeAction(voice, input, options, command, token, value)
+        }
     }
 }
 
@@ -254,21 +238,59 @@ private suspend fun HomeRouter.composeAction(
     return true
 }
 
+/** A standalone prompt (external launch or another tab) uses the same Dart
+ * editor and the same post-frame dismissal receipt as the open conversation. */
+@Composable
+internal fun ConversationSurface(
+    alarm: AlarmPrompt?,
+    frame: HomeFrame? = null,
+    window: MessageWindow? = null,
+    current: () -> Boolean = { true },
+    action: suspend (HomeCommand, Long, String) -> Boolean = { _, _, _ -> false },
+) {
+    var closing by remember(frame?.activeId) { mutableStateOf<CompletableDeferred<Boolean>?>(null) }
+    val receipt = closing
+    DisposableEffect(frame?.activeId) { onDispose { closing?.complete(false) } }
+    if (frame == null && alarm == null && receipt == null) return
+    if (receipt != null) LaunchedEffect(receipt) {
+        kotlinx.coroutines.withTimeoutOrNull(20_000) { receipt.await() }
+        if (closing === receipt) closing = null
+    }
+    val review = alarm?.review
+    val editor = if (alarm != null && review != null) AlarmFrame(
+        alarm.id, stringResource(alarm.request.title), review.input,
+        review.description(LocalContext.current), review.invalid, review.valid,
+    ) else null
+    val base = frame ?: HomeFrame(0, flutterPalette(), 0L, true)
+    HomeSurface(base.copy(alarm = editor), receipt, window) { command, token, value ->
+        if (!current()) return@HomeSurface false
+        if (alarm == null || review == null) return@HomeSurface action(command, token, value)
+        if (token != alarm.id) return@HomeSurface false
+        when (command) {
+            HomeCommand.ALARM_TIME -> alarm.edit(value)
+            HomeCommand.CONFIRM_ALARM -> {
+                val dismissed = CompletableDeferred<Boolean>()
+                alarm.confirm(review, value, dismissed = dismissed).also { if (it) closing = dismissed }
+            }
+            HomeCommand.DISMISS_ALARM -> alarm.dismiss()
+            else -> false
+        }
+    }
+}
+
 @Composable
 private fun HomeSurface(
     frame: HomeFrame,
     closing: CompletableDeferred<Boolean>? = null,
+    window: MessageWindow? = null,
     action: suspend (HomeCommand, Long, String) -> Boolean,
 ) {
     var host by remember { mutableStateOf<HomeFlutterFragment?>(null) }
-    val height = host?.composerHeight ?: 0.0
-    val modifier = if (frame.alarm != null || frame.composer?.empty != false) Modifier.fillMaxSize()
-    else Modifier.fillMaxWidth().height(if (height > 0) height.dp else dimensionResource(R.dimen.m3t_home_bottom_fade_height))
-    Box(modifier, contentAlignment = Alignment.Center) {
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         if (host?.rendered == null) CircularProgressIndicator()
         AndroidFragment<HomeFlutterFragment>(modifier = Modifier.fillMaxSize()) { host = it }
     }
-    SideEffect { host?.bind(frame, action) }
+    SideEffect { host?.project(frame, window, action) }
     // Only Flutter's post-frame acknowledgement proves the editor is gone.
     // A Compose traversal alone can finish while Dart still draws the old frame.
     val painted = host?.rendered

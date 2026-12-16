@@ -46,7 +46,7 @@ class ActionExecutorTest {
         assertEquals(DispatchResult.REFUSED, executor.execute(tap, screen, 1) { true })
         val isolated = ActionExecutor(context, service, config.copy(screenMode = ScreenMode.VIRTUAL))
         assertEquals(DispatchResult.REFUSED, isolated.execute(tap, screen, 0) { true })
-        val protected = ScreenSnapshot("s", null, "", emptyList(), emptySet(), false, 0, protectedContent = true)
+        val protected = ScreenSnapshot(emptyList(), protectedContent = true)
         assertEquals(DispatchResult.REFUSED, executor.execute(tap, screen.copy(snapshot = protected), 0) { true })
         coVerify(exactly = 0) { service.clickAwait(any(), any(), any()) }
     }

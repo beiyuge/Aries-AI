@@ -89,7 +89,15 @@ pub(super) fn same_input(left: &Action, right: &Action) -> bool {
     }
 }
 
-pub(super) fn validate(a: &Action, o: &Observation) -> Result<(), &'static str> {
+pub(super) fn validate(a: &Action, o: &Observation) -> Result<(), (&'static str, &'static str)> {
+    validate_target(a, o).map_err(|reason| ("precondition", reason))?;
+    if a.name == "type" && !o.focused {
+        return Err(("focus_required", "输入框未聚焦，请先点击正确的输入框"));
+    }
+    Ok(())
+}
+
+fn validate_target(a: &Action, o: &Observation) -> Result<(), &'static str> {
     // Do not let a second selector override the target evaluated by policy.
     let fields: &[&str] = match a.name.as_str() {
         "tap" if a.fields.contains_key("id") => &["id"],
@@ -139,14 +147,7 @@ pub(super) fn validate(a: &Action, o: &Observation) -> Result<(), &'static str> 
         "swipe" => {
             Swipe::plan(a, o.width, o.height)?;
         }
-        "type" => {
-            if a.field("text").is_empty() {
-                return Err("缺少输入文字");
-            }
-            if !o.focused {
-                return Err("输入框未聚焦，请先点击正确的输入框");
-            }
-        }
+        "type" if a.field("text").is_empty() => return Err("缺少输入文字"),
         _ => {}
     }
     Ok(())

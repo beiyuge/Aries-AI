@@ -54,8 +54,13 @@ internal class AndroidTaskDevice(
     // frame until dispatch so a changed visual target cannot inherit that approval.
     private var decision: ScreenObservation? = null
 
-    private fun connected() = PhoneAgentAccessibilityService.instance === service &&
-        (mode == ScreenMode.ACCESSIBILITY || ShizukuBridge.isShizukuAvailable())
+    private fun disconnected() = when {
+        PhoneAgentAccessibilityService.instance !== service -> "accessibility_lost"
+        mode != ScreenMode.ACCESSIBILITY && !ShizukuBridge.isShizukuAvailable() -> "shizuku_lost"
+        else -> null
+    }
+
+    private fun connected() = disconnected() == null
 
     override suspend fun prepare(background: Boolean): Boolean {
         if (::driver.isInitialized) {
@@ -80,7 +85,8 @@ internal class AndroidTaskDevice(
     override fun image() = current?.image
 
     override suspend fun observe(image: Boolean): JsonObject {
-        if (!prepared || !connected()) throw TaskDeviceUnavailable(mode)
+        disconnected()?.let { return blocked(it) }
+        if (!prepared) throw TaskDeviceUnavailable(mode)
         val o = driver.observeTarget(image, current?.target.takeIf { image })
         if (decision?.bindingKey != o.bindingKey) decision = o
         current = o
@@ -95,7 +101,6 @@ internal class AndroidTaskDevice(
                 // The next observation starts text-only, even after an image-based decision.
                 put("contentKey", o.contentKey.ifEmpty { noTarget })
                 put("package", o.target?.packageName.orEmpty())
-                put("text", if (host || sensitive || o.target == null || screen?.elements.isNullOrEmpty()) "" else screen.text)
                 put("hasImage", o.image != null)
                 put("poorTree", screen?.poorTree != false)
                 put("protected", sensitive)
@@ -114,11 +119,25 @@ internal class AndroidTaskDevice(
                         }
                     })
                 }
-                put("targets", buildJsonObject {
-                    if (!host && !sensitive) screen?.elements?.forEach {
-                        put(it.id.toString(), it.label)
-                    }
-                })
+                if (!host && !sensitive && o.target != null && screen != null) {
+                    put("targets", buildJsonObject {
+                        screen.elements.forEach { put(it.id.toString(), it.label) }
+                    })
+                    put("controls", buildJsonObject {
+                        for (node in screen.elements) {
+                            if (node.role == "文本" && !node.selected && node.checked == null) continue
+                            put(node.id.toString(), buildJsonObject {
+                                put("role", node.role)
+                                if (!node.enabled) put("disabled", true)
+                                if (node.selected) put("selected", true)
+                                node.checked?.let { put("checked", it) }
+                                if (node.clickable) put("clickable", true)
+                                if (node.longClickable) put("longClickable", true)
+                                if (node.editable) put("editable", true)
+                            })
+                        }
+                    })
+                }
             })
         }
     }
@@ -139,19 +158,20 @@ internal class AndroidTaskDevice(
         val goal = reviewed?.goal ?: spec.clockGoal
         val clockInput = name == "adjust_time" || name == "save_alarm"
         if (clockInput && goal != null && (goal.packageName != current?.target?.packageName || !goal.validNow())) {
-            return dispatchEvent("DENIED")
+            return blocked("review_changed")
         }
         if (reviewed != null && (!clockInput || reviewed.key != fields["key"] || !reviewed.validNow())) {
-            return dispatchEvent("DENIED")
+            return blocked("review_changed")
         }
         if (name == "save_alarm") {
             val picker = current?.snapshot?.alarmPicker?.info ?: return dispatchEvent("STALE")
             if ((reviewed?.matches(picker) ?: goal?.matches(picker)) != true || fields["key"] != picker.key) {
-                return dispatchEvent("DENIED")
+                return blocked("review_changed")
             }
         }
         val action = DeviceAction(name, fields, swipe, point, list)
-        if (!prepared || !connected() || isStopping()) return dispatchEvent("DENIED")
+        disconnected()?.let { return blocked(it) }
+        if (!prepared || isStopping()) return dispatchEvent("DENIED")
         val expected = effect.string("key")
         val original = decision
         val previous = current
@@ -165,7 +185,7 @@ internal class AndroidTaskDevice(
                 return dispatchEvent("STALE")
             }
             // Re-read even without a window notification. Never apply a previous approval to a new page.
-            if (previous.target.packageName == context.packageName) return dispatchEvent("DENIED")
+            if (previous.target.packageName == context.packageName) return blocked("protected_surface")
             fields["id"]?.let { value ->
                 val id = value.toIntOrNull() ?: return dispatchEvent("INVALID_ARGUMENT")
                 if (previous.snapshot?.element(id) == null) return dispatchEvent("TARGET_NOT_FOUND")
@@ -173,7 +193,7 @@ internal class AndroidTaskDevice(
             if (!original.matchesAction(previous, action)) return dispatchEvent("STALE")
             val needsImage = mode == ScreenMode.VIRTUAL || (previous.image != null && !original.canBindScroll(action))
             val fresh = driver.observeTarget(needsImage, previous.target)
-            if (fresh.snapshot?.protectedContent == true) return dispatchEvent("DENIED")
+            if (fresh.snapshot?.protectedContent == true) return blocked("protected_surface")
             if (fresh.target == null || !original.matchesAction(fresh, action)) return dispatchEvent("STALE")
             if (mode == ScreenMode.VIRTUAL && fresh.image == null) return dispatchEvent("STALE")
             if (name == "type" && !fresh.target.inputFocused) return dispatchEvent("FOCUS_REQUIRED")
@@ -184,6 +204,7 @@ internal class AndroidTaskDevice(
             job.ensureActive()
             !isStopping() && connected() && (!clockInput || (reviewed?.validNow() ?: goal?.validNow() ?: true))
         }
+        if (dispatched == DispatchResult.REFUSED) disconnected()?.let { return blocked(it) }
         return dispatchEvent(when (dispatched) {
             DispatchResult.UNKNOWN -> "OUTCOME_UNKNOWN"
             DispatchResult.REFUSED -> "DENIED"

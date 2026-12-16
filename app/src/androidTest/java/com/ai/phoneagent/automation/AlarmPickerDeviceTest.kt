@@ -9,6 +9,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.ai.phoneagent.AutomationOverlay
 import com.ai.phoneagent.PhoneAgentAccessibilityService
 import com.ai.phoneagent.core.automation.AutomationModel
+import com.ai.phoneagent.core.automation.ScreenSnapshot
 import com.ai.phoneagent.core.automation.TaskSnapshot
 import com.ai.phoneagent.core.automation.TaskStatus
 import com.ai.phoneagent.core.automation.alarm.AlarmContinuation
@@ -63,7 +64,7 @@ class AlarmPickerDeviceTest {
 
         fun snapshot() = service.targetRoot(0)?.takeIf { it.packageName?.toString() == fixture }?.let { root ->
             val (w, h) = service.automationDisplaySize()
-            buildScreenSnapshot(root, "fixture", null, fixture, w, h, null, null, emptyList(), bindActions = true)
+            buildScreenSnapshot(root, w, h, emptyList(), bindActions = true)
         }
         ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
             scenario.onActivity {
@@ -73,12 +74,12 @@ class AlarmPickerDeviceTest {
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
             }
             val ready = if (verifyList) "添加闹钟" else "只响一次"
-            withTimeout(60_000) { while (snapshot()?.text?.contains(ready) != true) delay(150) }
+            withTimeout(60_000) { while (snapshot()?.fixtureLabels?.contains(ready) != true) delay(150) }
             delay(500)
             val page = checkNotNull(snapshot())
             val picker = page.alarmPicker?.info
             if (!verifyList) {
-                checkNotNull(picker) { "Missing picker: ${page.text}" }
+                checkNotNull(picker) { "Missing picker: ${page.fixtureLabels}" }
                 assertTrue(picker.toString(), picker.adding && picker.canSaveOnce)
                 assertEquals(8, picker.hour.value)
                 assertEquals(48, picker.minute.value)
@@ -171,11 +172,11 @@ class AlarmPickerDeviceTest {
                     withContext(Dispatchers.Main) { overlay.finish(spec.runId, "test") }
                 }
                 val after = checkNotNull(snapshot())
-                val detail = "${result.message}, actions=$actions, readings=$readings, ${after.text}"
+                val detail = "${result.message}, actions=$actions, readings=$readings, ${after.fixtureLabels}"
                 if (verifyList) {
                     assertEquals(detail, TaskStatus.SUCCEEDED, result.status)
                     assertEquals(0, calls)
-                    assertTrue(detail, "10:00 只响一次" in after.text && "Saved x1" in after.text)
+                    assertTrue(detail, "10:00 只响一次" in after.fixtureLabels && "Saved x1" in after.fixtureLabels)
                     assertTrue(detail, readings.any { it == "8/48/0" })
                     assertEquals(detail, 1, actions.count { "save_alarm" in it })
                     assertTrue(detail, actions.none { "scroll" in it || "swipe" in it })
@@ -189,8 +190,11 @@ class AlarmPickerDeviceTest {
                 assertEquals(target.hour % 12, updated.hour.value)
                 assertEquals(target.minute, updated.minute.value)
                 assertEquals(target.hour / 12, updated.period?.value)
-                assertTrue(detail, after.text.contains(if (save) "Saved 19:50 x1" else "确定"))
+                assertTrue(detail, after.fixtureLabels.contains(if (save) "Saved 19:50 x1" else "确定"))
             }
         }
     }
 }
+
+private val ScreenSnapshot.fixtureLabels: String
+    get() = elements.joinToString("\n") { it.fullText.ifEmpty { it.label } }

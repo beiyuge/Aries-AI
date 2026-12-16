@@ -2,264 +2,116 @@ package com.ai.phoneagent.viewmodel
 
 import android.app.Application
 import android.content.Context
-import android.content.Intent
-import android.net.Uri
 import android.os.SystemClock
 import android.widget.Toast
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.ai.phoneagent.BuildConfig
 import com.ai.phoneagent.core.common.VersionComparator
 import com.ai.phoneagent.core.prompt.MainChatPromptRepository
 import com.ai.phoneagent.data.preferences.AppPreferencesRepository
-import com.ai.phoneagent.feature.settings.R
-import com.ai.phoneagent.feature.updates.BuildConfig as UpdatesBuildConfig
-import com.ai.phoneagent.updates.ApkDownloadUtil
+import com.ai.phoneagent.R
 import com.ai.phoneagent.updates.ReleaseEntry
 import com.ai.phoneagent.updates.ReleaseRepository
 import com.ai.phoneagent.updates.ReleaseUiUtil
 import com.ai.phoneagent.updates.UpdateStore
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import org.koin.core.component.KoinComponent
-import org.koin.core.component.inject
 
 data class AboutUiState(
-    val appVersionText: String = "",
-    val promptVersionText: String = "",
-    val checkUpdateButtonText: String = "",
-    val isCheckingUpdates: Boolean = false,
-    val showLicensesDialog: Boolean = false,
-    val updateDialogState: UpdateDialogState? = null,
-    val errorDialogState: ErrorDialogState? = null,
-    val upToDateDialogState: UpToDateDialogState? = null,
-    val downloadOptionsDialogState: DownloadOptionsDialogState? = null
+    val version: String,
+    val promptVersion: String = "",
+    val checking: Boolean = false,
+    val current: Boolean = false,
+    val available: ReleaseEntry? = null,
+    val error: String? = null,
 )
 
-data class UpdateDialogState(val entry: ReleaseEntry)
-data class ErrorDialogState(val message: String)
-data class UpToDateDialogState(val currentVersion: String)
-data class DownloadOptionsDialogState(val entry: ReleaseEntry, val options: List<Pair<String, String>>)
+/** Preserve the two independent developer shortcuts across screen refreshes. */
+private class TapCounter(private val target: Int) {
+    private var last = 0L
+    private var count = 0
+
+    fun reached(): Boolean {
+        val now = SystemClock.elapsedRealtime()
+        count = if (now - last <= 1_200L) count + 1 else 1
+        last = now
+        if (count < target) return false
+        count = 0
+        return true
+    }
+}
 
 class AboutViewModel(
     application: Application,
     private val releaseRepo: ReleaseRepository,
     private val prefs: AppPreferencesRepository,
 ) : AndroidViewModel(application) {
-
-    private val _uiState = MutableStateFlow(AboutUiState())
-    val uiState: StateFlow<AboutUiState> = _uiState.asStateFlow()
-
-    private val localModelDownloadButtonVisiblePref = "local_model_download_button_visible"
-    private val localModelDownloadToggleTapRequired = 5
-    private val localModelDownloadToggleTapIntervalMs = 1200L
-    private var developerTapCount = 0
-    private var lastDeveloperTapAtMs = 0L
-
-    // ─── Aries API 解锁计数 ──────────────────────────────────────────────────
-    private val ariesApiUnlockTapRequired = 20
-    private val ariesApiUnlockTapIntervalMs = 1200L
-    private var aliasTapCount = 0
-    private var lastAliasTapAtMs = 0L
+    private val state = MutableStateFlow(AboutUiState(BuildConfig.VERSION_NAME.trim().removePrefix("v")))
+    val uiState = state.asStateFlow()
+    private val developer = TapCounter(5)
+    private val alias = TapCounter(20)
 
     init {
-        val context = getApplication<Application>()
-        _uiState.update {
-            it.copy(
-                appVersionText = context.getString(R.string.about_version_format, currentVersionName(context)),
-                promptVersionText = context.getString(
-                    R.string.about_prompt_version_format,
-                    MainChatPromptRepository.getMainChatSystemPromptVersion(context)
-                ),
-                checkUpdateButtonText = context.getString(R.string.about_check_updates)
-            )
-        }
-    }
-
-    private fun currentVersionName(context: Context): String {
-        return try {
-            context.packageManager.getPackageInfo(context.packageName, 0).versionName?.trim().orEmpty().removePrefix("v")
-        } catch (_: Exception) {
-            ""
+        viewModelScope.launch(Dispatchers.IO) {
+            val prompt = MainChatPromptRepository.getMainChatSystemPromptVersion(application)
+            state.update { it.copy(promptVersion = prompt) }
         }
     }
 
     fun handleDeveloperTap() {
         val context = getApplication<Application>()
-        val now = SystemClock.elapsedRealtime()
-        developerTapCount = if (now - lastDeveloperTapAtMs <= localModelDownloadToggleTapIntervalMs) {
-            developerTapCount + 1
-        } else {
-            1
-        }
-        lastDeveloperTapAtMs = now
-
-        if (developerTapCount >= localModelDownloadToggleTapRequired) {
-            val prefs = context.getSharedPreferences("app_prefs", Context.MODE_PRIVATE)
-            val nextVisible = !prefs.getBoolean(localModelDownloadButtonVisiblePref, false)
-            prefs.edit().putBoolean(localModelDownloadButtonVisiblePref, nextVisible).apply()
-            developerTapCount = 0
-            lastDeveloperTapAtMs = 0L
-            Toast.makeText(
-                context,
-                if (nextVisible) R.string.about_local_model_download_button_shown else R.string.about_local_model_download_button_hidden,
-                Toast.LENGTH_SHORT
-            ).show()
-        } else {
+        if (!developer.reached()) {
             Toast.makeText(context, R.string.about_thanks, Toast.LENGTH_SHORT).show()
+            return
         }
+        val shared = context.getSharedPreferences("app_prefs", Context.MODE_PRIVATE)
+        val key = "local_model_download_button_visible"
+        val visible = !shared.getBoolean(key, false)
+        shared.edit().putBoolean(key, visible).apply()
+        val label = if (visible) R.string.about_local_model_download_button_shown
+            else R.string.about_local_model_download_button_hidden
+        Toast.makeText(context, label, Toast.LENGTH_SHORT).show()
     }
 
-    /** 点击 xuanyu.xyla 别名文本 20 次切换 Aries API 区段可见性。 */
     fun handleAliasTap() {
-        val context = getApplication<Application>()
-        val now = SystemClock.elapsedRealtime()
-        aliasTapCount = if (now - lastAliasTapAtMs <= ariesApiUnlockTapIntervalMs) {
-            aliasTapCount + 1
-        } else {
-            1
-        }
-        lastAliasTapAtMs = now
-
-        if (aliasTapCount >= ariesApiUnlockTapRequired) {
-            aliasTapCount = 0
-            lastAliasTapAtMs = 0L
-            viewModelScope.launch {
-                val current = prefs.getAriesApiSectionUnlocked()
-                val next = !current
-                prefs.setAriesApiSectionUnlocked(next)
-                Toast.makeText(
-                    context,
-                    context.getString(
-                        if (next) R.string.aries_api_section_unlocked
-                        else R.string.aries_api_section_locked
-                    ),
-                    Toast.LENGTH_SHORT
-                ).show()
-            }
+        if (!alias.reached()) return
+        viewModelScope.launch {
+            val unlocked = !prefs.getAriesApiSectionUnlocked()
+            prefs.setAriesApiSectionUnlocked(unlocked)
+            val label = if (unlocked) R.string.aries_api_section_unlocked else R.string.aries_api_section_locked
+            Toast.makeText(getApplication<Application>(), label, Toast.LENGTH_SHORT).show()
         }
     }
 
     fun checkForUpdates() {
-        if (_uiState.value.isCheckingUpdates) return
-        val context = getApplication<Application>()
-        val currentVersion = currentVersionName(context)
-        
-        _uiState.update { 
-            it.copy(
-                isCheckingUpdates = true,
-                checkUpdateButtonText = context.getString(R.string.about_checking_updates)
-            ) 
-        }
-
+        if (state.value.checking) return
+        state.update { it.copy(checking = true, current = false, available = null, error = null) }
         viewModelScope.launch {
             try {
-                val result = withContext(Dispatchers.IO) {
-                    releaseRepo.fetchLatestReleaseResilient(includePrerelease = false)
+                val latest = withContext(Dispatchers.IO) {
+                    releaseRepo.fetchLatestReleaseResilient(includePrerelease = false).getOrThrow()
                 }
-
-                val latest = result.getOrNull()
-                val error = result.exceptionOrNull()
-                
-                if (error != null) {
-                    _uiState.update { it.copy(errorDialogState = ErrorDialogState(ReleaseUiUtil.formatError(error))) }
-                    return@launch
+                when {
+                    latest == null -> state.update {
+                        it.copy(checking = false, error = getApplication<Application>().getString(R.string.about_no_release_found))
+                    }
+                    VersionComparator.compare(latest.version, state.value.version) > 0 -> {
+                        UpdateStore.saveLatest(getApplication<Application>(), latest)
+                        state.update { it.copy(checking = false, available = latest) }
+                    }
+                    else -> state.update { it.copy(checking = false, current = true) }
                 }
-
-                if (latest == null) {
-                    _uiState.update { it.copy(errorDialogState = ErrorDialogState(context.getString(R.string.about_no_release_found))) }
-                    return@launch
-                }
-
-                val newer = VersionComparator.compare(latest.version, currentVersion) > 0
-                if (newer) {
-                    UpdateStore.saveLatest(context, latest)
-                    _uiState.update { it.copy(updateDialogState = UpdateDialogState(latest)) }
-                } else {
-                    _uiState.update { it.copy(upToDateDialogState = UpToDateDialogState(currentVersion)) }
-                }
-            } catch (e: Throwable) {
-                _uiState.update { it.copy(errorDialogState = ErrorDialogState(ReleaseUiUtil.formatError(e))) }
-            } finally {
-                _uiState.update { 
-                    it.copy(
-                        isCheckingUpdates = false,
-                        checkUpdateButtonText = context.getString(R.string.about_check_updates)
-                    ) 
-                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                state.update { it.copy(checking = false, error = ReleaseUiUtil.formatError(error)) }
             }
         }
-    }
-
-    fun handleDownload(entry: ReleaseEntry) {
-        val context = getApplication<Application>()
-        val options = ReleaseUiUtil.mirroredDownloadOptions(entry.apkUrl)
-        
-        runCatching {
-            if (UpdatesBuildConfig.GITHUB_TOKEN.isNotBlank()) {
-                val submitted = ApkDownloadUtil.enqueueApkDownload(context, entry)
-                if (!submitted) {
-                    Toast.makeText(context, R.string.update_download_submit_failed, Toast.LENGTH_SHORT).show()
-                    openReleaseUrlWithFeedback(entry.releaseUrl)
-                }
-                return
-            }
-
-            if (entry.apkUrl.isNullOrBlank()) {
-                Toast.makeText(context, R.string.update_apk_missing_fallback_release, Toast.LENGTH_SHORT).show()
-                openReleaseUrlWithFeedback(entry.releaseUrl)
-                return
-            }
-            if (options.isEmpty()) {
-                openReleaseUrlWithFeedback(entry.releaseUrl)
-                return
-            }
-            if (options.size == 1) {
-                openReleaseUrlWithFeedback(options.first().second)
-                return
-            }
-
-            _uiState.update { it.copy(downloadOptionsDialogState = DownloadOptionsDialogState(entry, options)) }
-        }.onFailure {
-            Toast.makeText(context, R.string.update_download_submit_failed, Toast.LENGTH_SHORT).show()
-            openReleaseUrlWithFeedback(entry.releaseUrl)
-        }
-    }
-
-    fun openReleaseUrlWithFeedback(url: String): Boolean {
-        val context = getApplication<Application>()
-        val opened = ReleaseUiUtil.openUrl(context, url)
-        if (!opened) {
-            Toast.makeText(context, R.string.about_open_url_failed, Toast.LENGTH_SHORT).show()
-        }
-        return opened
-    }
-
-    fun showLicensesDialog() {
-        _uiState.update { it.copy(showLicensesDialog = true) }
-    }
-
-    fun dismissLicensesDialog() {
-        _uiState.update { it.copy(showLicensesDialog = false) }
-    }
-
-    fun dismissUpdateDialog() {
-        _uiState.update { it.copy(updateDialogState = null) }
-    }
-
-    fun dismissErrorDialog() {
-        _uiState.update { it.copy(errorDialogState = null) }
-    }
-
-    fun dismissUpToDateDialog() {
-        _uiState.update { it.copy(upToDateDialogState = null) }
-    }
-
-    fun dismissDownloadOptionsDialog() {
-        _uiState.update { it.copy(downloadOptionsDialogState = null) }
     }
 }

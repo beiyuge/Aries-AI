@@ -233,3 +233,136 @@ fn zero_history_still_delivers_the_latest_receipt() {
     assert_eq!(out.len(), 4);
     assert_eq!(out[3].tool_call_id.as_deref(), Some("b"));
 }
+
+#[test]
+fn each_prompt_names_only_tools_present_in_its_schema() {
+    for (o, examples, excluded) in [
+        (
+            Observation::default(),
+            vec!["launch", "interact"],
+            vec!["read_screen", "read_clock", "finish"],
+        ),
+        (
+            Observation {
+                host: true,
+                package: "private-host".into(),
+                ..Default::default()
+            },
+            vec!["launch"],
+            vec!["read_screen", "observe_image", "private-host"],
+        ),
+        (
+            Observation {
+                protected: true,
+                package: "private-host".into(),
+                ..Default::default()
+            },
+            vec!["launch"],
+            vec!["read_screen", "observe_image", "private-host"],
+        ),
+        (
+            Observation {
+                package: "reader".into(),
+                ..Default::default()
+            },
+            vec!["read_screen", "observe_image"],
+            vec!["set_time", "read_clock", "select_display"],
+        ),
+    ] {
+        let messages = Conversation::default().messages(&Config::default(), &o, "");
+        let current: Value = serde_json::from_str(&messages[1].content).unwrap();
+        let names: Vec<_> = Scope::for_screen(&o)
+            .schemas()
+            .into_iter()
+            .map(|s| s["function"]["name"].clone())
+            .collect();
+        assert_eq!(current["available_tools"], json!(names));
+        for hint in examples {
+            assert!(messages[0].content.contains(hint));
+            assert!(names.contains(&json!(hint)));
+        }
+        for name in excluded {
+            assert!(!serde_json::to_string(&messages).unwrap().contains(name));
+        }
+    }
+}
+
+#[test]
+fn retired_or_unregistered_tools_do_not_poison_the_next_request_or_release_ids() {
+    let o = Observation {
+        package: "reader".into(),
+        ..Default::default()
+    };
+    let mut c = Conversation::default();
+    for name in ["select_display", "invented_tool", "set_time"] {
+        let msg = message(name, name, json!({"text":"private-arguments"}));
+        c.begin(&msg).unwrap();
+        c.complete(Receipt::error("scope", "try again"), 10);
+        let out = c.messages(&Config::default(), &o, "");
+        assert_eq!(out.len(), 2);
+        let wire = serde_json::to_string(&out).unwrap();
+        assert!(!wire.contains(name) && !wire.contains("private-arguments"));
+        let current: Value = serde_json::from_str(&out[1].content).unwrap();
+        assert_eq!(current["previous_result"]["code"], "scope");
+        assert!(c.begin(&msg).is_err());
+    }
+    c.begin(&message("new", "read_screen", json!({}))).unwrap();
+    c.complete(Receipt::ok("screen", "ok"), 10);
+    let out = c.messages(&Config::default(), &o, "");
+    assert_eq!(out.len(), 4);
+    assert_eq!(out[3].tool_call_id.as_deref(), Some("new"));
+    assert!(!out[1].content.contains("previous_result"));
+}
+
+#[test]
+fn an_unavailable_tool_cannot_resurface_when_its_scope_returns() {
+    let config = Config::default();
+    let start = Observation::default();
+    let page = Observation {
+        package: "reader".into(),
+        ..Default::default()
+    };
+    let mut c = Conversation::default();
+    let msg = message("declined", "type", json!({"text": "private-query"}));
+    let call = c.begin(&msg).unwrap();
+    let error = Scope::Start.action(call).unwrap_err();
+    assert_eq!(error.code, "no_surface");
+    c.complete(Receipt::error(error.code, error.reason), 10);
+    for screen in [&start, &start, &page] {
+        let out = c.messages(&config, screen, "");
+        assert_eq!(out.len(), 2);
+        let current: Value = serde_json::from_str(&out[1].content).unwrap();
+        assert_eq!(current["previous_result"]["code"], "no_surface");
+        assert!(!out[1].content.contains("private-query"));
+    }
+    c.begin(&message("valid", "read_screen", json!({})))
+        .unwrap();
+    c.complete(Receipt::ok("screen", "read"), 10);
+    let out = c.messages(&config, &page, "");
+    assert_eq!(out.len(), 4);
+    assert!(!out[1].content.contains("previous_result"));
+    assert!(c.begin(&msg).is_err());
+}
+
+#[test]
+fn admission_and_prompt_share_one_scope_and_invalid_arguments_never_reenter_history() {
+    let mut c = Conversation::default();
+    let msg = message("invalid", "launch", json!({"url":"private-value"}));
+    let error = Scope::Start.action(c.begin(&msg).unwrap()).unwrap_err();
+    assert_eq!(error.code, "invalid_arguments");
+    c.complete(Receipt::error(error.code, error.reason), 10);
+    let out = c.messages(&Config::default(), &Observation::default(), "");
+    assert_eq!(out.len(), 2);
+    assert!(out[1].content.contains("invalid_arguments"));
+    assert!(!out[1].content.contains("private-value"));
+    assert!(c.begin(&msg).is_err());
+    for scope in [Scope::Start, Scope::Picker, Scope::Surface] {
+        for (name, code) in [
+            ("invented", "unknown_tool"),
+            ("select_display", "display_locked"),
+        ] {
+            let error = scope.action(&decode(name, json!({}))).unwrap_err();
+            assert_eq!(error.code, code);
+        }
+    }
+}

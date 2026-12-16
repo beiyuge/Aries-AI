@@ -31,7 +31,7 @@ import com.ai.phoneagent.home.replace
 import com.ai.phoneagent.home.turn
 import com.ai.phoneagent.net.AutoGlmClient
 import com.ai.phoneagent.net.ChatRequestOwner
-import com.ai.phoneagent.ui.messages.StreamingTranscriptMessageState
+import com.ai.phoneagent.home.LiveTurn
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
@@ -70,6 +70,7 @@ internal class ChatViewModel(
     fun disarm() { countdownCandidate = null }
     val profile = preferences.chatProfileFlow.stateIn(viewModelScope, SharingStarted.Eagerly, null)
     val expandThinking = ui.thinkingExpandedByDefaultFlow
+    val plainMessages = ui.plainMessagesFlow
     val saveFailed = archive.saveFailed
     class Notice(val messageId: Int, val settings: Boolean = false)
     private val events = Channel<Notice>(Channel.BUFFERED)
@@ -214,10 +215,7 @@ internal class ChatViewModel(
                 }
                 submitted = true
                 val now = SystemClock.elapsedRealtime()
-                val display = StreamingTranscriptMessageState(
-                    row.id, turn.size, "stream-${row.id}-$now", app.getString(R.string.app_name),
-                    updated.content, "", null, "",
-                )
+                val display = LiveTurn(row.id, "stream-${row.id}-$now", app.getString(R.string.app_name))
                 val request = ChatStream(connection, display)
                 stream = request
                 if (book?.activeId == row.id) scrollSignal++

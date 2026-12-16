@@ -382,7 +382,7 @@ fn recycled_rows_need_verified_movement_to_allow_the_same_scroll() {
     assert_eq!(turns[4]["progress"], "scrolled");
     assert_eq!(turns[6]["effect"]["swipe"], plan);
     assert_eq!(turns[7]["progress"], "verify");
-    assert_eq!(turns[9]["progress"], "tool_error");
+    assert_eq!(turns[9]["progress"], "tool_no_repeat");
     assert!(
         turns[9]["effect"]["messages"]
             .to_string()
@@ -512,4 +512,85 @@ fn selecting_a_display_never_dispatches_or_reads_an_app_substituted_for_a_pinned
         assert_eq!(end.steps, 0);
         assert_eq!(end.status, Status::End(Terminal::Stop));
     }
+}
+
+#[test]
+fn unavailable_tool_recovers_by_launching_without_replaying_a_retired_route() {
+    let host = Event::Observed {
+        observation: Box::new(Observation {
+            package: "private.host".into(),
+            host: true,
+            key: "hidden".into(),
+            ..Default::default()
+        }),
+    };
+    let (turns, end) = script(
+        request(None, false),
+        vec![
+            route(false),
+            ready(),
+            host,
+            read(),
+            call("launch", json!({"app":"阅读器"})),
+            Event::Resolved {
+                package: "example.reader".into(),
+            },
+            Event::Executed {
+                result: Dispatch::Dispatched,
+            },
+            frame(false),
+            read(),
+            frame(false),
+            finish(),
+        ],
+    );
+    assert_eq!(turns[4]["progress"], "tool_no_surface");
+    assert_eq!(end.steps, 1);
+    assert_eq!(end.status, Status::End(Terminal::ModelReportedComplete));
+    for turn in &turns[3..=4] {
+        let messages = &turn["effect"]["messages"];
+        assert_eq!(messages.as_array().unwrap().len(), 2);
+        for hidden in ["private.host", "select_display", "read_screen"] {
+            assert!(!messages.to_string().contains(hidden));
+        }
+    }
+    assert_eq!(
+        turns
+            .iter()
+            .filter(|turn| turn["effect"]["type"] == "dispatch")
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn model_access_failures_are_distinct_from_device_permissions_and_never_retried() {
+    for (cause, clue) in [
+        ("model_credentials", "401"),
+        ("model_access", "403"),
+        ("system_permission", "Android"),
+        ("accessibility_lost", "无障碍"),
+        ("shizuku_lost", "Shizuku"),
+        ("protected_surface", "受保护"),
+        ("review_changed", "重新确认"),
+    ] {
+        let blocked: Event =
+            serde_json::from_value(json!({"type":"blocked","cause":cause})).unwrap();
+        let (turns, end) = if cause.starts_with("model") {
+            script(request(None, false), vec![blocked])
+        } else {
+            script(
+                request(Some(false), false),
+                vec![ready(), frame(false), call("back", json!({})), blocked],
+            )
+        };
+        assert_eq!(turns.len(), if cause.starts_with("model") { 1 } else { 4 });
+        assert_eq!(end.status, Status::End(Terminal::Failed));
+        assert_eq!(end.progress, "blocked");
+        assert!(matches!(end.effect, Effect::Done { message,.. } if message.contains(clue)));
+    }
+    assert!(
+        serde_json::from_value::<Event>(json!({"type":"blocked","cause":"arbitrary-content"}))
+            .is_err()
+    );
 }

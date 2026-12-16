@@ -78,6 +78,7 @@ enum Trigger {
     Retry,
     Tool,
     Executed(Dispatch),
+    Blocked,
     Other,
 }
 
@@ -86,6 +87,7 @@ impl Trigger {
         match event {
             Event::Answer { accepted: true, .. } | Event::Resume => Self::User,
             Event::RequestFailed { .. } => Self::Retry,
+            Event::Blocked { .. } => Self::Blocked,
             Event::Model { .. } => Self::Tool,
             Event::Executed { result } => Self::Executed(*result),
             _ => Self::Other,
@@ -99,8 +101,7 @@ fn progress(effect: &Effect, trigger: Trigger, session: &Session) -> &'static st
     match effect {
         Effect::Request { .. } if matches!(trigger, Trigger::Retry) => "retry",
         Effect::Request { .. } if matches!(session.phase, Phase::Select) => "route",
-        Effect::Request { .. } if session.agent.planner.rejected() => "tool_error",
-        Effect::Request { .. } => "model",
+        Effect::Request { .. } => session.agent.planner.notice().unwrap_or("model"),
         Effect::Prepare { background: true } => "background",
         Effect::Prepare { background: false } => "foreground",
         Effect::Observe { .. } | Effect::Wait { .. }
@@ -123,7 +124,7 @@ fn progress(effect: &Effect, trigger: Trigger, session: &Session) -> &'static st
             Trigger::Executed(Dispatch::OutcomeUnknown) => "unknown",
             Trigger::Executed(Dispatch::Scrolled) => "scrolled",
             Trigger::Executed(Dispatch::Dispatched) => "verify",
-            Trigger::Executed(_) => "tool_error",
+            Trigger::Executed(_) => session.agent.planner.notice().unwrap_or("tool_error"),
             _ if matches!(session.agent.flow, Workflow::Read(_)) && !image => "tool_read",
             _ if *image => "image",
             _ => "read",
@@ -142,6 +143,7 @@ fn progress(effect: &Effect, trigger: Trigger, session: &Session) -> &'static st
         Effect::Wait { .. } => "wait",
         Effect::Ask { .. } => "ask",
         Effect::Paused => "paused",
+        Effect::Done { .. } if matches!(trigger, Trigger::Blocked) => "blocked",
         Effect::Done { .. } => "end",
     }
 }
@@ -245,6 +247,7 @@ impl Session {
         }
         let config = &self.agent.config;
         match event {
+            Event::Blocked { cause } => super::blocked(cause),
             Event::Cancel => done(Terminal::Cancelled, "用户已停止任务"),
             Event::Timeout => done(Terminal::Timeout, "任务等待超时，已停止"),
             Event::Pause => {
@@ -285,7 +288,7 @@ impl Session {
                         self.phase = Phase::Prepare;
                         self.agent.planner.record(Receipt::ok(
                             "display_bound",
-                            "执行屏幕已固定，请按需调用工具读取当前页",
+                            "执行屏幕已固定，请按本轮可用工具继续",
                         ));
                         self.startup(0)
                     }

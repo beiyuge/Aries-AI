@@ -1,21 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- 夜间覆盖玻璃材质。强调色与动作渐变继承默认资源。 -->
-
-    <color name="aries_action_contrast_dark">#111216</color>
-    <color name="aries_action_contrast_light">#FFFFFF</color>
-    <color name="aries_action_highlight_base">#FFFFFF</color>
-    <color name="aries_action_glass_surface">#99111216</color>
-    <color name="aries_action_glass_border">#3DFFFFFF</color>
-    <color name="aries_action_glass_highlight">#0FFFFFFF</color>
-    <item name="aries_action_press_highlight_alpha" type="dimen" format="float">0.06</item>
-    <item name="aries_action_selected_alpha" type="dimen" format="float">0.14</item>
-    <item name="aries_action_glow_start_alpha" type="dimen" format="float">0.40</item>
-    <item name="aries_action_glow_end_alpha" type="dimen" format="float">0.24</item>
-    <color name="aries_action_forest_gradient_start">#F6FBD3</color>
-    <color name="aries_action_forest_gradient_end">#AFE8F9</color>
-    <color name="aries_action_forest_selected_tint">#24F6FBD3</color>
-    <color name="aries_action_forest_home_glow_start">#4DF6FBD3</color>
-    <color name="aries_action_forest_home_glow_end">#2EAFE8F9</color>
+    <color name="aries_forest_primary">#F6FBD3</color>
+    <color name="aries_forest_secondary">#AFE8F9</color>
     <color name="aries_forest_tertiary">#D2F1E6</color>
 </resources>

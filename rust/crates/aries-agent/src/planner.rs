@@ -19,18 +19,38 @@ pub(super) struct Planner {
     image: bool,
     frame: String,
     ids: HashSet<u32>,
-    last_error: bool,
+    last_error: Option<&'static str>,
     failures: u8,
     calls_without_progress: u8,
 }
 
 impl Planner {
-    pub fn rejected(&self) -> bool {
-        self.last_error
+    pub fn notice(&self) -> Option<&'static str> {
+        // Only resource identifiers, never an arbitrary receipt or model text.
+        Some(match self.last_error? {
+            "unknown_tool" => "tool_unknown",
+            "display_locked" => "tool_display_locked",
+            "no_surface" => "tool_no_surface",
+            "read_required" | "not_found" => "tool_read_required",
+            "image_required" => "tool_image_required",
+            "image_unavailable" => "tool_no_image",
+            "focus_required" => "tool_focus",
+            "app_not_found" => "tool_no_app",
+            "picker_scope" | "clock_unavailable" | "already_set" => "tool_clock",
+            "list_blocked" | "list_not_found" | "already_visible" => "tool_list",
+            "not_saved" | "not_verified" => "tool_verify",
+            "unchanged" | "replay_blocked" => "tool_no_repeat",
+            "stale" => "stale",
+            "unsupported" => "tool_unsupported",
+            "invalid_arguments" | "invalid_swipe" | "invalid_point" | "invalid_list_target" => {
+                "tool_error"
+            }
+            _ => "tool_precondition",
+        })
     }
     pub fn record(&mut self, result: Receipt) {
         self.status.clone_from(&result.message);
-        self.last_error = !result.ok;
+        self.last_error = (!result.ok).then_some(result.code);
         self.image = result.ok && result.code == "image";
         self.result = Some(result);
     }
@@ -83,8 +103,15 @@ impl Agent {
         }
         p.requests += 1;
         if let Some(result) = p.result.take() {
+            // Count consecutive refusals. A successful read resolves a missing
+            // prerequisite, but must not reset the independent no-progress cap.
             if !result.ok {
                 p.failures = p.failures.saturating_add(1);
+            } else if matches!(
+                result.code,
+                "screen" | "image" | "matches" | "list" | "clock"
+            ) {
+                p.failures = 0;
             }
             if p.failures >= 4 || p.calls_without_progress >= 16 {
                 return done(
@@ -126,9 +153,10 @@ impl Agent {
             Err(reason) => return failed(reason),
         };
         let explicit_path = call.name == "swipe" && call.arguments.contains_key("start");
-        let mut a = match Scope::for_screen(&self.observation).action(call) {
+        let scope = Scope::for_screen(&self.observation);
+        let mut a = match scope.action(call) {
             Ok(a) => a,
-            Err(reason) => return self.reject("invalid_arguments", reason),
+            Err(error) => return self.reject(error.code, error.reason),
         };
         if let Some(read) = Read::parse(&a, &self.observation) {
             let image = matches!(read, Read::Image(_));
@@ -215,8 +243,8 @@ impl Agent {
         {
             return done(Terminal::Stop, "手势与单次滑动指令不符，未操作");
         }
-        if let Err(reason) = validate(&a, o) {
-            return self.reject("precondition", reason);
+        if let Err((code, reason)) = validate(&a, o) {
+            return self.reject(code, reason);
         }
         if a.name == "set_time" {
             return self.set_time(a);

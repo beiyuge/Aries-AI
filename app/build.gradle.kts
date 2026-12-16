@@ -169,7 +169,6 @@ dependencies {
     implementation(project(":core:designsystem"))
     implementation(project(":core:prompt"))
     implementation(project(":core:shizuku"))
-    implementation(project(":feature:settings"))
     implementation(project(":feature:updates"))
 
     // Shizuku - 虚拟屏核心依赖
@@ -208,7 +207,6 @@ dependencies {
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.navigation.compose)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
-    implementation(libs.androidx.compose.runtime.livedata)
     debugImplementation(libs.androidx.compose.ui.tooling)
     debugImplementation(libs.androidx.compose.ui.test.manifest)
     androidTestImplementation(platform(libs.androidx.compose.bom))
@@ -220,22 +218,8 @@ dependencies {
     testImplementation(libs.koin.test)
     testImplementation(libs.koin.test.junit4)
     
-    // Coil - 图片加载（既有代码用 Coil 2，新 Markdown 模块用 Coil 3）
-    implementation(libs.coil.compose)
-    implementation(libs.coil3.compose)
-    implementation(libs.coil3.network.okhttp)
-    
     // Lucide 图标
     implementation(libs.compose.icons.lucide)
-    
-    // Markdown 渲染器（mikepenz - 过渡期保留）
-    implementation(libs.multiplatform.markdown.renderer)
-    
-    // 自托管 Markdown 渲染模块依赖
-    implementation(libs.jetbrains.markdown)          // JetBrains AST parser
-    implementation(libs.quickjs.kt)                  // QuickJS + Prism.js highlighting
-    implementation(libs.jlatexmath.android)          // JLatexMath for Android
-    implementation(libs.jsoup)                       // HTML parsing
     
     // 测试依赖
     testImplementation(libs.mockk)
@@ -245,9 +229,8 @@ dependencies {
     testImplementation(libs.androidx.junit)
     testImplementation(libs.kotlinx.coroutines.test)
     
-    // ViewModel 和 LiveData
+    // ViewModel
     implementation(libs.androidx.lifecycle.viewmodel.ktx)
-    implementation(libs.androidx.lifecycle.livedata.ktx)
     implementation(libs.androidx.datastore.preferences)
     implementation(libs.androidx.room.runtime)
     implementation(libs.androidx.room.ktx)

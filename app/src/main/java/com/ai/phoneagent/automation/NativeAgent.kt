@@ -17,6 +17,8 @@ internal object NativeAgent {
     init { System.loadLibrary("aries_android") }
     external fun pickerLayout(snapshot: String): String?
     external fun parseAlarm(goal: String, editor: Boolean): String?
+    external fun changeProviders(request: String): String?
+    external fun discoverModels(listing: String): String?
     external fun providerPlan(profile: String): String?
     external fun chatDelta(line: String): Array<String>?
     external fun readChat(raw: String, stored: Boolean): String?

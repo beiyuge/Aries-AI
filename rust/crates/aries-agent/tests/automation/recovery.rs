@@ -70,7 +70,7 @@ fn empty_isolated_display_after_back_can_replan_without_using_a_main_screen() {
     let current: Value = serde_json::from_str(&messages[1].content).unwrap();
     assert_eq!(current["background"], true);
     assert!(current["surface"].is_null());
-    rejected(a.advance(tap(1)), "invalid_arguments");
+    rejected(a.advance(tap(1)), "no_surface");
     assert_eq!(
         a.advance(call("launch", json!({"app":"时钟"}))),
         Effect::Resolve {

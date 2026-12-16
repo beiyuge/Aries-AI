@@ -13,6 +13,47 @@ pub(super) enum Read {
     Image(String),
 }
 
+fn targets(o: &Observation) -> Vec<(u32, &str)> {
+    let mut nodes: Vec<_> = o
+        .targets
+        .iter()
+        .filter_map(|(id, label)| Some((id.parse::<u32>().ok()?, label.as_str())))
+        .collect();
+    nodes.sort_unstable_by_key(|(id, _)| *id);
+    nodes
+}
+
+fn element(o: &Observation, id: u32, label: &str) -> Value {
+    let mut item = json!({"id":id,"label":limited(label, 160)});
+    if let Some(info) = o.controls.get(&id.to_string()) {
+        if !info.role.is_empty() {
+            item["role"] = json!(limited(&info.role, 24));
+        }
+        if info.disabled {
+            item["disabled"] = json!(true);
+        } else {
+            let actions: Vec<_> = [
+                (info.clickable, "tap"),
+                (info.long_clickable, "longpress"),
+                (info.editable, "type"),
+            ]
+            .into_iter()
+            .filter_map(|(ok, name)| ok.then_some(name))
+            .collect();
+            if !actions.is_empty() {
+                item["actions"] = json!(actions);
+            }
+        }
+        if let Some(checked) = info.checked {
+            item["checked"] = json!(checked);
+        }
+        if info.selected {
+            item["selected"] = json!(true);
+        }
+    }
+    item
+}
+
 fn clock(o: &Observation) -> Option<Value> {
     let picker = o.picker.as_ref()?;
     let time = picker.selected()?;
@@ -57,17 +98,12 @@ impl Read {
         match self {
             Self::Screen(offset) => {
                 const PAGE: usize = 48;
-                let mut targets: Vec<_> = o
-                    .targets
-                    .iter()
-                    .filter_map(|(k, v)| Some((k.parse::<u32>().ok()?, v)))
-                    .collect();
-                targets.sort_by_key(|(id, _)| *id);
+                let targets = targets(o);
                 let elements: Vec<_> = targets
                     .iter()
                     .skip(*offset)
                     .take(PAGE)
-                    .map(|(id, label)| json!({"id":id,"label":limited(label,160)}))
+                    .map(|&(id, label)| element(o, id, label))
                     .collect();
                 let next = offset.saturating_add(elements.len());
                 Receipt::ok("screen", "已读取当前页，元素 ID 仅本次画面有效").data(json!({
@@ -78,14 +114,11 @@ impl Read {
                 }))
             }
             Self::Find(query) => {
-                let hits: Vec<_> = o
-                    .targets
-                    .iter()
-                    .filter(|(_, v)| v.to_lowercase().contains(query))
+                let hits: Vec<_> = targets(o)
+                    .into_iter()
+                    .filter(|(_, label)| label.to_lowercase().contains(query))
                     .take(32)
-                    .filter_map(|(k, v)| {
-                        Some(json!({"id":k.parse::<u32>().ok()?,"label":limited(v,160)}))
-                    })
+                    .map(|(id, label)| element(o, id, label))
                     .collect();
                 Receipt::ok("matches", "已查询当前可见元素").data(json!({"matches":hits}))
             }

@@ -283,6 +283,20 @@ class AutomationTransportTest {
         assertEquals(input.messages, client.payload(input)["messages"])
     }
 
+    @Test fun authenticationFailuresCarryOnlyTheStatusAndNeverRetryOrDisableTools() = runBlocking {
+        for (status in listOf(401, 403)) {
+            withServer(Reply(status, "private-response"), native) { url, requests ->
+                val client = client(url)
+                val failure = runCatching { client.request(input) }.exceptionOrNull() as AutomationRequestFailure
+                assertEquals(status, failure.httpStatus)
+                assertFalse(failure.retryable)
+                assertFalse(failure.toString().contains("private-response"))
+                assertFalse(client.usingTextFallback)
+                assertEquals(1, requests.size)
+            }
+        }
+    }
+
     @Test fun http503RetryIsControlledByTheDecisionBudget() = runBlocking {
         withServer(Reply(503, "busy", "0"), native) { url, requests ->
             val client = client(url)

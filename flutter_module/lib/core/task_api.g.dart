@@ -162,6 +162,11 @@ enum HomeCommand {
   alarmTime,
   confirmAlarm,
   dismissAlarm,
+  retryMessage,
+  editMessage,
+  taskAction,
+  taskDetails,
+  openLink,
 }
 
 enum VoicePhase {
@@ -171,6 +176,106 @@ enum VoicePhase {
   recording,
   recognizing,
   finalizing,
+}
+
+enum CardAction {
+  confirm,
+  cancel,
+  retry,
+  setup,
+  authorize,
+}
+
+enum SettingsDestination {
+  home,
+  model,
+  appearance,
+  membership,
+}
+
+enum SettingsProvider {
+  official,
+  custom,
+  local,
+  aries,
+}
+
+enum SettingsCommand {
+  back,
+  openModel,
+  openAppearance,
+  openMembership,
+  openAutomation,
+  openConsole,
+  openPermissions,
+  openAbout,
+  provider,
+  removeProvider,
+  selectKey,
+  removeKey,
+  verifyConnection,
+  refreshModels,
+  manualModel,
+  keyPortal,
+  download,
+  login,
+  logout,
+  showModels,
+  dismissModels,
+  selectModel,
+  theme,
+  palette,
+  amoled,
+  fontFamily,
+  fontScale,
+  plainMessages,
+  expandThinking,
+  codeWrap,
+  codeNumbers,
+  codeCollapse,
+}
+
+/// Only the current page crosses this channel. Downloads use an index into the
+/// rendered release, never a URL or a credential provided by the renderer.
+enum GuidePage {
+  welcome,
+  agreement,
+  terms,
+  permissions,
+  about,
+  feedback,
+  licenses,
+  history,
+  release,
+}
+
+enum GuideCommand {
+  back,
+  next,
+  terms,
+  accept,
+  finish,
+  configure,
+  accessibility,
+  overlay,
+  microphone,
+  checkUpdates,
+  history,
+  agreement,
+  licenses,
+  website,
+  repository,
+  contact,
+  developer,
+  alias,
+  feedback,
+  exportFeedback,
+  prerelease,
+  retry,
+  more,
+  notes,
+  publication,
+  download,
 }
 
 class TaskFrame {
@@ -269,6 +374,8 @@ class TaskPalette {
     required this.radius,
     required this.padding,
     required this.gap,
+    this.fontScale,
+    this.fontFamily,
   });
 
   int primary;
@@ -289,6 +396,10 @@ class TaskPalette {
 
   double gap;
 
+  double? fontScale;
+
+  String? fontFamily;
+
   List<Object?> _toList() {
     return <Object?>[
       primary,
@@ -300,6 +411,8 @@ class TaskPalette {
       radius,
       padding,
       gap,
+      fontScale,
+      fontFamily,
     ];
   }
 
@@ -318,6 +431,8 @@ class TaskPalette {
       radius: result[6]! as double,
       padding: result[7]! as double,
       gap: result[8]! as double,
+      fontScale: result[9] as double?,
+      fontFamily: result[10] as String?,
     );
   }
 
@@ -330,7 +445,7 @@ class TaskPalette {
     if (identical(this, other)) {
       return true;
     }
-    return _deepEquals(primary, other.primary) && _deepEquals(surface, other.surface) && _deepEquals(onSurface, other.onSurface) && _deepEquals(container, other.container) && _deepEquals(outline, other.outline) && _deepEquals(error, other.error) && _deepEquals(radius, other.radius) && _deepEquals(padding, other.padding) && _deepEquals(gap, other.gap);
+    return _deepEquals(primary, other.primary) && _deepEquals(surface, other.surface) && _deepEquals(onSurface, other.onSurface) && _deepEquals(container, other.container) && _deepEquals(outline, other.outline) && _deepEquals(error, other.error) && _deepEquals(radius, other.radius) && _deepEquals(padding, other.padding) && _deepEquals(gap, other.gap) && _deepEquals(fontScale, other.fontScale) && _deepEquals(fontFamily, other.fontFamily);
   }
 
   @override
@@ -734,6 +849,305 @@ class AlarmFrame {
   int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
 }
 
+/// Only names and text used for rendering cross the bridge. The database
+/// retains ownership of attachments, execution records and pending approvals.
+class TranscriptLine {
+  TranscriptLine({
+    required this.index,
+    required this.author,
+    required this.body,
+    required this.isUser,
+    required this.files,
+    required this.retryable,
+    this.thinking,
+    this.thinkingMs,
+  });
+
+  int index;
+
+  String author;
+
+  String body;
+
+  bool isUser;
+
+  List<String> files;
+
+  bool retryable;
+
+  String? thinking;
+
+  int? thinkingMs;
+
+  List<Object?> _toList() {
+    return <Object?>[
+      index,
+      author,
+      body,
+      isUser,
+      files,
+      retryable,
+      thinking,
+      thinkingMs,
+    ];
+  }
+
+  Object encode() {
+    return _toList();  }
+
+  static TranscriptLine decode(Object result) {
+    result as List<Object?>;
+    return TranscriptLine(
+      index: result[0]! as int,
+      author: result[1]! as String,
+      body: result[2]! as String,
+      isUser: result[3]! as bool,
+      files: (result[4]! as List<Object?>).cast<String>(),
+      retryable: result[5]! as bool,
+      thinking: result[6] as String?,
+      thinkingMs: result[7] as int?,
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! TranscriptLine || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(index, other.index) && _deepEquals(author, other.author) && _deepEquals(body, other.body) && _deepEquals(isUser, other.isUser) && _deepEquals(files, other.files) && _deepEquals(retryable, other.retryable) && _deepEquals(thinking, other.thinking) && _deepEquals(thinkingMs, other.thinkingMs);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+}
+
+class TranscriptCard {
+  TranscriptCard({
+    required this.index,
+    required this.command,
+    required this.status,
+    required this.enabled,
+    required this.details,
+    this.summary,
+    this.action,
+    this.background,
+    this.countdown,
+  });
+
+  int index;
+
+  String command;
+
+  String status;
+
+  bool enabled;
+
+  bool details;
+
+  String? summary;
+
+  CardAction? action;
+
+  bool? background;
+
+  int? countdown;
+
+  List<Object?> _toList() {
+    return <Object?>[
+      index,
+      command,
+      status,
+      enabled,
+      details,
+      summary,
+      action,
+      background,
+      countdown,
+    ];
+  }
+
+  Object encode() {
+    return _toList();  }
+
+  static TranscriptCard decode(Object result) {
+    result as List<Object?>;
+    return TranscriptCard(
+      index: result[0]! as int,
+      command: result[1]! as String,
+      status: result[2]! as String,
+      enabled: result[3]! as bool,
+      details: result[4]! as bool,
+      summary: result[5] as String?,
+      action: result[6] as CardAction?,
+      background: result[7] as bool?,
+      countdown: result[8] as int?,
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! TranscriptCard || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(index, other.index) && _deepEquals(command, other.command) && _deepEquals(status, other.status) && _deepEquals(enabled, other.enabled) && _deepEquals(details, other.details) && _deepEquals(summary, other.summary) && _deepEquals(action, other.action) && _deepEquals(background, other.background) && _deepEquals(countdown, other.countdown);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+}
+
+class LiveReply {
+  LiveReply({
+    required this.id,
+    required this.author,
+    required this.body,
+    this.thinking,
+  });
+
+  String id;
+
+  String author;
+
+  String body;
+
+  String? thinking;
+
+  List<Object?> _toList() {
+    return <Object?>[
+      id,
+      author,
+      body,
+      thinking,
+    ];
+  }
+
+  Object encode() {
+    return _toList();  }
+
+  static LiveReply decode(Object result) {
+    result as List<Object?>;
+    return LiveReply(
+      id: result[0]! as String,
+      author: result[1]! as String,
+      body: result[2]! as String,
+      thinking: result[3] as String?,
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! LiveReply || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(id, other.id) && _deepEquals(author, other.author) && _deepEquals(body, other.body) && _deepEquals(thinking, other.thinking);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+}
+
+/// Stable messages are pulled a page at a time, independently of microphone
+/// levels, streaming text and countdown frames.
+class TranscriptFrame {
+  TranscriptFrame({
+    required this.version,
+    required this.length,
+    required this.scroll,
+    required this.plain,
+    required this.expandThinking,
+    required this.wrapCode,
+    required this.lineNumbers,
+    required this.collapseCode,
+    required this.cards,
+    this.live,
+  });
+
+  int version;
+
+  int length;
+
+  int scroll;
+
+  bool plain;
+
+  bool expandThinking;
+
+  bool wrapCode;
+
+  bool lineNumbers;
+
+  bool collapseCode;
+
+  List<TranscriptCard> cards;
+
+  LiveReply? live;
+
+  List<Object?> _toList() {
+    return <Object?>[
+      version,
+      length,
+      scroll,
+      plain,
+      expandThinking,
+      wrapCode,
+      lineNumbers,
+      collapseCode,
+      cards,
+      live,
+    ];
+  }
+
+  Object encode() {
+    return _toList();  }
+
+  static TranscriptFrame decode(Object result) {
+    result as List<Object?>;
+    return TranscriptFrame(
+      version: result[0]! as int,
+      length: result[1]! as int,
+      scroll: result[2]! as int,
+      plain: result[3]! as bool,
+      expandThinking: result[4]! as bool,
+      wrapCode: result[5]! as bool,
+      lineNumbers: result[6]! as bool,
+      collapseCode: result[7]! as bool,
+      cards: (result[8]! as List<Object?>).cast<TranscriptCard>(),
+      live: result[9] as LiveReply?,
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! TranscriptFrame || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(version, other.version) && _deepEquals(length, other.length) && _deepEquals(scroll, other.scroll) && _deepEquals(plain, other.plain) && _deepEquals(expandThinking, other.expandThinking) && _deepEquals(wrapCode, other.wrapCode) && _deepEquals(lineNumbers, other.lineNumbers) && _deepEquals(collapseCode, other.collapseCode) && _deepEquals(cards, other.cards) && _deepEquals(live, other.live);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+}
+
 class HomeFrame {
   HomeFrame({
     required this.revision,
@@ -743,6 +1157,7 @@ class HomeFrame {
     this.history,
     this.composer,
     this.alarm,
+    this.transcript,
   });
 
   int revision;
@@ -759,6 +1174,8 @@ class HomeFrame {
 
   AlarmFrame? alarm;
 
+  TranscriptFrame? transcript;
+
   List<Object?> _toList() {
     return <Object?>[
       revision,
@@ -768,6 +1185,7 @@ class HomeFrame {
       history,
       composer,
       alarm,
+      transcript,
     ];
   }
 
@@ -784,6 +1202,7 @@ class HomeFrame {
       history: (result[4] as List<Object?>?)?.cast<HistoryPreview>(),
       composer: result[5] as ComposerFrame?,
       alarm: result[6] as AlarmFrame?,
+      transcript: result[7] as TranscriptFrame?,
     );
   }
 
@@ -796,7 +1215,834 @@ class HomeFrame {
     if (identical(this, other)) {
       return true;
     }
-    return _deepEquals(revision, other.revision) && _deepEquals(palette, other.palette) && _deepEquals(activeId, other.activeId) && _deepEquals(visible, other.visible) && _deepEquals(history, other.history) && _deepEquals(composer, other.composer) && _deepEquals(alarm, other.alarm);
+    return _deepEquals(revision, other.revision) && _deepEquals(palette, other.palette) && _deepEquals(activeId, other.activeId) && _deepEquals(visible, other.visible) && _deepEquals(history, other.history) && _deepEquals(composer, other.composer) && _deepEquals(alarm, other.alarm) && _deepEquals(transcript, other.transcript);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+}
+
+class SettingsSwatch {
+  SettingsSwatch({
+    required this.id,
+    required this.colors,
+  });
+
+  String id;
+
+  List<int> colors;
+
+  List<Object?> _toList() {
+    return <Object?>[
+      id,
+      colors,
+    ];
+  }
+
+  Object encode() {
+    return _toList();  }
+
+  static SettingsSwatch decode(Object result) {
+    result as List<Object?>;
+    return SettingsSwatch(
+      id: result[0]! as String,
+      colors: (result[1]! as List<Object?>).cast<int>(),
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! SettingsSwatch || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(id, other.id) && _deepEquals(colors, other.colors);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+}
+
+class SettingsAppearance {
+  SettingsAppearance({
+    required this.theme,
+    required this.palette,
+    required this.swatches,
+    required this.dark,
+    required this.amoled,
+    required this.fontFamily,
+    required this.fontScale,
+    required this.plainMessages,
+    required this.expandThinking,
+    required this.codeWrap,
+    required this.codeNumbers,
+    required this.codeCollapse,
+  });
+
+  String theme;
+
+  String palette;
+
+  List<SettingsSwatch> swatches;
+
+  bool dark;
+
+  bool amoled;
+
+  String fontFamily;
+
+  double fontScale;
+
+  bool plainMessages;
+
+  bool expandThinking;
+
+  bool codeWrap;
+
+  bool codeNumbers;
+
+  bool codeCollapse;
+
+  List<Object?> _toList() {
+    return <Object?>[
+      theme,
+      palette,
+      swatches,
+      dark,
+      amoled,
+      fontFamily,
+      fontScale,
+      plainMessages,
+      expandThinking,
+      codeWrap,
+      codeNumbers,
+      codeCollapse,
+    ];
+  }
+
+  Object encode() {
+    return _toList();  }
+
+  static SettingsAppearance decode(Object result) {
+    result as List<Object?>;
+    return SettingsAppearance(
+      theme: result[0]! as String,
+      palette: result[1]! as String,
+      swatches: (result[2]! as List<Object?>).cast<SettingsSwatch>(),
+      dark: result[3]! as bool,
+      amoled: result[4]! as bool,
+      fontFamily: result[5]! as String,
+      fontScale: result[6]! as double,
+      plainMessages: result[7]! as bool,
+      expandThinking: result[8]! as bool,
+      codeWrap: result[9]! as bool,
+      codeNumbers: result[10]! as bool,
+      codeCollapse: result[11]! as bool,
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! SettingsAppearance || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(theme, other.theme) && _deepEquals(palette, other.palette) && _deepEquals(swatches, other.swatches) && _deepEquals(dark, other.dark) && _deepEquals(amoled, other.amoled) && _deepEquals(fontFamily, other.fontFamily) && _deepEquals(fontScale, other.fontScale) && _deepEquals(plainMessages, other.plainMessages) && _deepEquals(expandThinking, other.expandThinking) && _deepEquals(codeWrap, other.codeWrap) && _deepEquals(codeNumbers, other.codeNumbers) && _deepEquals(codeCollapse, other.codeCollapse);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+}
+
+class ProviderOption {
+  ProviderOption({
+    required this.id,
+    required this.name,
+    required this.endpoint,
+    required this.keyCount,
+  });
+
+  String id;
+
+  String name;
+
+  String endpoint;
+
+  int keyCount;
+
+  List<Object?> _toList() {
+    return <Object?>[
+      id,
+      name,
+      endpoint,
+      keyCount,
+    ];
+  }
+
+  Object encode() {
+    return _toList();  }
+
+  static ProviderOption decode(Object result) {
+    result as List<Object?>;
+    return ProviderOption(
+      id: result[0]! as String,
+      name: result[1]! as String,
+      endpoint: result[2]! as String,
+      keyCount: result[3]! as int,
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! ProviderOption || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(id, other.id) && _deepEquals(name, other.name) && _deepEquals(endpoint, other.endpoint) && _deepEquals(keyCount, other.keyCount);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+}
+
+class ProviderKey {
+  ProviderKey({
+    required this.id,
+    required this.name,
+  });
+
+  String id;
+
+  String name;
+
+  List<Object?> _toList() {
+    return <Object?>[
+      id,
+      name,
+    ];
+  }
+
+  Object encode() {
+    return _toList();  }
+
+  static ProviderKey decode(Object result) {
+    result as List<Object?>;
+    return ProviderKey(
+      id: result[0]! as String,
+      name: result[1]! as String,
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! ProviderKey || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(id, other.id) && _deepEquals(name, other.name);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+}
+
+/// Only the active service's opaque key IDs and labels are projected.
+/// No secret, suffix, length or authentication token is returned to Flutter.
+class SettingsConnection {
+  SettingsConnection({
+    required this.unlocked,
+    required this.activeProvider,
+    required this.services,
+    required this.keys,
+    required this.activeKey,
+    this.downloadLabel,
+    required this.canDownload,
+    required this.signingIn,
+    this.selectedModel,
+    this.models,
+    required this.loadingModels,
+    this.modelCount,
+    this.discoveryHint,
+  });
+
+  bool unlocked;
+
+  String activeProvider;
+
+  List<ProviderOption> services;
+
+  List<ProviderKey> keys;
+
+  String activeKey;
+
+  String? downloadLabel;
+
+  bool canDownload;
+
+  bool signingIn;
+
+  String? selectedModel;
+
+  List<String>? models;
+
+  bool loadingModels;
+
+  int? modelCount;
+
+  String? discoveryHint;
+
+  List<Object?> _toList() {
+    return <Object?>[
+      unlocked,
+      activeProvider,
+      services,
+      keys,
+      activeKey,
+      downloadLabel,
+      canDownload,
+      signingIn,
+      selectedModel,
+      models,
+      loadingModels,
+      modelCount,
+      discoveryHint,
+    ];
+  }
+
+  Object encode() {
+    return _toList();  }
+
+  static SettingsConnection decode(Object result) {
+    result as List<Object?>;
+    return SettingsConnection(
+      unlocked: result[0]! as bool,
+      activeProvider: result[1]! as String,
+      services: (result[2]! as List<Object?>).cast<ProviderOption>(),
+      keys: (result[3]! as List<Object?>).cast<ProviderKey>(),
+      activeKey: result[4]! as String,
+      downloadLabel: result[5] as String?,
+      canDownload: result[6]! as bool,
+      signingIn: result[7]! as bool,
+      selectedModel: result[8] as String?,
+      models: (result[9] as List<Object?>?)?.cast<String>(),
+      loadingModels: result[10]! as bool,
+      modelCount: result[11] as int?,
+      discoveryHint: result[12] as String?,
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! SettingsConnection || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(unlocked, other.unlocked) && _deepEquals(activeProvider, other.activeProvider) && _deepEquals(services, other.services) && _deepEquals(keys, other.keys) && _deepEquals(activeKey, other.activeKey) && _deepEquals(downloadLabel, other.downloadLabel) && _deepEquals(canDownload, other.canDownload) && _deepEquals(signingIn, other.signingIn) && _deepEquals(selectedModel, other.selectedModel) && _deepEquals(models, other.models) && _deepEquals(loadingModels, other.loadingModels) && _deepEquals(modelCount, other.modelCount) && _deepEquals(discoveryHint, other.discoveryHint);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+}
+
+class SettingsFrame {
+  SettingsFrame({
+    required this.revision,
+    required this.page,
+    required this.palette,
+    required this.embedded,
+    required this.provider,
+    required this.providerName,
+    required this.account,
+    required this.model,
+    required this.status,
+    required this.positive,
+    required this.checking,
+    this.accessibility,
+    this.countdown,
+    this.connection,
+    this.appearance,
+  });
+
+  int revision;
+
+  SettingsDestination page;
+
+  TaskPalette palette;
+
+  bool embedded;
+
+  SettingsProvider provider;
+
+  String providerName;
+
+  String account;
+
+  String model;
+
+  String status;
+
+  bool positive;
+
+  bool checking;
+
+  String? accessibility;
+
+  bool? countdown;
+
+  SettingsConnection? connection;
+
+  SettingsAppearance? appearance;
+
+  List<Object?> _toList() {
+    return <Object?>[
+      revision,
+      page,
+      palette,
+      embedded,
+      provider,
+      providerName,
+      account,
+      model,
+      status,
+      positive,
+      checking,
+      accessibility,
+      countdown,
+      connection,
+      appearance,
+    ];
+  }
+
+  Object encode() {
+    return _toList();  }
+
+  static SettingsFrame decode(Object result) {
+    result as List<Object?>;
+    return SettingsFrame(
+      revision: result[0]! as int,
+      page: result[1]! as SettingsDestination,
+      palette: result[2]! as TaskPalette,
+      embedded: result[3]! as bool,
+      provider: result[4]! as SettingsProvider,
+      providerName: result[5]! as String,
+      account: result[6]! as String,
+      model: result[7]! as String,
+      status: result[8]! as String,
+      positive: result[9]! as bool,
+      checking: result[10]! as bool,
+      accessibility: result[11] as String?,
+      countdown: result[12] as bool?,
+      connection: result[13] as SettingsConnection?,
+      appearance: result[14] as SettingsAppearance?,
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! SettingsFrame || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(revision, other.revision) && _deepEquals(page, other.page) && _deepEquals(palette, other.palette) && _deepEquals(embedded, other.embedded) && _deepEquals(provider, other.provider) && _deepEquals(providerName, other.providerName) && _deepEquals(account, other.account) && _deepEquals(model, other.model) && _deepEquals(status, other.status) && _deepEquals(positive, other.positive) && _deepEquals(checking, other.checking) && _deepEquals(accessibility, other.accessibility) && _deepEquals(countdown, other.countdown) && _deepEquals(connection, other.connection) && _deepEquals(appearance, other.appearance);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+}
+
+class GuideAction {
+  GuideAction({
+    required this.command,
+    this.flag,
+    this.item,
+    this.source,
+  });
+
+  GuideCommand command;
+
+  bool? flag;
+
+  int? item;
+
+  int? source;
+
+  List<Object?> _toList() {
+    return <Object?>[
+      command,
+      flag,
+      item,
+      source,
+    ];
+  }
+
+  Object encode() {
+    return _toList();  }
+
+  static GuideAction decode(Object result) {
+    result as List<Object?>;
+    return GuideAction(
+      command: result[0]! as GuideCommand,
+      flag: result[1] as bool?,
+      item: result[2] as int?,
+      source: result[3] as int?,
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! GuideAction || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(command, other.command) && _deepEquals(flag, other.flag) && _deepEquals(item, other.item) && _deepEquals(source, other.source);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+}
+
+class GuidePermissions {
+  GuidePermissions({
+    required this.accessibility,
+    required this.overlay,
+    required this.microphone,
+  });
+
+  bool accessibility;
+
+  bool overlay;
+
+  bool microphone;
+
+  List<Object?> _toList() {
+    return <Object?>[
+      accessibility,
+      overlay,
+      microphone,
+    ];
+  }
+
+  Object encode() {
+    return _toList();  }
+
+  static GuidePermissions decode(Object result) {
+    result as List<Object?>;
+    return GuidePermissions(
+      accessibility: result[0]! as bool,
+      overlay: result[1]! as bool,
+      microphone: result[2]! as bool,
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! GuidePermissions || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(accessibility, other.accessibility) && _deepEquals(overlay, other.overlay) && _deepEquals(microphone, other.microphone);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+}
+
+class GuideRelease {
+  GuideRelease({
+    required this.version,
+    required this.title,
+    required this.date,
+    required this.prerelease,
+    required this.sources,
+    this.notes,
+  });
+
+  String version;
+
+  String title;
+
+  String date;
+
+  bool prerelease;
+
+  List<String> sources;
+
+  String? notes;
+
+  List<Object?> _toList() {
+    return <Object?>[
+      version,
+      title,
+      date,
+      prerelease,
+      sources,
+      notes,
+    ];
+  }
+
+  Object encode() {
+    return _toList();  }
+
+  static GuideRelease decode(Object result) {
+    result as List<Object?>;
+    return GuideRelease(
+      version: result[0]! as String,
+      title: result[1]! as String,
+      date: result[2]! as String,
+      prerelease: result[3]! as bool,
+      sources: (result[4]! as List<Object?>).cast<String>(),
+      notes: result[5] as String?,
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! GuideRelease || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(version, other.version) && _deepEquals(title, other.title) && _deepEquals(date, other.date) && _deepEquals(prerelease, other.prerelease) && _deepEquals(sources, other.sources) && _deepEquals(notes, other.notes);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+}
+
+class GuideHistory {
+  GuideHistory({
+    required this.items,
+    required this.loading,
+    required this.includePrerelease,
+    required this.hasMore,
+    this.error,
+  });
+
+  List<GuideRelease> items;
+
+  bool loading;
+
+  bool includePrerelease;
+
+  bool hasMore;
+
+  String? error;
+
+  List<Object?> _toList() {
+    return <Object?>[
+      items,
+      loading,
+      includePrerelease,
+      hasMore,
+      error,
+    ];
+  }
+
+  Object encode() {
+    return _toList();  }
+
+  static GuideHistory decode(Object result) {
+    result as List<Object?>;
+    return GuideHistory(
+      items: (result[0]! as List<Object?>).cast<GuideRelease>(),
+      loading: result[1]! as bool,
+      includePrerelease: result[2]! as bool,
+      hasMore: result[3]! as bool,
+      error: result[4] as String?,
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! GuideHistory || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(items, other.items) && _deepEquals(loading, other.loading) && _deepEquals(includePrerelease, other.includePrerelease) && _deepEquals(hasMore, other.hasMore) && _deepEquals(error, other.error);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+}
+
+class GuideAbout {
+  GuideAbout({
+    required this.version,
+    required this.promptVersion,
+    required this.checking,
+    required this.current,
+    this.error,
+    this.update,
+  });
+
+  String version;
+
+  String promptVersion;
+
+  bool checking;
+
+  bool current;
+
+  String? error;
+
+  GuideRelease? update;
+
+  List<Object?> _toList() {
+    return <Object?>[
+      version,
+      promptVersion,
+      checking,
+      current,
+      error,
+      update,
+    ];
+  }
+
+  Object encode() {
+    return _toList();  }
+
+  static GuideAbout decode(Object result) {
+    result as List<Object?>;
+    return GuideAbout(
+      version: result[0]! as String,
+      promptVersion: result[1]! as String,
+      checking: result[2]! as bool,
+      current: result[3]! as bool,
+      error: result[4] as String?,
+      update: result[5] as GuideRelease?,
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! GuideAbout || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(version, other.version) && _deepEquals(promptVersion, other.promptVersion) && _deepEquals(checking, other.checking) && _deepEquals(current, other.current) && _deepEquals(error, other.error) && _deepEquals(update, other.update);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+}
+
+class GuideFrame {
+  GuideFrame({
+    required this.revision,
+    required this.page,
+    required this.palette,
+    this.firstRun,
+    this.terms,
+    this.permissions,
+    this.about,
+    this.history,
+    this.release,
+  });
+
+  int revision;
+
+  GuidePage page;
+
+  TaskPalette palette;
+
+  bool? firstRun;
+
+  String? terms;
+
+  GuidePermissions? permissions;
+
+  GuideAbout? about;
+
+  GuideHistory? history;
+
+  GuideRelease? release;
+
+  List<Object?> _toList() {
+    return <Object?>[
+      revision,
+      page,
+      palette,
+      firstRun,
+      terms,
+      permissions,
+      about,
+      history,
+      release,
+    ];
+  }
+
+  Object encode() {
+    return _toList();  }
+
+  static GuideFrame decode(Object result) {
+    result as List<Object?>;
+    return GuideFrame(
+      revision: result[0]! as int,
+      page: result[1]! as GuidePage,
+      palette: result[2]! as TaskPalette,
+      firstRun: result[3] as bool?,
+      terms: result[4] as String?,
+      permissions: result[5] as GuidePermissions?,
+      about: result[6] as GuideAbout?,
+      history: result[7] as GuideHistory?,
+      release: result[8] as GuideRelease?,
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! GuideFrame || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(revision, other.revision) && _deepEquals(page, other.page) && _deepEquals(palette, other.palette) && _deepEquals(firstRun, other.firstRun) && _deepEquals(terms, other.terms) && _deepEquals(permissions, other.permissions) && _deepEquals(about, other.about) && _deepEquals(history, other.history) && _deepEquals(release, other.release);
   }
 
   @override
@@ -827,29 +2073,95 @@ class _PigeonCodec extends StandardMessageCodec {
     }    else if (value is VoicePhase) {
       buffer.putUint8(133);
       writeValue(buffer, value.index);
-    }    else if (value is TaskFrame) {
+    }    else if (value is CardAction) {
       buffer.putUint8(134);
-      writeValue(buffer, value.encode());
-    }    else if (value is TaskPalette) {
+      writeValue(buffer, value.index);
+    }    else if (value is SettingsDestination) {
       buffer.putUint8(135);
-      writeValue(buffer, value.encode());
-    }    else if (value is PanelFrame) {
+      writeValue(buffer, value.index);
+    }    else if (value is SettingsProvider) {
       buffer.putUint8(136);
-      writeValue(buffer, value.encode());
-    }    else if (value is HistoryPreview) {
+      writeValue(buffer, value.index);
+    }    else if (value is SettingsCommand) {
       buffer.putUint8(137);
-      writeValue(buffer, value.encode());
-    }    else if (value is FilePreview) {
+      writeValue(buffer, value.index);
+    }    else if (value is GuidePage) {
       buffer.putUint8(138);
-      writeValue(buffer, value.encode());
-    }    else if (value is ComposerFrame) {
+      writeValue(buffer, value.index);
+    }    else if (value is GuideCommand) {
       buffer.putUint8(139);
-      writeValue(buffer, value.encode());
-    }    else if (value is AlarmFrame) {
+      writeValue(buffer, value.index);
+    }    else if (value is TaskFrame) {
       buffer.putUint8(140);
       writeValue(buffer, value.encode());
-    }    else if (value is HomeFrame) {
+    }    else if (value is TaskPalette) {
       buffer.putUint8(141);
+      writeValue(buffer, value.encode());
+    }    else if (value is PanelFrame) {
+      buffer.putUint8(142);
+      writeValue(buffer, value.encode());
+    }    else if (value is HistoryPreview) {
+      buffer.putUint8(143);
+      writeValue(buffer, value.encode());
+    }    else if (value is FilePreview) {
+      buffer.putUint8(144);
+      writeValue(buffer, value.encode());
+    }    else if (value is ComposerFrame) {
+      buffer.putUint8(145);
+      writeValue(buffer, value.encode());
+    }    else if (value is AlarmFrame) {
+      buffer.putUint8(146);
+      writeValue(buffer, value.encode());
+    }    else if (value is TranscriptLine) {
+      buffer.putUint8(147);
+      writeValue(buffer, value.encode());
+    }    else if (value is TranscriptCard) {
+      buffer.putUint8(148);
+      writeValue(buffer, value.encode());
+    }    else if (value is LiveReply) {
+      buffer.putUint8(149);
+      writeValue(buffer, value.encode());
+    }    else if (value is TranscriptFrame) {
+      buffer.putUint8(150);
+      writeValue(buffer, value.encode());
+    }    else if (value is HomeFrame) {
+      buffer.putUint8(151);
+      writeValue(buffer, value.encode());
+    }    else if (value is SettingsSwatch) {
+      buffer.putUint8(152);
+      writeValue(buffer, value.encode());
+    }    else if (value is SettingsAppearance) {
+      buffer.putUint8(153);
+      writeValue(buffer, value.encode());
+    }    else if (value is ProviderOption) {
+      buffer.putUint8(154);
+      writeValue(buffer, value.encode());
+    }    else if (value is ProviderKey) {
+      buffer.putUint8(155);
+      writeValue(buffer, value.encode());
+    }    else if (value is SettingsConnection) {
+      buffer.putUint8(156);
+      writeValue(buffer, value.encode());
+    }    else if (value is SettingsFrame) {
+      buffer.putUint8(157);
+      writeValue(buffer, value.encode());
+    }    else if (value is GuideAction) {
+      buffer.putUint8(158);
+      writeValue(buffer, value.encode());
+    }    else if (value is GuidePermissions) {
+      buffer.putUint8(159);
+      writeValue(buffer, value.encode());
+    }    else if (value is GuideRelease) {
+      buffer.putUint8(160);
+      writeValue(buffer, value.encode());
+    }    else if (value is GuideHistory) {
+      buffer.putUint8(161);
+      writeValue(buffer, value.encode());
+    }    else if (value is GuideAbout) {
+      buffer.putUint8(162);
+      writeValue(buffer, value.encode());
+    }    else if (value is GuideFrame) {
+      buffer.putUint8(163);
       writeValue(buffer, value.encode());
     } else {
       super.writeValue(buffer, value);
@@ -875,21 +2187,71 @@ class _PigeonCodec extends StandardMessageCodec {
         final value = readValue(buffer) as int?;
         return value == null ? null : VoicePhase.values[value];
       case 134:
-        return TaskFrame.decode(readValue(buffer)!);
+        final value = readValue(buffer) as int?;
+        return value == null ? null : CardAction.values[value];
       case 135:
-        return TaskPalette.decode(readValue(buffer)!);
+        final value = readValue(buffer) as int?;
+        return value == null ? null : SettingsDestination.values[value];
       case 136:
-        return PanelFrame.decode(readValue(buffer)!);
+        final value = readValue(buffer) as int?;
+        return value == null ? null : SettingsProvider.values[value];
       case 137:
-        return HistoryPreview.decode(readValue(buffer)!);
+        final value = readValue(buffer) as int?;
+        return value == null ? null : SettingsCommand.values[value];
       case 138:
-        return FilePreview.decode(readValue(buffer)!);
+        final value = readValue(buffer) as int?;
+        return value == null ? null : GuidePage.values[value];
       case 139:
-        return ComposerFrame.decode(readValue(buffer)!);
+        final value = readValue(buffer) as int?;
+        return value == null ? null : GuideCommand.values[value];
       case 140:
-        return AlarmFrame.decode(readValue(buffer)!);
+        return TaskFrame.decode(readValue(buffer)!);
       case 141:
+        return TaskPalette.decode(readValue(buffer)!);
+      case 142:
+        return PanelFrame.decode(readValue(buffer)!);
+      case 143:
+        return HistoryPreview.decode(readValue(buffer)!);
+      case 144:
+        return FilePreview.decode(readValue(buffer)!);
+      case 145:
+        return ComposerFrame.decode(readValue(buffer)!);
+      case 146:
+        return AlarmFrame.decode(readValue(buffer)!);
+      case 147:
+        return TranscriptLine.decode(readValue(buffer)!);
+      case 148:
+        return TranscriptCard.decode(readValue(buffer)!);
+      case 149:
+        return LiveReply.decode(readValue(buffer)!);
+      case 150:
+        return TranscriptFrame.decode(readValue(buffer)!);
+      case 151:
         return HomeFrame.decode(readValue(buffer)!);
+      case 152:
+        return SettingsSwatch.decode(readValue(buffer)!);
+      case 153:
+        return SettingsAppearance.decode(readValue(buffer)!);
+      case 154:
+        return ProviderOption.decode(readValue(buffer)!);
+      case 155:
+        return ProviderKey.decode(readValue(buffer)!);
+      case 156:
+        return SettingsConnection.decode(readValue(buffer)!);
+      case 157:
+        return SettingsFrame.decode(readValue(buffer)!);
+      case 158:
+        return GuideAction.decode(readValue(buffer)!);
+      case 159:
+        return GuidePermissions.decode(readValue(buffer)!);
+      case 160:
+        return GuideRelease.decode(readValue(buffer)!);
+      case 161:
+        return GuideHistory.decode(readValue(buffer)!);
+      case 162:
+        return GuideAbout.decode(readValue(buffer)!);
+      case 163:
+        return GuideFrame.decode(readValue(buffer)!);
       default:
         return super.readValueOfType(type, buffer);
     }
@@ -1172,14 +2534,14 @@ class HomeHost {
     return pigeonVar_replyValue! as HomeFrame;
   }
 
-  Future<void> displayed(int revision, double height) async {
+  Future<void> displayed(int revision) async {
     final pigeonVar_channelName = 'dev.flutter.pigeon.aries_ui.HomeHost.displayed$pigeonVar_messageChannelSuffix';
     final pigeonVar_channel = BasicMessageChannel<Object?>(
       pigeonVar_channelName,
       pigeonChannelCodec,
       binaryMessenger: pigeonVar_binaryMessenger,
     );
-    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(<Object?>[revision, height]);
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(<Object?>[revision]);
     final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
 
     _extractReplyValueOrThrow(
@@ -1188,6 +2550,44 @@ class HomeHost {
         isNullValid: true,
     )
     ;
+  }
+
+  Future<List<TranscriptLine>?> readMessages(int conversationId, int version, int before) async {
+    final pigeonVar_channelName = 'dev.flutter.pigeon.aries_ui.HomeHost.readMessages$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(<Object?>[conversationId, version, before]);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+        pigeonVar_replyList,
+        pigeonVar_channelName,
+        isNullValid: true,
+    )
+    ;
+    return (pigeonVar_replyValue as List<Object?>?)?.cast<TranscriptLine>();
+  }
+
+  Future<bool> saveFile(int revision, String extension, Uint8List contents) async {
+    final pigeonVar_channelName = 'dev.flutter.pigeon.aries_ui.HomeHost.saveFile$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(<Object?>[revision, extension, contents]);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+        pigeonVar_replyList,
+        pigeonVar_channelName,
+        isNullValid: false,
+    )
+    ;
+    return pigeonVar_replyValue! as bool;
   }
 
   Future<bool> submit(int revision, HomeCommand command, int token, String value) async {
@@ -1227,6 +2627,247 @@ abstract class HomeListener {
         pigeonVar_channel.setMessageHandler((Object? message) async {
           final List<Object?> args = message! as List<Object?>;
           final HomeFrame arg_frame = args[0]! as HomeFrame;
+          try {
+            api.changed(arg_frame);
+            return wrapResponse(empty: true);
+          } on PlatformException catch (e) {
+            return wrapResponse(error: e);
+          }          catch (e) {
+            return wrapResponse(error: PlatformException(code: 'error', message: e.toString()));
+          }
+        });
+      }
+    }
+  }
+}
+
+class SettingsHost {
+  /// Constructor for [SettingsHost].  The [binaryMessenger] named argument is
+  /// available for dependency injection.  If it is left null, the default
+  /// BinaryMessenger will be used which routes to the host platform.
+  SettingsHost({BinaryMessenger? binaryMessenger, String messageChannelSuffix = ''})
+      : pigeonVar_binaryMessenger = binaryMessenger,
+        pigeonVar_messageChannelSuffix = messageChannelSuffix.isNotEmpty ? '.$messageChannelSuffix' : '';
+  final BinaryMessenger? pigeonVar_binaryMessenger;
+
+  static const MessageCodec<Object?> pigeonChannelCodec = _PigeonCodec();
+
+  final String pigeonVar_messageChannelSuffix;
+
+  Future<SettingsFrame> attach() async {
+    final pigeonVar_channelName = 'dev.flutter.pigeon.aries_ui.SettingsHost.attach$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(null);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+        pigeonVar_replyList,
+        pigeonVar_channelName,
+        isNullValid: false,
+    )
+    ;
+    return pigeonVar_replyValue! as SettingsFrame;
+  }
+
+  Future<void> displayed(int revision) async {
+    final pigeonVar_channelName = 'dev.flutter.pigeon.aries_ui.SettingsHost.displayed$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(<Object?>[revision]);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+
+    _extractReplyValueOrThrow(
+        pigeonVar_replyList,
+        pigeonVar_channelName,
+        isNullValid: true,
+    )
+    ;
+  }
+
+  Future<bool> submit(int revision, SettingsCommand command, String value) async {
+    final pigeonVar_channelName = 'dev.flutter.pigeon.aries_ui.SettingsHost.submit$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(<Object?>[revision, command, value]);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+        pigeonVar_replyList,
+        pigeonVar_channelName,
+        isNullValid: false,
+    )
+    ;
+    return pigeonVar_replyValue! as bool;
+  }
+
+  /// A missing ID creates a service. Credentials are one-way editor inputs.
+  Future<bool> saveProvider(int revision, String? id, String name, String endpoint, String model, String? label, String? credential) async {
+    final pigeonVar_channelName = 'dev.flutter.pigeon.aries_ui.SettingsHost.saveProvider$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(<Object?>[revision, id, name, endpoint, model, label, credential]);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+        pigeonVar_replyList,
+        pigeonVar_channelName,
+        isNullValid: false,
+    )
+    ;
+    return pigeonVar_replyValue! as bool;
+  }
+
+  Future<bool> saveKey(int revision, String? id, String label, String? credential) async {
+    final pigeonVar_channelName = 'dev.flutter.pigeon.aries_ui.SettingsHost.saveKey$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(<Object?>[revision, id, label, credential]);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+        pigeonVar_replyList,
+        pigeonVar_channelName,
+        isNullValid: false,
+    )
+    ;
+    return pigeonVar_replyValue! as bool;
+  }
+}
+
+abstract class SettingsListener {
+  static const MessageCodec<Object?> pigeonChannelCodec = _PigeonCodec();
+
+  void changed(SettingsFrame frame);
+
+  static void setUp(SettingsListener? api, {BinaryMessenger? binaryMessenger, String messageChannelSuffix = '',}) {
+    messageChannelSuffix = messageChannelSuffix.isNotEmpty ? '.$messageChannelSuffix' : '';
+    {
+      final pigeonVar_channel = BasicMessageChannel<Object?>(
+          'dev.flutter.pigeon.aries_ui.SettingsListener.changed$messageChannelSuffix', pigeonChannelCodec,
+          binaryMessenger: binaryMessenger);
+      if (api == null) {
+        pigeonVar_channel.setMessageHandler(null);
+      } else {
+        pigeonVar_channel.setMessageHandler((Object? message) async {
+          final List<Object?> args = message! as List<Object?>;
+          final SettingsFrame arg_frame = args[0]! as SettingsFrame;
+          try {
+            api.changed(arg_frame);
+            return wrapResponse(empty: true);
+          } on PlatformException catch (e) {
+            return wrapResponse(error: e);
+          }          catch (e) {
+            return wrapResponse(error: PlatformException(code: 'error', message: e.toString()));
+          }
+        });
+      }
+    }
+  }
+}
+
+class GuideHost {
+  /// Constructor for [GuideHost].  The [binaryMessenger] named argument is
+  /// available for dependency injection.  If it is left null, the default
+  /// BinaryMessenger will be used which routes to the host platform.
+  GuideHost({BinaryMessenger? binaryMessenger, String messageChannelSuffix = ''})
+      : pigeonVar_binaryMessenger = binaryMessenger,
+        pigeonVar_messageChannelSuffix = messageChannelSuffix.isNotEmpty ? '.$messageChannelSuffix' : '';
+  final BinaryMessenger? pigeonVar_binaryMessenger;
+
+  static const MessageCodec<Object?> pigeonChannelCodec = _PigeonCodec();
+
+  final String pigeonVar_messageChannelSuffix;
+
+  Future<GuideFrame> attach() async {
+    final pigeonVar_channelName = 'dev.flutter.pigeon.aries_ui.GuideHost.attach$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(null);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+        pigeonVar_replyList,
+        pigeonVar_channelName,
+        isNullValid: false,
+    )
+    ;
+    return pigeonVar_replyValue! as GuideFrame;
+  }
+
+  Future<void> displayed(int revision) async {
+    final pigeonVar_channelName = 'dev.flutter.pigeon.aries_ui.GuideHost.displayed$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(<Object?>[revision]);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+
+    _extractReplyValueOrThrow(
+        pigeonVar_replyList,
+        pigeonVar_channelName,
+        isNullValid: true,
+    )
+    ;
+  }
+
+  Future<bool> submit(int revision, GuideAction action) async {
+    final pigeonVar_channelName = 'dev.flutter.pigeon.aries_ui.GuideHost.submit$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(<Object?>[revision, action]);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+        pigeonVar_replyList,
+        pigeonVar_channelName,
+        isNullValid: false,
+    )
+    ;
+    return pigeonVar_replyValue! as bool;
+  }
+}
+
+abstract class GuideListener {
+  static const MessageCodec<Object?> pigeonChannelCodec = _PigeonCodec();
+
+  void changed(GuideFrame frame);
+
+  static void setUp(GuideListener? api, {BinaryMessenger? binaryMessenger, String messageChannelSuffix = '',}) {
+    messageChannelSuffix = messageChannelSuffix.isNotEmpty ? '.$messageChannelSuffix' : '';
+    {
+      final pigeonVar_channel = BasicMessageChannel<Object?>(
+          'dev.flutter.pigeon.aries_ui.GuideListener.changed$messageChannelSuffix', pigeonChannelCodec,
+          binaryMessenger: binaryMessenger);
+      if (api == null) {
+        pigeonVar_channel.setMessageHandler(null);
+      } else {
+        pigeonVar_channel.setMessageHandler((Object? message) async {
+          final List<Object?> args = message! as List<Object?>;
+          final GuideFrame arg_frame = args[0]! as GuideFrame;
           try {
             api.changed(arg_frame);
             return wrapResponse(empty: true);

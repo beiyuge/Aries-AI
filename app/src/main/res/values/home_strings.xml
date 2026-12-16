@@ -16,7 +16,6 @@
     <string name="home_audio_failed">未能识别语音，请重试。</string>
     <string name="home_audio_timeout">语音识别超时，请重试。</string>
     <string name="home_camera_permission">需要相机权限才能拍照。</string>
-    <string name="home_copied">已复制内容</string>
     <string name="home_task_interrupted">任务已中断</string>
     <string name="home_task_start_failed">任务启动失败，请检查模型与权限。</string>
     <string name="home_picker_failed">无法打开系统选择器，请重试。</string>

@@ -277,16 +277,22 @@ fn model_cannot_inject_a_wheel_move_save_or_invalid_time() {
             observe(&mut a, &editor(8, 48, Some(0))),
             Effect::Request { .. }
         ));
+        let Event::Model { message } = &command else {
+            unreachable!()
+        };
+        let name = &message["tool_calls"][0]["function"]["name"];
+        let expected = match name.as_str().unwrap() {
+            "set_time" => "invalid_arguments",
+            "scroll" => "picker_scope",
+            _ => "unknown_tool",
+        };
         let Effect::Request { messages, .. } = a.advance(command) else {
             panic!("invalid command sent")
         };
-        assert!(
-            messages
-                .last()
-                .unwrap()
-                .content
-                .contains("invalid_arguments")
-        );
+        let payload: serde_json::Value =
+            serde_json::from_str(&messages.last().unwrap().content).unwrap();
+        assert_eq!(payload["previous_result"]["code"], expected);
+        assert!(messages.iter().all(|m| m.tool_calls.is_empty()));
         assert_eq!(a.steps, 0);
     }
 }

@@ -58,7 +58,6 @@ internal class AndroidScreenDriver(
 ) : ScreenDriver {
     private var displayId = 0
     private var generation = 0L
-    private var sequence = 0
     private var cached: ScreenObservation? = null
     private val mode = config.screenMode
     private val executor = ActionExecutor(context, service, config)
@@ -105,12 +104,10 @@ internal class AndroidScreenDriver(
 
     private fun readSnapshot(
         root: AccessibilityNodeInfo?,
-        target: ScreenTarget,
         width: Int,
         height: Int,
     ): ScreenSnapshot? = root?.let {
-        buildScreenSnapshot(it, screenId(mode == ScreenMode.VIRTUAL, sequence), null, target.packageName,
-            width, height, null, null, config.sensitiveKeywords, bindActions = true,
+        buildScreenSnapshot(it, width, height, config.sensitiveKeywords, bindActions = true,
             refreshPicker = refreshPicker).also { snapshot -> refreshPicker = snapshot.alarmPicker }
     }
 
@@ -134,8 +131,7 @@ internal class AndroidScreenDriver(
         val root = service.targetRoot(displayId)
         val target = readTarget(root) ?: return unavailable()
         if (expected != null && target != expected) return unavailable()
-        sequence++
-        val snapshot = readSnapshot(root, target, width, height)
+        val snapshot = readSnapshot(root, width, height)
         // The reducer first checks the target and text, then requests an image separately.
         val screenshot = if (forceImage && snapshot?.protectedContent != true && target.packageName != context.packageName) {
             lastFrameAt = SystemClock.elapsedRealtime()
@@ -146,7 +142,7 @@ internal class AndroidScreenDriver(
         // Hiding the overlay and ticking clocks also produce window events. If a frame
         // was captured, check the actual content again before releasing it to the model.
         if (screenshot != null) {
-            val latest = readSnapshot(latestRoot, target, width, height)
+            val latest = readSnapshot(latestRoot, width, height)
             if (snapshot?.actionIdentity != latest?.actionIdentity || latest?.protectedContent == true) return unavailable()
         }
         return ScreenObservation(revision, snapshot, screenshot, width, height, target).also {
@@ -191,7 +187,7 @@ internal class AndroidScreenDriver(
                 // Revalidate on first use even without an event. On subsequent guard calls,
                 // an event only requires a fresh check, not automatic rejection.
                 if (verifiedRevision != event) {
-                    val fresh = readSnapshot(root, expected, width, height)
+                    val fresh = readSnapshot(root, width, height)
                     if (fresh?.protectedContent == true || !bound.matchesTree(fresh, action)) return false
                     if (!current() || !allowed()) return false
                     verifiedRevision = event

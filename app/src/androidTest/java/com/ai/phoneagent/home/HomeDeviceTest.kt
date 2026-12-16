@@ -37,6 +37,7 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.put
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -57,7 +58,7 @@ class HomeDeviceTest {
         val settings = runtime.options.filterNotNull().first()
         val accepted = prefs.userAgreementAcceptedFlow.first()
         val shown = prefs.permGuideShownFlow.first()
-        val local = prefs.apiUseLocalModelFlow.first()
+        val originalProfile = prefs.providers.snapshots.first()
         val original = archive.open(restore = true)
         val id = generateSequence(720010L) { it + 1 }.first { key -> original.rows.none { it.id == key } }
         val seeded = ConversationRecord(id, "明天的闹钟", listOf(
@@ -67,7 +68,9 @@ class HomeDeviceTest {
         try {
             prefs.setUserAgreementAccepted(true)
             prefs.setPermGuideShown(true)
-            prefs.setApiUseLocalModel(false)
+            if (originalProfile.chat.local) {
+                prefs.providers.change(originalProfile.book, "select") { put("id", "official") }
+            }
             assertTrue(runtime.changeOptions(settings.copy(reasoningEffort = "default")))
             archive.save(original.copy(rows = listOf(seeded) + original.rows))
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
@@ -79,7 +82,7 @@ class HomeDeviceTest {
                             activity.supportFragmentManager.fragments.filterIsInstance<HomeFlutterFragment>().forEach { host ->
                                 val frame = host.rendered
                                 if (frame != null && frame.visible && host.flutterEngine?.renderer?.isDisplayingFlutterUi == true &&
-                                    (frame.composer == null || host.composerHeight > 0) && matches(frame)) {
+                                    matches(frame)) {
                                     observed.complete(frame)
                                 }
                             }
@@ -132,6 +135,14 @@ class HomeDeviceTest {
                     capture("home-transcript")
                     checkAlarm(scenario, active, ::send, ::painted)
                     val afterAlarm = painted { it.activeId == id && it.alarm == null && it.composer?.editable == true }
+                    val feed = checkNotNull(afterAlarm.transcript)
+                    scenario.onActivity { activity ->
+                        val fragment = activity.supportFragmentManager.fragments.filterIsInstance<HomeFlutterFragment>()
+                            .single { it.rendered?.composer != null }
+                        assertTrue(fragment.readMessages(id, feed.version, feed.length)?.isNotEmpty() == true)
+                        assertTrue(fragment.readMessages(id, feed.version - 1, feed.length) == null)
+                        assertTrue(fragment.readMessages(id + 1, feed.version, feed.length) == null)
+                    }
                     assertTrue(send(afterAlarm, HomeCommand.NEW_CHAT))
                     painted { it.activeId == restored.activeId && it.composer?.draft == "保留这份草稿" }
                     openHistory(scenario)
@@ -155,7 +166,10 @@ class HomeDeviceTest {
         } finally {
             archive.save(original)
             runtime.changeOptions(settings)
-            prefs.setApiUseLocalModel(local)
+            if (originalProfile.chat.local) {
+                val current = prefs.providers.snapshots.first()
+                prefs.providers.change(current.book, "select") { put("id", originalProfile.book.selected) }
+            }
             prefs.setPermGuideShown(shown)
             prefs.setUserAgreementAccepted(accepted)
         }

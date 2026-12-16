@@ -11,7 +11,6 @@ import androidx.compose.runtime.setValue
 import androidx.navigation.NavHostController
 import com.ai.phoneagent.R
 import com.ai.phoneagent.core.automation.AutomationDispatchAuthenticator
-import com.ai.phoneagent.core.automation.AutomationInstructionRequest
 import com.ai.phoneagent.core.automation.DeviceCapabilities
 import com.ai.phoneagent.core.automation.ExecutionPlan
 import com.ai.phoneagent.core.automation.alarm.AlarmRequest
@@ -113,8 +112,7 @@ internal class HomeRouter(
             toast(if (files.isNotEmpty()) R.string.home_agent_attachments else R.string.home_agent_needs_text)
             return false
         }
-        if (!open(LaunchArgs(automationTask = text, automationAutoStart = true,
-                automationSource = AutomationInstructionRequest.Source.MANUAL_AGENT_MODE.wireValue))) return false
+        if (!open(LaunchArgs(automationTask = text, automationAutoStart = true))) return false
         chat.replaceDraft("")
         return true
     }
@@ -128,7 +126,6 @@ internal class HomeRouter(
         if (!chat.bindRun(rowId, index, message, id)) return
         val accepted = open(LaunchArgs(
             runId = id, automationTask = instruction, background = message.automationBackground,
-            automationSource = AutomationInstructionRequest.Source.ADVANCED_AI.wireValue,
             automationAutoStart = true,
         ))
         if (!accepted) chat.launchFailed(id)

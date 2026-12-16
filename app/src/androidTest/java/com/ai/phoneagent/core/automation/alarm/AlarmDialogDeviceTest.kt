@@ -5,14 +5,11 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.provider.AlarmClock
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertIsEnabled
-import androidx.compose.ui.test.assertIsNotEnabled
-import androidx.compose.ui.test.hasSetTextAction
-import androidx.compose.ui.test.junit4.v2.createComposeRule
-import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.runtime.mutableStateOf
+import androidx.fragment.app.FragmentActivity
+import com.ai.phoneagent.automation.HomeCommand
+import com.ai.phoneagent.ui.automation.AutomationDialogs
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.ai.phoneagent.R
@@ -28,7 +25,7 @@ import org.junit.runner.RunWith
 /** All clock launches are intercepted in-process. Never create an actual alarm on the test device. */
 @RunWith(AndroidJUnit4::class)
 class AlarmDialogDeviceTest {
-    @get:Rule val compose = createComposeRule()
+    @get:Rule val compose = createAndroidComposeRule<FragmentActivity>()
 
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
 
@@ -42,26 +39,33 @@ class AlarmDialogDeviceTest {
         val prompt = AlarmPrompt(request)
         val captured = mutableListOf<Intent>()
         var result: AlarmHandoff? = null
+        val shown = mutableStateOf<AlarmPrompt?>(prompt)
         compose.setContent {
             AriesMaterialTheme {
-                AlarmDialog(prompt)
+                AutomationDialogs(shown.value)
                 LaunchedEffect(prompt) {
                     val occurrence = checkNotNull(prompt.await())
+                    shown.value = null
+                    check(prompt.awaitDismissal())
                     result = sendAlarm(request, occurrence, LocalDateTime.now(), context) { captured += it }
                 }
             }
         }
-        compose.onNodeWithText(context.getString(R.string.alarm_ask_time)).assertIsDisplayed()
-        val submit = compose.onNodeWithText(context.getString(R.string.alarm_submit))
-        submit.assertIsNotEnabled()
-        val input = compose.onNode(hasSetTextAction())
-        input.performTextReplacement("2561")
-        submit.assertIsNotEnabled()
-        input.performTextReplacement("0730")
-        compose.onNodeWithText("07:30", substring = true).assertIsDisplayed()
+        val editor = FlutterAlarmDriver(compose.activity)
+        val initial = editor.painted("")
+        assertEquals(context.getString(R.string.alarm_ask_time), initial.alarm!!.title)
+        assertFalse(initial.alarm.valid)
+        assertTrue(editor.submit(initial, HomeCommand.ALARM_TIME, "2561"))
+        val invalid = editor.painted("2561")
+        assertFalse(invalid.alarm!!.valid)
+        assertFalse(editor.submit(invalid, HomeCommand.CONFIRM_ALARM))
+        assertTrue(editor.submit(invalid, HomeCommand.ALARM_TIME, "0730"))
+        val valid = editor.painted("0730")
+        assertTrue(valid.alarm!!.valid && valid.alarm.description.contains("07:30"))
         compose.runOnIdle { assertTrue(captured.isEmpty()) }
-        submit.assertIsEnabled().performClick()
-        submit.assertIsNotEnabled()
+        assertTrue(editor.submit(valid, HomeCommand.CONFIRM_ALARM))
+        assertFalse(editor.submit(valid, HomeCommand.CONFIRM_ALARM))
+        compose.waitUntil(30_000) { result != null }
         compose.runOnIdle {
             val intent = captured.single()
             assertEquals(AlarmClock.ACTION_SET_ALARM, intent.action)
@@ -84,12 +88,14 @@ class AlarmDialogDeviceTest {
         var dismissed = false
         compose.setContent {
             AriesMaterialTheme {
-                AlarmDialog(prompt)
+                AutomationDialogs(prompt)
                 LaunchedEffect(prompt) { dismissed = prompt.await() == null }
             }
         }
-        compose.onNodeWithText("19:30", substring = true).assertIsDisplayed()
-        compose.onNodeWithText(context.getString(R.string.action_cancel)).performClick()
+        val editor = FlutterAlarmDriver(compose.activity)
+        val frame = editor.painted()
+        assertTrue(frame.alarm!!.description.contains("19:30"))
+        assertTrue(editor.submit(frame, HomeCommand.DISMISS_ALARM))
         compose.runOnIdle { assertTrue(dismissed) }
     }
 

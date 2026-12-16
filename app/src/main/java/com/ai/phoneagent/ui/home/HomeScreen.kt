@@ -21,7 +21,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.statusBars
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.pager.HorizontalPager
 
@@ -32,9 +31,8 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Brush
-import com.ai.phoneagent.core.designsystem.theme.ariesActionStyle
+import com.ai.phoneagent.core.designsystem.theme.LocalAriesBackdrop
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.integerResource
 import androidx.compose.ui.semantics.semantics
@@ -48,53 +46,37 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.dimensionResource
 import com.ai.phoneagent.R
-import com.ai.phoneagent.ui.debug.DebugRecomposeLogger
-import com.ai.phoneagent.ui.messages.CodeBlockPrefs
-import com.ai.phoneagent.ui.messages.StreamingTranscriptMessageState
-import com.ai.phoneagent.ui.messages.TranscriptMessageUi
-import com.ai.phoneagent.ui.messages.conversationTranscriptItem
-import com.ai.phoneagent.ui.messages.conversationTranscriptItems
-import kotlinx.collections.immutable.ImmutableList
 import kotlinx.coroutines.flow.distinctUntilChanged
 
 @Composable
 fun HomeScreen(
     gesturesEnabled: Boolean,
-    empty: Boolean,
     historyContent: @Composable () -> Unit,
-    transcriptPaneContent: @Composable (top: Dp, bottom: Dp) -> Unit,
-    inputBarContent: @Composable () -> Unit,
+    conversationContent: @Composable () -> Unit,
     composerModal: Boolean = false,
     selectedPage: Int = 1,
     onPageSelected: (Int) -> Unit = {},
@@ -105,7 +87,6 @@ fun HomeScreen(
     val navWidth = dimensionResource(DesignR.dimen.aries_nav_width)
     val navHeight = dimensionResource(DesignR.dimen.aries_nav_height)
     val motionMs = integerResource(DesignR.integer.aries_page_motion_ms)
-    val density = LocalDensity.current
     val hapticContext = LocalContext.current
     val pager = rememberPagerState(initialPage = selectedPage) { 3 }
     val defaultPageConnection = PagerDefaults.pageNestedScrollConnection(pager, Orientation.Horizontal)
@@ -160,7 +141,6 @@ fun HomeScreen(
     val navRegion =
         WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + spacingSm * 2 + navHeight
     val navVisible = !composerModal && (pager.currentPage != 2 || settingsAtRoot)
-    var bottomOverlayHeightPx by remember { mutableIntStateOf(0) }
     // 内容层 backdrop：让悬浮胶囊真正折射其下方滚动的对话内容。
     val contentBackdrop = rememberLayerBackdrop()
     val navBackdrop = rememberCombinedBackdrop(LocalAriesGlassBackdrop.current, contentBackdrop)
@@ -190,42 +170,28 @@ fun HomeScreen(
                 }
                 1 -> Box(Modifier.fillMaxSize().navigationBarsPadding().imePadding()) {
                     val bottomFadeHeight = dimensionResource(R.dimen.m3t_home_bottom_fade_height)
-                    val bottomOverlayHeight =
-                        if (!empty && bottomOverlayHeightPx > 0) with(density) { bottomOverlayHeightPx.toDp() }
-                        else bottomFadeHeight
-                    Box(Modifier.fillMaxSize().clipToBounds()) {
-                        if (!empty) transcriptPaneContent(navRegion, bottomOverlayHeight)
-                    }
-                    val composerScrim = ariesActionStyle().homeComposerScrim
-                    val hasTintedScrim = composerScrim != Color.Unspecified
-                    val fadeColor = if (hasTintedScrim) composerScrim else MaterialTheme.colorScheme.background
+                    val colors = MaterialTheme.colorScheme
+                    val fadeColor = LocalAriesBackdrop.current.composerScrim(colors)
                     Box(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .fillMaxWidth()
-                            .height(bottomFadeHeight + bottomOverlayHeight)
+                            .height(bottomFadeHeight * 2)
                             .background(
                                 Brush.verticalGradient(
                                     colorStops = arrayOf(
-                                        0f to if (hasTintedScrim) fadeColor.copy(alpha = 0f) else Color.Transparent,
+                                        0f to fadeColor.copy(alpha = 0f),
                                         0.22f to fadeColor.copy(alpha = 0.32f),
                                         0.45f to fadeColor.copy(alpha = 0.72f),
                                         0.68f to fadeColor.copy(alpha = 0.93f),
-                                        1f to if (hasTintedScrim) MaterialTheme.colorScheme.background
-                                            else fadeColor.copy(alpha = 0.97f),
+                                        1f to colors.background,
                                     ),
                                 ),
                             ),
                     )
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .fillMaxWidth()
-                            .padding(top = if (composerModal) WindowInsets.statusBars.asPaddingValues().calculateTopPadding() else navRegion)
-                            .onSizeChanged { size ->
-                                if (!composerModal && !empty && bottomOverlayHeightPx != size.height) bottomOverlayHeightPx = size.height
-                            },
-                    ) { inputBarContent() }
+                    // Dart lays out the entire chat and keyboard toolbar in a single frame.
+                    val top = if (composerModal) WindowInsets.statusBars.asPaddingValues().calculateTopPadding() else navRegion
+                    Box(Modifier.fillMaxSize().padding(top = top)) { conversationContent() }
                 }
                 2 -> Box(Modifier.fillMaxSize().padding(top = if (settingsAtRoot) navRegion else 0.dp)) {
                     if (settingsRequested || selectedPage == 2) settingsContent(pager.currentPage == 2)
@@ -301,155 +267,6 @@ private fun HomeNavTab(index: Int, selected: Boolean) {
             color = if (selected) colors.onSurface else colors.onSurfaceVariant,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
         )
-    }
-}
-
-@Composable
-fun HomeTranscriptPane(
-    transcriptItems: ImmutableList<TranscriptMessageUi>,
-    streamingTranscriptItem: StreamingTranscriptMessageState?,
-    transcriptResetKey: Long,
-    thinkingExpandedByDefault: Boolean,
-    codeBlockPrefs: CodeBlockPrefs,
-    onCopyMessage: (TranscriptMessageUi) -> Unit,
-    onRetryMessage: (TranscriptMessageUi) -> Unit,
-    onEditMessage: (TranscriptMessageUi) -> Unit,
-    onAutomationAction: (TranscriptMessageUi) -> Unit,
-    scrollToBottomSignal: Long,
-    topOverlayPadding: Dp,
-    bottomOverlayPadding: Dp,
-    spacingMd: Dp,
-    spacingXxxs: Dp,
-) {
-    DebugRecomposeLogger(scope = "HomeTranscriptPane")
-    val conversationId = remember(
-        transcriptItems,
-        streamingTranscriptItem,
-        transcriptResetKey,
-    ) {
-        streamingTranscriptItem
-            ?.conversationId
-            ?.takeIf { it >= 0L }
-            ?: transcriptItems.firstOrNull()?.conversationId
-            ?: transcriptResetKey
-    }
-    val listKey = remember(conversationId, transcriptResetKey) {
-        "$conversationId-$transcriptResetKey"
-    }
-    val listState = rememberLazyListState()
-    val bottomListIndex = transcriptItems.size + if (streamingTranscriptItem != null) 1 else 0
-
-    HomeTranscriptAutoFollowController(
-        listState = listState,
-        listKey = listKey,
-        bottomListIndex = bottomListIndex,
-        scrollToBottomSignal = scrollToBottomSignal,
-        transcriptItems = transcriptItems,
-        streamingTranscriptItem = streamingTranscriptItem,
-        bottomOverlayPadding = bottomOverlayPadding,
-    )
-
-    LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = spacingMd),
-        contentPadding = PaddingValues(top = topOverlayPadding + spacingXxxs),
-        state = listState,
-    ) {
-        conversationTranscriptItems(
-            items = transcriptItems,
-            onCopyMessage = onCopyMessage,
-            onRetryMessage = onRetryMessage,
-            onAutomationAction = onAutomationAction,
-            thinkingExpandedByDefault = thinkingExpandedByDefault,
-            onEditMessage = onEditMessage,
-            codeBlockPrefs = codeBlockPrefs,
-        )
-
-        streamingTranscriptItem?.let { item ->
-            conversationTranscriptItem(
-                item = item,
-                onCopyMessage = onCopyMessage,
-                onRetryMessage = onRetryMessage,
-                onAutomationAction = onAutomationAction,
-                thinkingExpandedByDefault = thinkingExpandedByDefault,
-                onEditMessage = onEditMessage,
-                codeBlockPrefs = codeBlockPrefs,
-            )
-        }
-
-        item(key = "bottom_overlay_spacer", contentType = "bottom_spacer") {
-            Spacer(modifier = Modifier.height(bottomOverlayPadding))
-        }
-    }
-}
-
-@Composable
-private fun HomeTranscriptAutoFollowController(
-    listState: androidx.compose.foundation.lazy.LazyListState,
-    listKey: String,
-    bottomListIndex: Int,
-    scrollToBottomSignal: Long,
-    transcriptItems: ImmutableList<TranscriptMessageUi>,
-    streamingTranscriptItem: StreamingTranscriptMessageState?,
-    bottomOverlayPadding: Dp,
-) {
-    val streamingContentVersion = remember(
-        transcriptItems.lastOrNull()?.id,
-        transcriptItems.lastOrNull()?.body?.length,
-        transcriptItems.lastOrNull()?.thinking?.length,
-        streamingTranscriptItem?.bodyLayoutVersion,
-        streamingTranscriptItem?.thinkingLayoutVersion,
-        bottomOverlayPadding,
-    ) {
-        listOf(
-            transcriptItems.lastOrNull()?.id,
-            transcriptItems.lastOrNull()?.body?.length,
-            transcriptItems.lastOrNull()?.thinking?.length,
-            streamingTranscriptItem?.bodyLayoutVersion,
-            streamingTranscriptItem?.thinkingLayoutVersion,
-            bottomOverlayPadding.value,
-        )
-    }
-    val isAtBottom by remember(listState) {
-        derivedStateOf {
-            !listState.canScrollForward
-        }
-    }
-    var autoFollowBottom by remember(listKey) { mutableStateOf(true) }
-
-    LaunchedEffect(listKey) {
-        autoFollowBottom = true
-        listState.scrollToItem(bottomListIndex)
-    }
-
-    LaunchedEffect(listState, listKey) {
-        snapshotFlow { listState.isScrollInProgress to isAtBottom }
-            .distinctUntilChanged()
-            .collect { (isScrollInProgress, atBottom) ->
-                if (isScrollInProgress) {
-                    autoFollowBottom = atBottom
-                }
-            }
-    }
-
-    LaunchedEffect(scrollToBottomSignal, listKey, bottomListIndex) {
-        if (scrollToBottomSignal > 0L) {
-            autoFollowBottom = true
-            listState.scrollToItem(bottomListIndex)
-        }
-    }
-
-    LaunchedEffect(
-        listKey,
-        streamingContentVersion,
-        autoFollowBottom,
-        listState.isScrollInProgress,
-        bottomListIndex,
-    ) {
-        if (autoFollowBottom && !listState.isScrollInProgress && listState.canScrollForward) {
-            listState.scrollToItem(bottomListIndex)
-        }
     }
 }
 

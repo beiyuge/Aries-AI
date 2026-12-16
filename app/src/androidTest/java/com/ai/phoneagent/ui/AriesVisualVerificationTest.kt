@@ -28,9 +28,9 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.ai.phoneagent.core.designsystem.theme.AriesMaterialTheme
 import com.ai.phoneagent.core.designsystem.theme.ThemeColorStyle
 import com.ai.phoneagent.core.designsystem.theme.ThemeMode
-import com.ai.phoneagent.core.designsystem.theme.ariesHomeBackground
-import com.ai.phoneagent.core.designsystem.theme.glass.AriesLiquidButton
-import com.ai.phoneagent.core.designsystem.theme.glass.AriesLiquidCircleButton
+import androidx.compose.material3.Button
+import com.ai.phoneagent.core.designsystem.theme.contentColors
+import androidx.compose.material3.IconButton
 import com.ai.phoneagent.ui.home.HomeScreen
 import java.io.File
 import org.junit.Assert.assertEquals
@@ -51,15 +51,17 @@ class AriesVisualVerificationTest {
         compose.setContent {
             AriesMaterialTheme(themeMode = mode, themeColorStyle = theme, amoledDark = amoled) {
                 Column(
-                    Modifier.fillMaxSize().ariesHomeBackground().padding(20.dp),
+                    Modifier.fillMaxSize().padding(20.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
                     Text("${theme.name} / ${mode.name}", color = MaterialTheme.colorScheme.onSurface)
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        AriesLiquidButton(onClick = {}, modifier = Modifier.testTag("enabled")) { Text("普通操作") }
-                        AriesLiquidButton(onClick = { disabledClicks++ }, enabled = false,
-                            modifier = Modifier.testTag("disabled")) { Text("不可用") }
-                        AriesLiquidCircleButton(onClick = {}, size = 48.dp) { Text("＋") }
+                    MaterialTheme(colorScheme = MaterialTheme.colorScheme.contentColors()) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Button(onClick = {}, modifier = Modifier.testTag("enabled")) { Text("普通操作") }
+                            Button(onClick = { disabledClicks++ }, enabled = false,
+                                modifier = Modifier.testTag("disabled")) { Text("不可用") }
+                            IconButton(onClick = {}) { Text("＋") }
+                        }
                     }
                     // Input and voice states are exercised by Flutter widget tests and HomeDeviceTest.
 
@@ -92,17 +94,11 @@ class AriesVisualVerificationTest {
         var theme by mutableStateOf(ThemeColorStyle.FOREST)
         compose.setContent {
             AriesMaterialTheme(themeMode = ThemeMode.LIGHT, themeColorStyle = theme) {
-                androidx.compose.foundation.layout.Box(Modifier.fillMaxSize().ariesHomeBackground()) {
+                androidx.compose.foundation.layout.Box(Modifier.fillMaxSize()) {
                     HomeScreen(
                         gesturesEnabled = false,
-                        empty = false,
                         historyContent = {},
-                        transcriptPaneContent = { _, _ -> },
-                        inputBarContent = {
-                            androidx.compose.foundation.layout.Spacer(
-                                Modifier.height(androidx.compose.ui.res.dimensionResource(com.ai.phoneagent.R.dimen.m3t_home_bottom_fade_height)),
-                            )
-                        },
+                        conversationContent = {},
                     )
                 }
             }
