@@ -62,7 +62,7 @@ object MainChatPromptRepository {
     fun getMainChatSystemPrompt(context: Context): String {
         // Also teach existing installations using a cached or remote legacy prompt.
         return loadLocalSnapshot(context).prompt + "\n" +
-            """转交协议以此为准。仅在需要执行任务时，在最终回答最后单独一行输出 [[AUTO_EXECUTE:{"instruction":"中文任务","background":false}]]。background 必须是 JSON 布尔值。要求后台、虚拟屏、不打扰主屏时传 true，操作当前页面或普通任务传 false。任务原意不得省略。"""
+            """转交协议以此为准。仅在需要执行任务时，在最终回答最后单独一行输出 [[AUTO_EXECUTE:{"instruction":"中文任务","background":false}]]。background 必须是 JSON 布尔值。要求后台、虚拟屏、不打扰主屏时传 true，操作当前页面或普通任务传 false。任务原意不得省略。滚动任务要保留指定的列表、行列号、目标文字和次数。手指上滑与查看下方内容含义相同，转交时保留用户原话。"""
     }
 
     /** 返回当前生效的提示词版本号。 */

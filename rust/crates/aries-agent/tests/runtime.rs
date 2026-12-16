@@ -272,7 +272,6 @@ fn swipe_variants_dispatch_once_without_a_model_repair() {
                     result: Dispatch::Scrolled,
                 },
                 frame(false),
-                reply("finish(message=done)"),
             ],
         );
         assert_eq!(turns[3]["progress"], "swipe", "{raw} {turns:?}");
@@ -282,7 +281,7 @@ fn swipe_variants_dispatch_once_without_a_model_repair() {
         );
         assert_eq!(turns[4]["progress"], "scrolled");
         assert_eq!(end.steps, 1);
-        assert_eq!(end.status, Status::End(Terminal::ModelReportedComplete));
+        assert_eq!(end.status, Status::End(Terminal::Succeeded));
     }
 }
 

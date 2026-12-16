@@ -1,6 +1,8 @@
 //! A deterministic, run-scoped state machine. The host performs one effect at a time.
 //! No Android objects, threads, file handles or image buffers enter the reducer.
 pub mod handoff;
+mod intent;
+mod navigation;
 mod recovery;
 pub mod runtime;
 mod tools;
@@ -8,6 +10,8 @@ use aries_core::gesture::{Pixel, Swipe, point};
 use aries_core::{Action, Config, Dispatch, Effect, Event, Level, Observation, Prompt, Terminal};
 use aries_model::{History, parse, valid_point, wait_ms};
 use aries_policy::Decision;
+use intent::Intent;
+use navigation::{Destination, Drive, Navigation};
 use recovery::Recovery;
 use std::collections::HashSet;
 use tools::Query;
@@ -73,6 +77,7 @@ enum Outcome {
 
 pub struct Agent {
     config: Config,
+    intent: Intent,
     pub steps: u32,
     last: Option<Effect>,
     suspended: Option<Effect>,
@@ -87,6 +92,10 @@ pub struct Agent {
     consent: HashSet<String>,
     visited: HashSet<String>,
     last_input: Option<DeviceInput>,
+    navigation: Option<Navigation>,
+    reached: Option<Destination>,
+    unverified_scroll: bool,
+    single_swipe_result: Option<(String, bool)>,
     had_target: bool,
     recovery: Recovery,
     repairs: u32,
@@ -110,6 +119,7 @@ fn failed(message: impl Into<String>) -> Effect {
 impl Agent {
     pub fn new(config: Config) -> Self {
         Self {
+            intent: Intent::parse(&config.goal),
             config,
             steps: 0,
             last: None,
@@ -123,6 +133,10 @@ impl Agent {
             consent: HashSet::new(),
             visited: HashSet::new(),
             last_input: None,
+            navigation: None,
+            reached: None,
+            unverified_scroll: false,
+            single_swipe_result: None,
             had_target: false,
             recovery: Recovery::default(),
             repairs: 0,
@@ -211,7 +225,10 @@ impl Agent {
                 let Some(Effect::Dispatch { action, swipe, .. }) = self.last.take() else {
                     return failed("没有等待结果的操作，已停止");
                 };
-                if result == Dispatch::Scrolled && swipe.and_then(|plan| plan.scroll).is_none() {
+                if result == Dispatch::Scrolled
+                    && swipe.and_then(|plan| plan.scroll).is_none()
+                    && action.list.is_none()
+                {
                     return failed("无效的滚动回执");
                 }
                 self.executed(action, result)
@@ -303,6 +320,9 @@ impl Agent {
             }
             Decision::Allow => {}
         }
+        if o.host && (self.navigation.is_some() || self.single_swipe_result.is_some()) {
+            return done(Terminal::Stop, "目标窗口已切换，无法确认滚动结果");
+        }
         if o.host {
             self.capture = Capture::Ready;
             self.feedback =
@@ -338,6 +358,19 @@ impl Agent {
     }
 
     fn plan_from_frame(&mut self) -> Effect {
+        if let Some(nav) = self.navigation.take() {
+            return self.drive_list(nav);
+        }
+        if let Some((package, confirmed)) = self.single_swipe_result.take() {
+            return if confirmed && self.observation.package == package {
+                done(Terminal::Succeeded, "已确认页面按指定方向滚动一次")
+            } else {
+                done(
+                    Terminal::Stop,
+                    "已派发一次滑动，未确认页面按指定方向移动，未重复操作",
+                )
+            };
+        }
         // Only a usable observation can settle a sent input. In particular,
         // hold a launch target through consent prompts and image preflights.
         if let Some(input) = &mut self.last_input
@@ -355,7 +388,58 @@ impl Agent {
                 self.no_progress = 0;
             }
         }
+        if !self.observation.host && !self.observation.package.is_empty() {
+            match self.intent.bind(&self.observation) {
+                Ok(Some(a)) => return self.start_list(&a, true),
+                Err(reason) => return done(Terminal::Stop, reason),
+                Ok(None) => {}
+            }
+        }
         self.request(0)
+    }
+
+    fn start_list(&mut self, a: &Action, standalone: bool) -> Effect {
+        if self.observation.lists.is_empty() {
+            return done(Terminal::Stop, "当前画面没有可定位的无障碍列表，未滑动");
+        }
+        let nav = match Navigation::new(a, &self.observation, standalone) {
+            Ok(nav) => nav,
+            Err(msg) if standalone => return done(Terminal::Stop, msg),
+            Err(msg) => {
+                self.unverified_scroll = true;
+                return self.repair(msg);
+            }
+        };
+        if self.reached.as_ref() == Some(&nav.destination) {
+            return done(Terminal::Stop, "已确认目标可见，未重复定位同一目标");
+        }
+        self.drive_list(nav)
+    }
+
+    fn drive_list(&mut self, mut nav: Navigation) -> Effect {
+        self.recovery.frame_ready();
+        match nav.next(&self.observation) {
+            Drive::Send(plan) => {
+                let mut action = Action::new("scroll");
+                action.list = Some(plan);
+                self.navigation = Some(nav);
+                self.authorize(action)
+            }
+            Drive::ReadAgain(millis) => {
+                self.navigation = Some(nav);
+                Effect::Wait { millis }
+            }
+            Drive::Reached(message) if nav.standalone => done(Terminal::Succeeded, message),
+            Drive::Reached(message) => {
+                self.unverified_scroll = false;
+                self.repairs = 0;
+                self.no_progress = 0;
+                self.reached = nav.absolute_destination();
+                self.feedback = format!("{message}，请继续后续任务，不要重复定位同一目标");
+                self.request(0)
+            }
+            Drive::Stop(reason) => done(Terminal::Stop, reason),
+        }
     }
 
     fn read_policy(&self) -> Decision {
@@ -427,6 +511,9 @@ impl Agent {
             return self.repair("本次任务的执行屏幕已固定，不能切换前后台");
         }
         if a.name == "finish" {
+            if self.unverified_scroll || !matches!(self.intent, Intent::General) {
+                return done(Terminal::Stop, "滚动目标尚未核实，未标记完成");
+            }
             return done(
                 Terminal::ModelReportedComplete,
                 if a.message().is_empty() {
@@ -507,6 +594,39 @@ impl Agent {
                     app: app.to_string(),
                 };
             }
+            "scroll" | "scroll_to" => {
+                if self.observation.host || self.observation.package.is_empty() {
+                    return self.repair("请先明确列表所在的目标应用");
+                }
+                let single = self.intent.single();
+                if let Some(direction) = single {
+                    let expected = match direction {
+                        aries_core::gesture::Scroll::Up => "up",
+                        aries_core::gesture::Scroll::Down => "down",
+                    };
+                    if a.field("direction") != expected
+                        || a.name != "scroll"
+                        || ["text", "position", "row"]
+                            .iter()
+                            .any(|k| a.fields.contains_key(*k))
+                    {
+                        return done(Terminal::Stop, "滚动方向或目标与单次滑动指令不符，未操作");
+                    }
+                }
+                if !self.observation.lists.is_empty()
+                    || a.name == "scroll_to"
+                    || a.fields.contains_key("list")
+                {
+                    return self.start_list(&a, single.is_some());
+                }
+                a = match aries_model::unbound_scroll(a) {
+                    Ok(action) => action,
+                    Err(msg) => {
+                        self.unverified_scroll = true;
+                        return self.repair(msg);
+                    }
+                };
+            }
             "tap" | "longpress" | "doubletap" | "type" | "swipe" | "back" | "home" => {}
             "call_api" => {
                 let query = match Query::parse(&a) {
@@ -531,6 +651,15 @@ impl Agent {
         }
         if self.observation.host || self.observation.package.is_empty() {
             return self.repair("未确定目标，请先启动应用");
+        }
+        if let Some(direction) = self.intent.single()
+            && (a.name != "swipe"
+                || Swipe::plan(&a, self.observation.width, self.observation.height)
+                    .ok()
+                    .and_then(|p| p.scroll)
+                    != Some(direction))
+        {
+            return done(Terminal::Stop, "手势与单次滑动指令不符，未操作");
         }
         if let Err(reason) = validate(&a, &self.observation) {
             return self.repair(reason);
@@ -606,6 +735,53 @@ impl Agent {
     }
 
     fn executed(&mut self, action: Action, r: Dispatch) -> Effect {
+        if action.name == "swipe" && r == Dispatch::Dispatched {
+            self.navigation =
+                Navigation::watch_swipe(&action, &self.observation, self.intent.single().is_some());
+        }
+        if let Some(nav) = &mut self.navigation {
+            match r {
+                Dispatch::Dispatched | Dispatch::Scrolled | Dispatch::OutcomeUnknown => {
+                    if r == Dispatch::OutcomeUnknown {
+                        nav.verify_only();
+                    }
+                    self.steps += 1;
+                    self.capture = Capture::Ready;
+                    self.recovery = Recovery::default();
+                    self.last_input = None;
+                    return self.observe(false);
+                }
+                Dispatch::Denied => return failed("权限或策略拒绝了列表操作"),
+                _ => {
+                    return done(
+                        Terminal::Stop,
+                        "无法在原列表执行指定操作，未切换列表或改用手势",
+                    );
+                }
+            }
+        }
+        if action.name == "swipe" {
+            self.unverified_scroll = r != Dispatch::Scrolled
+                && Swipe::plan(&action, self.observation.width, self.observation.height)
+                    .is_ok_and(|plan| plan.scroll.is_some());
+            if self.intent.single().is_some()
+                && matches!(
+                    r,
+                    Dispatch::Dispatched | Dispatch::Scrolled | Dispatch::OutcomeUnknown
+                )
+            {
+                self.steps += 1;
+                self.single_swipe_result =
+                    Some((self.observation.package.clone(), r == Dispatch::Scrolled));
+                return self.observe(false);
+            }
+        }
+        if matches!(r, Dispatch::Scrolled | Dispatch::Dispatched) {
+            self.reached = None;
+            if action.name != "swipe" {
+                self.unverified_scroll = false;
+            }
+        }
         match r {
             Dispatch::Stale => self.stale("目标已过期，请根据最新画面重新定位"),
             Dispatch::TargetNotFound => self.repair("目标不存在或已变化"),
@@ -699,9 +875,14 @@ fn same_input(left: &Action, right: &Action) -> bool {
     match left.name.as_str() {
         "launch" => left.field("package") == right.field("package"),
         "type" => left.field("text") == right.field("text"),
-        "swipe" => ["start", "end"]
-            .iter()
-            .all(|k| point(left.field(k)) == point(right.field(k))),
+        "swipe" => {
+            ["start", "end"]
+                .iter()
+                .all(|k| match (point(left.field(k)), point(right.field(k))) {
+                    (Some((x, y)), Some((u, v))) => (x - u).abs() <= 20.0 && (y - v).abs() <= 20.0,
+                    _ => false,
+                })
+        }
         "tap" | "longpress" | "doubletap" => {
             left.field("id") == right.field("id")
                 && point(left.field("element")) == point(right.field("element"))

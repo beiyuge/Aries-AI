@@ -111,6 +111,9 @@ internal class AndroidTaskHost(
         "route" -> R.string.automation_engine_log_route
         "foreground" -> R.string.automation_engine_log_foreground
         "background" -> R.string.automation_engine_log_background
+        "list_position" -> R.string.automation_engine_log_list_position
+        "list_page" -> R.string.automation_engine_log_list_page
+        "list_verify" -> R.string.automation_engine_log_list_verify
         "swipe" -> R.string.automation_engine_log_swipe
         "verify" -> R.string.automation_engine_log_verify
         "scrolled" -> R.string.automation_engine_log_scrolled

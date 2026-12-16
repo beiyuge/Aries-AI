@@ -99,6 +99,22 @@ pub(super) fn normalize(a: &mut Action, scroll: bool) -> Result<(), &'static str
     Ok(())
 }
 
+/// Legacy content-direction command on a surface that exposes no list.
+pub fn unbound_scroll(mut action: Action) -> Result<Action, &'static str> {
+    if action.name != "scroll"
+        || action
+            .fields
+            .keys()
+            .any(|k| !matches!(k.as_str(), "direction" | "desc" | "description"))
+        || action.field("direction").is_empty()
+    {
+        return Err("当前页面没有可定位的列表，请核实列表或目标");
+    }
+    action.name = "swipe".into();
+    normalize(&mut action, true)?;
+    Ok(action)
+}
+
 pub(super) fn describe_direction(a: &mut Action) -> Result<(), &'static str> {
     let desc = match SwipeIntent::parse(a)?.direction() {
         Some(FingerDirection::Up) => "查看下方内容",

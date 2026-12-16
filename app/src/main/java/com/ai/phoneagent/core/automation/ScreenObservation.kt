@@ -41,6 +41,10 @@ internal data class ScreenObservation(
     // A vertical browse is bound to a particular list or to the semantic
     // tree. Drags, taps and gestures on an opaque surface keep the exact frame.
     fun canBindScroll(action: DeviceAction): Boolean {
+        action.list?.let { plan ->
+            return action.name == "scroll" && snapshot?.actionIdentity != null &&
+                !snapshot.protectedContent && snapshot.scrollRegion(plan) != null
+        }
         val plan = action.swipe ?: return false
         return action.name == "swipe" && plan.scroll != null && plan.fits(width, height) &&
             snapshot?.actionIdentity != null && !snapshot.protectedContent &&
@@ -48,6 +52,12 @@ internal data class ScreenObservation(
     }
 
     fun matchesTree(fresh: ScreenSnapshot?, action: DeviceAction): Boolean {
+        action.list?.let { plan ->
+            if (!canBindScroll(action) || fresh == null || fresh.protectedContent) return false
+            val bound = snapshot?.scrollRegion(plan) ?: return false
+            val candidate = fresh.scrollRegion(plan) ?: return false
+            return bound == candidate && bound.visible == candidate.visible
+        }
         if (canBindScroll(action)) {
             if (fresh == null || fresh.protectedContent) return false
             val plan = checkNotNull(action.swipe)

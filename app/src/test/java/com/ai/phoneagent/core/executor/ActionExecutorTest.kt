@@ -6,6 +6,7 @@ import android.content.Intent
 import com.ai.phoneagent.PhoneAgentAccessibilityService
 import com.ai.phoneagent.core.automation.DeviceAction
 import com.ai.phoneagent.core.automation.DispatchResult
+import com.ai.phoneagent.core.automation.ListPlan
 import com.ai.phoneagent.core.automation.ScreenMode
 import com.ai.phoneagent.core.automation.ScreenObservation
 import com.ai.phoneagent.core.automation.ScreenPoint
@@ -83,6 +84,13 @@ class ActionExecutorTest {
             assertEquals(DispatchResult.INVALID_ARGUMENT, executor.execute(swipe.copy(swipe = invalid), screen, 0) { true })
         }
         coVerify(exactly = 1) { service.swipeAwait(any(), any(), any(), any(), any()) }
+    }
+
+    @Test fun listActionsNeverBecomeUnboundCoordinateGestures() = runBlocking {
+        val scroll = DeviceAction("scroll", list = ListPlan(2, "right", position = 37))
+        assertEquals(DispatchResult.STALE, executor.execute(scroll, screen, 0) { true })
+        assertEquals(DispatchResult.INVALID_ARGUMENT, executor.execute(scroll.copy(list = null), screen, 0) { true })
+        coVerify(exactly = 0) { service.swipeAwait(any(), any(), any(), any(), any()) }
     }
 
     @Test fun typingMustStayOnTheFocusedEditor() = runBlocking {

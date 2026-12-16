@@ -290,6 +290,7 @@ pub fn action(a: &Action, obs: &Observation, level: Level, visited: bool) -> Dec
         return Decision::Allow;
     }
     if matches!(a.name.as_str(), "back" | "home")
+        || (a.name == "scroll" && a.list.is_some())
         || (a.name == "swipe"
             && aries_core::gesture::Swipe::plan(a, obs.width, obs.height)
                 .is_ok_and(|p| p.scroll.is_some()))

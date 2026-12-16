@@ -5,6 +5,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.ai.phoneagent.R
 import com.ai.phoneagent.PhoneAgentAccessibilityService
 import com.ai.phoneagent.core.automation.AutomationModel
+import com.ai.phoneagent.core.automation.ListPlan
 import com.ai.phoneagent.core.automation.ScreenMode
 import com.ai.phoneagent.core.automation.ScrollDirection
 import com.ai.phoneagent.core.automation.SwipePlan
@@ -295,6 +296,55 @@ class AndroidTaskHostDeviceTest {
         assertEquals(3, base.reads)
     }
 
+    @Test fun nativeListAnimationConsumesNoExtraActionOrModelTurn(): Unit = runBlocking {
+        val base = Device()
+        var count = 0
+        val device = object : TaskDevice by base {
+            override suspend fun observe(image: Boolean): JsonObject {
+                val row = listOf(1, 7, 19, 37)[base.reads++]
+                return Json.parseToJsonElement("""
+                    {"type":"observed","observation":{
+                        "package":"example.fixture","key":"frame-$row","width":1080,"height":2400,
+                        "lists":[
+                            {"key":"left","visible":[{"row":37}]},
+                            {"key":"right","canPosition":true,"rows":60,"columns":1,"down":true,
+                             "visible":[{"row":$row,"column":1}]}
+                        ]
+                    }}
+                """).jsonObject
+            }
+            override suspend fun dispatch(effect: JsonObject): JsonObject {
+                assertEquals(1, ++count)
+                val action = effect.getValue("action").jsonObject
+                assertEquals("scroll", action.string("name"))
+                assertEquals(ListPlan(2, "right", position = 37),
+                    Json.decodeFromJsonElement(ListPlan.serializer(), action.getValue("list")))
+                assertFalse(effect.containsKey("swipe"))
+                return dispatchEvent("DISPATCHED")
+            }
+        }
+        var calls = 0
+        val model = AutomationModel {
+            when (++calls) {
+                1 -> "do(action=ScrollTo,list=2,position=37)"
+                2 -> {
+                    assertEquals(4, base.reads)
+                    "finish(message=done)"
+                }
+                else -> error("unexpected model request")
+            }
+        }
+        val result = withTimeout(15_000) {
+            AndroidTaskHost(strings, spec(ScreenMode.ACCESSIBILITY), device, model, Channel(4)).run(initial) {
+                assertEquals(TaskStatus.RUNNING, it.status)
+            }
+        }
+        assertEquals(TaskStatus.MODEL_REPORTED_COMPLETE, result.status)
+        assertEquals(1, count)
+        assertEquals(1, result.steps)
+        assertEquals(2, calls)
+    }
+
     @Test fun aBadSwipeIsCorrectedBeforeDispatchOnTheOriginalDisplay(): Unit = runBlocking {
         for (background in listOf(false, true)) {
             val base = Device()
@@ -325,8 +375,8 @@ class AndroidTaskHostDeviceTest {
                     assertEquals(TaskStatus.RUNNING, it.status)
                 }
             }
-            assertEquals(TaskStatus.MODEL_REPORTED_COMPLETE, result.status)
-            assertEquals(3, calls)
+            assertEquals(TaskStatus.SUCCEEDED, result.status)
+            assertEquals(2, calls)
             assertEquals(1, base.sent)
             assertEquals(1, result.steps)
             assertTrue(result.log.contains(strings.getString(R.string.automation_engine_log_format)))

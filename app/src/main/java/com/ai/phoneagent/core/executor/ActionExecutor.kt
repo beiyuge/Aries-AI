@@ -90,13 +90,14 @@ internal class ActionExecutor(
                 if (!guard()) return DispatchResult.UNKNOWN
                 tap(displayId, point).outcome()
             }
+            "scroll" -> {
+                val plan = action.list?.takeIf { it.valid() } ?: return DispatchResult.INVALID_ARGUMENT
+                val region = screen.snapshot?.scrollRegion(plan) ?: return DispatchResult.STALE
+                region.perform(service.targetRoot(displayId), target, plan, guard)
+            }
             "swipe" -> {
                 val plan = action.swipe?.takeIf { it.fits(screen.width, screen.height) }
                     ?: return DispatchResult.INVALID_ARGUMENT
-                val region = screen.snapshot?.scrollRegion(plan)
-                if (region != null && plan.scroll != null) {
-                    return region.perform(service.targetRoot(displayId), target, plan.scroll, guard)
-                }
                 if (!guard()) return DispatchResult.STALE
                 val from = ScreenPoint(plan.startX, plan.startY)
                 val to = ScreenPoint(plan.endX, plan.endY)

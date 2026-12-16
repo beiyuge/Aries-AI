@@ -8,6 +8,7 @@ internal data class DeviceAction(
     val fields: Map<String, String> = emptyMap(),
     val swipe: SwipePlan? = null,
     val point: ScreenPoint? = null,
+    val list: ListPlan? = null,
 )
 
 /** Pixels projected by Rust or resolved from the center of a verified Android node. */

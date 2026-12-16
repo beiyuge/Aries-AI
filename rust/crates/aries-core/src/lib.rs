@@ -1,6 +1,7 @@
 //! Wire types shared by the portable state machine and its host.
 //! Images stay in a platform-owned buffer. An observation identifies a single usable frame.
 pub mod gesture;
+pub mod list;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -69,6 +70,7 @@ pub struct Observation {
     pub package: String,
     pub text: String,
     pub targets: BTreeMap<String, String>,
+    pub lists: Vec<list::ListInfo>,
     pub has_image: bool,
     pub poor_tree: bool,
     pub protected: bool,
@@ -92,12 +94,16 @@ impl Observation {
 pub struct Action {
     pub name: String,
     pub fields: BTreeMap<String, String>,
+    /// Only the reducer can bind this to a list in the current observation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub list: Option<list::ListPlan>,
 }
 impl Action {
     pub fn new(name: &str) -> Self {
         Self {
             name: name.into(),
             fields: BTreeMap::new(),
+            list: None,
         }
     }
     pub fn field(&self, name: &str) -> &str {

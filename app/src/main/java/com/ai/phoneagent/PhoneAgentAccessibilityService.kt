@@ -35,6 +35,7 @@ import com.ai.phoneagent.core.automation.DeviceAction
 import com.ai.phoneagent.core.automation.ScreenSnapshot
 import com.ai.phoneagent.core.automation.ScrollEvent
 import com.ai.phoneagent.core.automation.ScrollReceipt
+import com.ai.phoneagent.core.automation.automationDisplaySize
 import com.ai.phoneagent.core.automation.buildScreenSnapshot
 import com.ai.phoneagent.core.automation.screenId
 import com.ai.phoneagent.core.cache.ScreenshotOverlayGuard
@@ -156,7 +157,7 @@ class PhoneAgentAccessibilityService : AccessibilityService() {
                 if (event.scrollDeltaY != 0) {
                     scrollReceipt?.record(
                         ScrollEvent(event.windowId, event.packageName?.toString().orEmpty(), event.eventTime, event.scrollDeltaY)
-                    )
+                    ) { event.source?.hashCode() }
                 }
             }
             AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED,
@@ -572,9 +573,7 @@ class PhoneAgentAccessibilityService : AccessibilityService() {
 
     fun dumpUiTreeXml(maxNodes: Int = 30, detail: String = "minimal"): String {
         val root = rootInActiveWindow ?: return "(no active window)"
-        val metrics = resources.displayMetrics
-        val screenWidth = metrics.widthPixels.coerceAtLeast(1)
-        val screenHeight = metrics.heightPixels.coerceAtLeast(1)
+        val (screenWidth, screenHeight) = automationDisplaySize()
         val detailLevel = normalizeDetailLevel(detail)
         val counter = intArrayOf(0)
         val snapshot =
@@ -608,9 +607,7 @@ class PhoneAgentAccessibilityService : AccessibilityService() {
 
     fun dumpUiTreeJson(maxNodes: Int = 30, detail: String = "minimal"): String {
         val root = rootInActiveWindow ?: return "{}"
-        val metrics = resources.displayMetrics
-        val screenWidth = metrics.widthPixels.coerceAtLeast(1)
-        val screenHeight = metrics.heightPixels.coerceAtLeast(1)
+        val (screenWidth, screenHeight) = automationDisplaySize()
         val detailLevel = normalizeDetailLevel(detail)
         val counter = intArrayOf(0)
         val snapshot =
@@ -1368,9 +1365,7 @@ class PhoneAgentAccessibilityService : AccessibilityService() {
         node.getBoundsInScreen(bounds)
 
         // 获取屏幕尺寸
-        val dm = resources.displayMetrics
-        val screenWidth = dm.widthPixels
-        val screenHeight = dm.heightPixels
+        val (screenWidth, screenHeight) = automationDisplaySize()
 
         // 检查元素是否在屏幕范围内
         return bounds.left >= 0 &&
@@ -1383,9 +1378,7 @@ class PhoneAgentAccessibilityService : AccessibilityService() {
 
     /** 执行滚动操作 */
     private suspend fun performScroll(direction: String) {
-        val dm = resources.displayMetrics
-        val screenWidth = dm.widthPixels
-        val screenHeight = dm.heightPixels
+        val (screenWidth, screenHeight) = automationDisplaySize()
 
         // 滚动区域设置为屏幕中央80%区域，避免触碰边缘控件
         val centerX = screenWidth * 0.5f

@@ -1,7 +1,7 @@
 //! Device coordinates and durations for the observation used for authorization.
 //! Every Android transport uses the same pixel grid, including text focus checks.
 use crate::Action;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
 pub struct Pixel {
@@ -26,7 +26,7 @@ impl Pixel {
     }
 }
 
-#[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum Scroll {
     Down,
@@ -41,7 +41,7 @@ pub struct Swipe {
     pub end_x: u32,
     pub end_y: u32,
     pub duration_ms: u64,
-    /// Only ordinary vertical browsing can prefer a semantic scroll action.
+    /// Expected content direction for movement receipts. Never replaces the stroke.
     pub scroll: Option<Scroll>,
 }
 
@@ -147,7 +147,7 @@ impl Swipe {
         } = Pixel::project(intent.start, width, height)?;
         let Pixel { x: end_x, y: end_y } = Pixel::project(intent.end, width, height)?;
         // Horizontal swipes can change or delete items. They never receive
-        // the vertical list optimization or the browsing approval policy.
+        // a vertical movement receipt or the browsing approval policy.
         let scroll = match intent.direction() {
             Some(FingerDirection::Up) if start_y != end_y => Some(Scroll::Down),
             Some(FingerDirection::Down) if start_y != end_y => Some(Scroll::Up),

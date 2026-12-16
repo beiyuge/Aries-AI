@@ -2,6 +2,8 @@ package com.ai.phoneagent.automation
 
 import android.app.Application
 import android.graphics.Rect
+import android.hardware.display.DisplayManager
+import android.view.Display
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
@@ -9,6 +11,7 @@ import android.view.accessibility.AccessibilityWindowInfo
 import com.ai.phoneagent.AutomationLiveNotification
 import com.ai.phoneagent.AutomationOverlay
 import com.ai.phoneagent.PhoneAgentAccessibilityService
+import com.ai.phoneagent.core.automation.automationDisplaySize
 import com.ai.phoneagent.core.cache.ScreenshotOverlayGuard
 import com.ai.phoneagent.core.config.AgentConfiguration
 import com.ai.phoneagent.core.tools.AppPackageManager
@@ -19,6 +22,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -35,6 +39,20 @@ import org.robolectric.util.ReflectionHelpers
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = Application::class)
 class AndroidScrollDriverTest {
+    @Test fun displayCoordinatesIncludeTheBottomRowsBelowTheAppHeightAndFollowRotation() {
+        val context = RuntimeEnvironment.getApplication()
+        val manager = checkNotNull(context.getSystemService(DisplayManager::class.java))
+        val display = shadowOf(checkNotNull(manager.getDisplay(Display.DEFAULT_DISPLAY)))
+        display.setWidth(540)
+        display.setHeight(968)
+        display.setRealWidth(540)
+        display.setRealHeight(1170)
+        assertEquals(540 to 1170, context.automationDisplaySize())
+        display.setRealWidth(1170)
+        display.setRealHeight(540)
+        assertEquals(1170 to 540, context.automationDisplaySize())
+    }
+
     @Test fun refreshingRowsScrollOnceAndTheSameFrameCannotBeUsedTwice() = runTest {
         val context = RuntimeEnvironment.getApplication()
         val metrics = context.resources.displayMetrics
@@ -104,12 +122,15 @@ class AndroidScrollDriverTest {
             val observation = device.observe(false).getValue("observation").jsonObject
             assertEquals(pkg, observation.string("package"))
             val key = observation.string("key")
+            val list = observation.getValue("lists").jsonArray.single().jsonObject
+            val listKey = list.string("key")
             val effect = Json.parseToJsonElement("""
-                {"type":"dispatch","key":"$key","action":{"name":"swipe","fields":{"start":"500,760","end":"500,260"}},
-                 "swipe":{"startX":100,"startY":200,"endX":100,"endY":40,"durationMs":400,"scroll":"down"}}
+                {"type":"dispatch","key":"$key","action":{"name":"scroll","fields":{},
+                 "list":{"id":1,"key":"$listKey","direction":"down"}}}
             """).jsonObject
             shadowOf(window).setRoot(refreshed)
-            assertEquals("SCROLLED", device.dispatch(effect).string("result"))
+            // Even a real window scroll event cannot confirm which row was reached.
+            assertEquals("DISPATCHED", device.dispatch(effect).string("result"))
             assertEquals(null, service.scrollReceipt)
             assertEquals("STALE", device.dispatch(effect).string("result"))
             assertEquals(listOf(operation.id), calls)

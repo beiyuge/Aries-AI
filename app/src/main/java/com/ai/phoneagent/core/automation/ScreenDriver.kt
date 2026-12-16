@@ -1,7 +1,10 @@
 package com.ai.phoneagent.core.automation
 
 import android.content.Context
+import android.graphics.Point
+import android.hardware.display.DisplayManager
 import android.os.SystemClock
+import android.view.Display
 import android.view.accessibility.AccessibilityNodeInfo
 import com.ai.phoneagent.PhoneAgentAccessibilityService
 import com.ai.phoneagent.VirtualDisplayController
@@ -27,6 +30,20 @@ internal interface ScreenDriver {
     fun close()
 }
 
+/**
+ * getBoundsInScreen, dispatchGesture and full-display screenshots share this
+ * rotated pixel grid, including the status bar, cutout and navigation bar.
+ * A service has no Activity window. The app's resource metrics can be shorter
+ * than the display, even when the accessibility target occupies the whole screen.
+ */
+@Suppress("DEPRECATION")
+internal fun Context.automationDisplaySize(): Pair<Int, Int> {
+    val size = Point()
+    getSystemService(DisplayManager::class.java)?.getDisplay(Display.DEFAULT_DISPLAY)?.getRealSize(size)
+    if (size.x > 0 && size.y > 0) return size.x to size.y
+    return resources.displayMetrics.let { it.widthPixels.coerceAtLeast(1) to it.heightPixels.coerceAtLeast(1) }
+}
+
 // One instance belongs to one agent run. A virtual display is never replaced by the main screen.
 internal class AndroidScreenDriver(
     private val context: Context,
@@ -49,7 +66,7 @@ internal class AndroidScreenDriver(
 
     private fun size(): Pair<Int, Int> = if (mode == ScreenMode.VIRTUAL) {
         VirtualDisplayController.getContentSizeBestEffort()
-    } else context.resources.displayMetrics.let { it.widthPixels to it.heightPixels }
+    } else context.automationDisplaySize()
 
     override suspend fun prepare(): Boolean {
         if (mode != ScreenMode.VIRTUAL) return current()
@@ -189,7 +206,8 @@ internal class AndroidScreenDriver(
             // Each subsequent guard replaces any evidence from before the final
             // target check. A later event from another window cannot erase a match.
             if (expected != null && plan?.scroll != null) {
-                receipt = ScrollReceipt(expected, SystemClock.uptimeMillis(), plan.scroll)
+                val source = bound.snapshot?.scrollContainer(plan)?.source
+                receipt = ScrollReceipt(expected, SystemClock.uptimeMillis(), plan.scroll, source)
                 service.scrollReceipt = receipt
             }
             true
@@ -197,7 +215,6 @@ internal class AndroidScreenDriver(
         try {
             val result = when {
                 mode == ScreenMode.VIRTUAL -> send()
-                plan != null && bound?.snapshot?.scrollRegion(plan) != null -> send()
                 plan != null -> overlay.withSwipeStart(plan.startX, plan.startY) { send() }
                 name in setOf("tap", "longpress", "doubletap") -> overlay.withHidden(32L) { send() }
                 else -> send()

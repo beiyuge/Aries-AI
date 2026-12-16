@@ -96,7 +96,7 @@ fun buildScreenSnapshot(
     charBudget: Int = ScreenTextCaps.CHAR_BUDGET,
     bindActions: Boolean = false,
 ): ScreenSnapshot {
-    val walker = TreeWalker(sensitiveWords, bindActions)
+    val walker = TreeWalker(sensitiveWords, bindActions, Rect(0, 0, screenWidth, screenHeight))
     walker.collect(root)
     val items = walker.items.sortedWith(compareBy({ it.bounds?.top ?: 0 }, { it.bounds?.left ?: 0 }, { -(it.bounds?.height() ?: 0) }))
     val protected = walker.protectedContent
@@ -140,7 +140,7 @@ private fun AccessibilityNodeInfo.passiveClock(insideControl: Boolean): Boolean 
 }
 
 /** 走一遍无障碍树，折叠布局节点，保留文本/交互节点。 */
-private class TreeWalker(sensitiveWords: List<String>, bindActions: Boolean) {
+private class TreeWalker(sensitiveWords: List<String>, bindActions: Boolean, private val display: Rect) {
     val items = mutableListOf<Item>()
     val scrollRegions = mutableListOf<ScrollRegion>()
     private val path = mutableListOf<Int>()
@@ -153,8 +153,9 @@ private class TreeWalker(sensitiveWords: List<String>, bindActions: Boolean) {
     fun collect(root: AccessibilityNodeInfo?) {
         if (root == null) return
         val interactive = root.interactive()
-        inspect(root, Rect().also(root::getBoundsInScreen), nodeText(root), interactive)
-        walk(root, depth = 0, insideControl = interactive)
+        val bounds = Rect().also(root::getBoundsInScreen)
+        inspect(root, bounds, nodeText(root), interactive)
+        walk(root, depth = 0, insideControl = interactive, parent = listContext(root, bounds, null))
     }
 
     fun identities(): Pair<String?, String?> {
@@ -178,7 +179,6 @@ private class TreeWalker(sensitiveWords: List<String>, bindActions: Boolean) {
             })
         ) protectedContent = true
         val hash = digest ?: return
-        ScrollRegion.read(node, bounds, path)?.let(scrollRegions::add)
         fun add(value: String) {
             hash.update(value.length.toString().toByteArray())
             hash.update(':'.code.toByte())
@@ -188,6 +188,9 @@ private class TreeWalker(sensitiveWords: List<String>, bindActions: Boolean) {
         add(node.className?.toString().orEmpty())
         add(bounds.flattenToString())
         add(node.childCount.toString())
+        // Recycled rows can have identical text and geometry at different indices.
+        node.collectionInfo?.let { add("collection/${it.rowCount}/${it.columnCount}") }
+        node.collectionItemInfo?.let { add("cell/${it.rowIndex}/${it.columnIndex}") }
         @Suppress("DEPRECATION")
         val checked = if (Build.VERSION.SDK_INT >= 36) node.getChecked() else if (node.isChecked) 1 else 0
         hash.update(checked.toByte())
@@ -210,7 +213,35 @@ private class TreeWalker(sensitiveWords: List<String>, bindActions: Boolean) {
         }
     }
 
-    private fun walk(node: AccessibilityNodeInfo, depth: Int, insideControl: Boolean) {
+    private data class ListContext(val region: ScrollRegion, val row: Int = 0, val column: Int = 0)
+
+    // CollectionItemInfo is often on the row layout while its child carries the text.
+    // Child ordinals are viewport-local and must never be used as global row numbers.
+    private fun listContext(node: AccessibilityNodeInfo, bounds: Rect, parent: ListContext?): ListContext? {
+        if (digest == null || node.isPassword) return null
+        val shown = node.isVisibleToUser && Rect.intersects(display, bounds)
+        val region = if (shown) ScrollRegion.read(node, bounds, path) else null
+        if (region != null) {
+            if (scrollRegions.size >= 12) return null
+            scrollRegions.add(region)
+            return ListContext(region)
+        }
+        if (parent == null || !shown || !Rect.intersects(parent.region.bounds, bounds)) return parent
+        val item = node.collectionItemInfo
+        fun index(value: Int) = if (value in 0 until Int.MAX_VALUE) value + 1 else 0
+        val current = if (item == null) parent else
+            ListContext(parent.region, index(item.rowIndex), index(item.columnIndex))
+        val visible = current.region.visible
+        val labels = listOfNotNull(node.text, node.contentDescription).map { it.toString().trim() }
+            .filter { it.isNotEmpty() && it.length <= 80 }.distinct()
+        for (label in labels.ifEmpty { if (item != null) listOf("") else emptyList() }) {
+            if (visible.size >= 96) break
+            visible += VisibleListItem(current.row, current.column, label, bounds.top)
+        }
+        return current
+    }
+
+    private fun walk(node: AccessibilityNodeInfo, depth: Int, insideControl: Boolean, parent: ListContext?) {
         if (depth > 24) return
         for (i in 0 until node.childCount) {
             val child = node.getChild(i) ?: continue
@@ -237,7 +268,7 @@ private class TreeWalker(sensitiveWords: List<String>, bindActions: Boolean) {
                         !bounds.isEmpty && (child.isClickable || child.isLongClickable || child.isCheckable || child.isEditable),
                 )
             }
-            walk(child, depth + 1, interactive)
+            walk(child, depth + 1, interactive, listContext(child, bounds, parent))
             path.removeAt(path.lastIndex)
         }
     }

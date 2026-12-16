@@ -108,6 +108,9 @@ fn progress(effect: &Effect, trigger: Trigger, session: &Session) -> &'static st
         Effect::Request { .. } => "model",
         Effect::Prepare { background: true } => "background",
         Effect::Prepare { background: false } => "foreground",
+        Effect::Observe { .. } | Effect::Wait { .. } if session.agent.navigation.is_some() => {
+            "list_verify"
+        }
         Effect::Observe { image } => match trigger {
             Trigger::Executed(Dispatch::Stale) => "stale",
             Trigger::Executed(Dispatch::OutcomeUnknown) => "unknown",
@@ -119,6 +122,13 @@ fn progress(effect: &Effect, trigger: Trigger, session: &Session) -> &'static st
             _ => "read",
         },
         Effect::Resolve { .. } => "resolve",
+        Effect::Dispatch { action, .. } if let Some(plan) = &action.list => {
+            if plan.position.is_some() {
+                "list_position"
+            } else {
+                "list_page"
+            }
+        }
         Effect::Dispatch { action, .. } if action.name == "swipe" => "swipe",
         Effect::Dispatch { .. } => "dispatch",
         Effect::Wait { .. } if matches!(trigger, Trigger::Executed(Dispatch::Stale)) => "stale",

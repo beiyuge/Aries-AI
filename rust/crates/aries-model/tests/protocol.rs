@@ -166,6 +166,9 @@ fn supplies_a_description_for_clear_directions_only() {
 fn scroll_direction_describes_the_content_and_never_overrides_coordinates() {
     for (direction, start, end) in [("down", "500,760", "500,260"), ("up", "500,260", "500,760")] {
         let a = parse(&format!("do(action=Scroll,direction={direction})"), false).unwrap();
+        assert_eq!(a.name, "scroll");
+        assert_eq!(a.field("direction"), direction);
+        let a = aries_model::unbound_scroll(a).unwrap();
         assert_eq!(a.name, "swipe");
         assert_eq!(a.field("start"), start);
         assert_eq!(a.field("end"), end);
@@ -205,4 +208,45 @@ fn routing_only_launches_a_named_app_via_launch_on_either_display() {
     ] {
         assert!(parse_route(reply).is_err(), "{reply}");
     }
+}
+
+#[test]
+fn list_hints_never_include_host_keys_or_text_outside_the_authorized_snapshot() {
+    use aries_core::list::{ListInfo, ListItem};
+    let mut o = Observation {
+        text: "已展示的标题".into(),
+        lists: vec![ListInfo {
+            key: "opaque-window-binding".into(),
+            rows: 32,
+            visible: vec![
+                ListItem {
+                    row: 3,
+                    label: "已展示的标题".into(),
+                    ..Default::default()
+                },
+                ListItem {
+                    row: 4,
+                    label: "outside-text-budget".into(),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let prompt = |o: &Observation| {
+        History::default()
+            .messages(&Config::default(), o, "")
+            .pop()
+            .unwrap()
+            .content
+    };
+    let input = prompt(&o);
+    assert!(input.contains("列表 1") && input.contains("3-4"));
+    assert!(!input.contains("opaque-window-binding") && !input.contains("outside-text-budget"));
+    o.protected = true;
+    assert!(!prompt(&o).contains("列表 1"));
+    o.protected = false;
+    o.host = true;
+    assert!(!prompt(&o).contains("列表 1"));
 }

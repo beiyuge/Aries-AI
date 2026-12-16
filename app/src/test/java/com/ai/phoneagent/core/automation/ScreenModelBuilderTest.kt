@@ -201,6 +201,53 @@ class ScreenModelBuilderTest {
         assertEquals(listOf(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_DOWN.id), sent)
     }
 
+    @Suppress("DEPRECATION")
+    @Test fun positionBindsTheSelectedGridAndConvertsIndicesOnlyAtTheAndroidBoundary() {
+        val bounds = Rect(0, 0, 100, 100)
+        val action = AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_TO_POSITION
+        val grid = node(bounds = bounds).apply {
+            className = "android.widget.GridView"
+            packageName = "example.grid"
+            isEnabled = true
+            isVisibleToUser = true
+            collectionInfo = AccessibilityNodeInfo.CollectionInfo.obtain(60, 3, false)
+            addAction(action)
+        }
+        fun row(top: Int, index: Int, label: String) = tree(node(bounds = Rect(0, top, 100, top + 10)).apply {
+            isVisibleToUser = true
+            collectionItemInfo = AccessibilityNodeInfo.CollectionItemInfo.obtain(index, 1, 1, 1, false)
+        }, listOf(node(label, Rect(0, top, 100, top + 10)).apply { isVisibleToUser = true }))
+        tree(grid, listOf(row(5, 3, "Visible"), row(120, 36, "Offscreen")))
+        val root = tree(node(bounds = bounds).apply { packageName = "example.grid" }, listOf(grid))
+        val screen = buildScreenSnapshot(root, "s1", null, "example.grid", 100, 100,
+            null, null, emptyList(), bindActions = true)
+        val region = screen.scrollRegions.single()
+        val info = region.info(100, 100)
+        assertTrue(info.canPosition)
+        assertEquals(listOf(0, 0, 1000, 1000), info.bounds)
+        assertEquals(60, info.rows)
+        assertEquals(3, info.columns)
+        assertTrue(info.visible.contains(VisibleListItem(4, 2, "Visible", 5)))
+        assertFalse(info.visible.any { it.row == 37 || it.label == "Offscreen" })
+        val plan = ListPlan(1, info.key, position = 37, column = 2)
+        val target = ScreenTarget(root.windowId, "example.grid", false)
+        val sent = mutableListOf<Triple<Int, Int, Int>>()
+        shadowOf(grid).setOnPerformActionListener { id, args ->
+            sent.add(Triple(id, args.getInt(AccessibilityNodeInfo.ACTION_ARGUMENT_ROW_INT, -1),
+                args.getInt(AccessibilityNodeInfo.ACTION_ARGUMENT_COLUMN_INT, -1)))
+        }
+        assertEquals(region, screen.scrollRegion(plan))
+        assertEquals(null, screen.scrollRegion(plan.copy(id = 2)))
+        assertEquals(null, screen.scrollRegion(plan.copy(key = "changed")))
+        for (invalid in listOf(plan.copy(position = 0), plan.copy(column = 4),
+                plan.copy(position = 61), plan.copy(direction = ScrollDirection.DOWN))) {
+            assertEquals(DispatchResult.INVALID_ARGUMENT, region.perform(root, target, invalid) { true })
+        }
+        assertEquals(DispatchResult.STALE, region.perform(root, target, plan) { false })
+        assertEquals(DispatchResult.DISPATCHED, region.perform(root, target, plan) { true })
+        assertEquals(listOf(Triple(action.id, 36, 1)), sent)
+    }
+
     @Test fun aScrollEventMustBelongToThisWindowAndDirectionAfterTheGesture() {
         val target = ScreenTarget(12, "example.reader",false)
         val event = ScrollEvent(12, "example.reader", 51, 180)
@@ -210,6 +257,12 @@ class ScreenModelBuilderTest {
         assertFalse(event.confirms(target.copy(packageName = "overlay"),50,ScrollDirection.DOWN))
         assertFalse(event.confirms(target,50,ScrollDirection.UP))
         assertFalse(event.copy(deltaY = 0).confirms(target,50,ScrollDirection.DOWN))
+        val receipt = ScrollReceipt(target, 50, ScrollDirection.DOWN, source = 123)
+        receipt.record(event) { 456 }
+        receipt.record(event) { null }
+        assertFalse(receipt.confirmed)
+        receipt.record(event) { 123 }
+        assertTrue(receipt.confirmed)
     }
 
     @Test

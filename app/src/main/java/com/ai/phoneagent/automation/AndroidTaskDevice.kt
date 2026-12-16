@@ -6,6 +6,8 @@ import com.ai.phoneagent.PhoneAgentAccessibilityService
 import com.ai.phoneagent.ShizukuBridge
 import com.ai.phoneagent.core.automation.AndroidScreenDriver
 import com.ai.phoneagent.core.automation.DeviceAction
+import com.ai.phoneagent.core.automation.ListInfo
+import com.ai.phoneagent.core.automation.ListPlan
 import com.ai.phoneagent.core.automation.DispatchResult
 import com.ai.phoneagent.core.automation.ScreenMode
 import com.ai.phoneagent.core.automation.ScreenObservation
@@ -18,6 +20,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -102,6 +105,13 @@ internal class AndroidTaskDevice(
                 put("focused", o.target?.inputFocused == true)
                 put("width", o.width)
                 put("height", o.height)
+                if (!host && !sensitive && o.target != null && screen != null) {
+                    put("lists", buildJsonArray {
+                        for (region in screen.scrollRegions) {
+                            add(Json.encodeToJsonElement(ListInfo.serializer(), region.info(o.width, o.height)))
+                        }
+                    })
+                }
                 put("targets", buildJsonObject {
                     if (!host && !sensitive) screen?.elements?.forEach {
                         put(it.id.toString(), it.label)
@@ -119,7 +129,11 @@ internal class AndroidTaskDevice(
         if ((name == "swipe") != (swipe != null)) return dispatchEvent("INVALID_ARGUMENT")
         val point = effect["point"]?.let { Json.decodeFromJsonElement(ScreenPoint.serializer(), it) }
         if (("element" in fields) != (point != null)) return dispatchEvent("INVALID_ARGUMENT")
-        val action = DeviceAction(name, fields, swipe, point)
+        val list = a["list"]?.let { Json.decodeFromJsonElement(ListPlan.serializer(), it) }
+        if ((name == "scroll") != (list != null) || list != null && (!list.valid() || fields.isNotEmpty())) {
+            return dispatchEvent("INVALID_ARGUMENT")
+        }
+        val action = DeviceAction(name, fields, swipe, point, list)
         if (!prepared || !connected() || isStopping()) return dispatchEvent("DENIED")
         val expected = effect.string("key")
         val original = decision

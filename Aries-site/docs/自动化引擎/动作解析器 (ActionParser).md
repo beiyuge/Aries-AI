@@ -31,17 +31,30 @@ finish(message="已看到闹钟列表")
 | `Launch` | `app` 或 `package` 二选一。Android 解析可启动的唯一应用，再交给策略检查。 |
 | `Tap` | 优先使用当前界面提供的 `id`。也可用 `element=[x,y]`，不能同时指定两者。 |
 | `LongPress`、`DoubleTap` | 使用 `element=[x,y]`。双击第二次输入前会复查目标。 |
-| `Scroll` | `direction="down"` 浏览下方内容，手指向上滑。`direction="up"` 相反。方向不能与坐标混用。 |
+| `ScrollTo` | `list` 指定列表。`position` 指定行号，网格可加 `column`。也可改用 `text` 精确查找文字，默认向下查找，用 `direction="up"` 向上查找。 |
+| `Scroll` | 在 `list` 中翻一页。`direction="down"` 浏览下方内容，`direction="up"` 浏览上方。 |
 | `Swipe` | 提供 `start=[x,y]` 和 `end=[x,y]`，或仅提供手指移动的 `direction`（`up`、`down`、`left`、`right`）。可选 `duration="400ms"` 或 `duration="0.4s"`，有效范围 1 至 5000 毫秒。 |
 | `Type` | 提供 `text`。先点击目标输入框，确保实际焦点与预期相符。 |
 | `Back`、`Home` | 在当前驱动绑定的显示屏上返回或回到桌面。 |
 | `Wait` | 可用 `duration="1s"` 或 `duration="500ms"` 指明单位。等待可取消。 |
 
-坐标两个分量都必须在 0 至 1000 之间。`click`、`start_app`、`input` 等兼容名称会在解析时转换为标准动作。解析器不会执行模型返回的代码。
+坐标两个分量都必须在 0 至 1000 之间。前台坐标基于当前旋转方向下的完整屏幕，包含状态栏、屏幕开孔和导航栏区域。后台坐标使用虚拟显示屏自身的内容尺寸。`click`、`start_app`、`input` 等兼容名称会在解析时转换为标准动作。解析器不会执行模型返回的代码。
+
+### 指定列表和位置
+
+每轮观察会列出可操作列表的区域、可见行号、行列总数、可用方向和部分可见文字。列表编号和元素 ID 各自独立。列表编号、行号和列号都从 1 开始，编号仅对当前画面有效。只有一个列表时可以省略 `list`。以下三条分别定位第 2 个列表第 37 行、网格第 4 行第 2 列，以及在第 1 个列表向上找完整文字「隐私」。
+
+```text
+do(action="ScrollTo",list=2,position=37)
+do(action="ScrollTo",list=1,position=4,column=2)
+do(action="ScrollTo",list=1,text="隐私",direction="up")
+```
+
+定位只要求目标进入可见区域。Android 支持 `ACTION_SCROLL_TO_POSITION` 时，执行器会把行列号转换为系统索引。缺少直达能力时，Rust 按可见行号推断翻页方向，或按指定方向查找文字。列表不公开行号时，不能从当前画面第几个子控件猜出全局序号。指定的列表不存在、目标越界或未能验证时，引擎不会改滑屏幕中间。
 
 ### 滑动方向与参数兼容
 
-查看列表下方时，手指向上移动。下面三行表达相同的滑动，每轮只返回其中一条。
+浏览下方内容对应手指上滑。第一行请求列表翻页，后两行都指定了手指轨迹。每轮只返回其中一条。
 
 ```text
 do(action="Scroll",direction="down",desc="查看下方内容")
@@ -49,7 +62,7 @@ do(action="Swipe",start=[500,760],end=[500,260],duration=400,desc="手指上滑"
 do(action="Swipe",start_x=500,start_y=760,end_x=500,end_y=260,desc="手指上滑")
 ```
 
-解析器也接受单独的 `Swipe(...)` 或 `Scroll(...)`、完整的驼峰坐标字段、括号坐标点和显式百分比。时长可用整数毫秒 `duration_ms`。无单位的 `duration=0.4` 按 0.4 秒处理。混用方向和坐标、缺少部分坐标、重复时长或坐标越界都会要求模型修正。不同写法在执行前统一为同一条轨迹，无法通过改写字段重复执行未经核实的滑动。
+显式 `Swipe` 保留轨迹和时长。仅当页面没有可操作列表且没有指定目标时，`Scroll(direction=...)` 使用默认手势。解析器也接受单独的 `Swipe(...)`、`ScrollTo(...)` 或 `Scroll(...)`、完整的驼峰坐标字段、括号坐标点和显式百分比。时长可用整数毫秒 `duration_ms`。无单位的 `duration=0.4` 按 0.4 秒处理。混用方向和坐标、缺少部分坐标、重复时长或坐标越界都会要求模型修正。不同写法在执行前统一为同一条轨迹，无法通过改写字段重复执行未经核实的滑动。
 
 ## 观察和交互
 
@@ -65,6 +78,6 @@ do(action="Swipe",start_x=500,start_y=760,end_x=500,end_y=260,desc="手指上滑
 
 ## 出错时如何定位
 
-若请求未能解析，先检查标签、引号、操作数量和参数重复。若已解析但目标不存在、焦点错误或能力不支持，检查 `aries-agent/src/lib.rs` 的 `validate` 和 Android 的 `DeviceAction`。引擎会反馈失败原因，按预算请求新方案。已发送且结果不明的动作需要人工核实。
+若请求未能解析，先检查标签、引号、操作数量和参数重复。若已解析但目标不存在、焦点错误或能力不支持，检查 `aries-agent/src/lib.rs` 的 `validate` 和 Android 的 `DeviceAction`。引擎会反馈失败原因，按预算请求新方案。列表定位在结果不明时只复查目标，不重发。其他已发送且结果不明的动作需要人工核实。
 
 解析用例在 `rust/crates/aries-model/tests/protocol.rs`。可在 `rust` 目录运行 `cargo test --locked -p aries-model -p aries-agent`。
