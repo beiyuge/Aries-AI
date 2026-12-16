@@ -1,11 +1,14 @@
 package com.ai.phoneagent.core.automation.alarm
 
+import android.app.Dialog
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.provider.AlarmClock
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.withFrameNanos
+import com.ai.phoneagent.home.HomeFlutterFragment
 import com.ai.phoneagent.automation.HomeCommand
 import com.ai.phoneagent.ui.automation.AutomationDialogs
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -15,6 +18,7 @@ import com.ai.phoneagent.core.designsystem.theme.AriesMaterialTheme
 import java.time.LocalDateTime
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -80,14 +84,37 @@ class AlarmDialogDeviceTest {
         val request = checkNotNull(AlarmRequest.parse("帮我定个晚上七点半的闹钟"))
         val prompt = AlarmPrompt(request)
         var dismissed = false
-        editor.setContent {
-            AriesMaterialTheme {
-                AutomationDialogs(prompt)
-                LaunchedEffect(prompt) { dismissed = prompt.await() == null }
+        // Reproduce an input overlay taking focus without needing SYSTEM_ALERT_WINDOW.
+        val cover = editor.onMain { Dialog(editor.activity).apply { show() } }
+        fun hosts() = editor.activity.supportFragmentManager.fragments.filterIsInstance<HomeFlutterFragment>()
+        var drawn = false
+        try {
+            editor.await { !editor.activity.hasWindowFocus() }
+            editor.setContent {
+                AriesMaterialTheme {
+                    AutomationDialogs(prompt)
+                    LaunchedEffect(prompt) {
+                        withFrameNanos { drawn = true }
+                        dismissed = prompt.await() == null
+                    }
+                }
             }
+            editor.await { drawn }
+            editor.onMain { assertTrue(hosts().isEmpty()) }
+        } finally {
+            editor.onMain { cover.dismiss() }
         }
         val frame = editor.painted()
         assertTrue(frame.alarm!!.description.contains("19:30"))
+        val mounted = editor.onMain { hosts().single().also { cover.show() } }
+        try {
+            editor.await { !editor.activity.hasWindowFocus() }
+            editor.onMain { assertSame(mounted, hosts().single()) }
+        } finally {
+            editor.onMain { cover.dismiss() }
+        }
+        editor.await { editor.activity.hasWindowFocus() }
+        editor.onMain { assertSame(mounted, hosts().single()) }
         assertTrue(editor.submit(frame, HomeCommand.DISMISS_ALARM))
         editor.await { dismissed }
     }
