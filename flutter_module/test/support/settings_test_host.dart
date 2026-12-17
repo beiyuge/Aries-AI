@@ -3,6 +3,13 @@ import 'package:aries_ui/core/task_api.g.dart';
 class SettingsTestHost extends SettingsHost {
   SettingsTestHost(this.current);
   SettingsFrame current;
+  HomeFrame get home => HomeFrame(
+    revision: current.revision,
+    palette: current.palette,
+    activeId: 0,
+    visible: true,
+    settings: current,
+  );
   final seen = <int>[];
   final events = <(int, SettingsCommand, String)>[];
   final keys = <(int, String?, String, String?)>[];
@@ -11,13 +18,11 @@ class SettingsTestHost extends SettingsHost {
   bool offline = false;
   Future<bool>? reply;
 
-  @override
   Future<SettingsFrame> attach() async {
     if (offline) throw StateError('offline');
     return current;
   }
 
-  @override
   Future<void> displayed(int revision) async => seen.add(revision);
   @override
   Future<bool> submit(
@@ -53,4 +58,17 @@ class SettingsTestHost extends SettingsHost {
     services.add((revision, id, name, endpoint, model, label, credential));
     return accept;
   }
+}
+
+class SettingsHomeHost extends HomeHost {
+  SettingsHomeHost(this.settings);
+  final SettingsTestHost settings;
+  @override
+  Future<HomeFrame> attach() async {
+    await settings.attach();
+    return settings.home;
+  }
+
+  @override
+  Future<void> displayed(int revision) => settings.displayed(revision);
 }

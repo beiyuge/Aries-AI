@@ -21,6 +21,16 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
 import java.io.IOException
+import java.net.InetSocketAddress
+import com.sun.net.httpserver.HttpServer
+import com.ai.phoneagent.net.ChatRequestMessage
+import java.util.concurrent.CopyOnWriteArrayList
+import kotlinx.coroutines.delay
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -47,6 +57,7 @@ class ChatViewModelTest {
     private val card = StoredMessageRecord("AI", "打开时钟", false, structured = true, card = StoredTaskCard("打开时钟"))
     private val photo = AttachmentInfo("/tmp/preview", "图片.JPG", "application/octet-stream", 3)
     private val profile = ChatProfile(false, false, false, "", "", "")
+    private val profiles = MutableStateFlow(profile)
     private val original = ConversationBook(listOf(
         ConversationRecord(1, "时钟", listOf(prompt, card), 2),
         ConversationRecord(2, "另一个会话", listOf(prompt), 1),
@@ -60,7 +71,7 @@ class ChatViewModelTest {
         val app = mockk<Application>()
         every { app.getString(any<Int>()) } returns "我"
         every { archive.saveFailed } returns MutableStateFlow(false)
-        every { preferences.chatProfileFlow } returns flowOf(profile)
+        every { preferences.chatProfileFlow } returns profiles
         every { ui.thinkingExpandedByDefaultFlow } returns flowOf(false)
         every { ui.plainMessagesFlow } returns flowOf(false)
         every { runtime.task } returns task
@@ -228,5 +239,173 @@ class ChatViewModelTest {
         vm.delete(1)
         assertFalse(vm.generating)
         assertTrue(vm.book!!.rows.none { it.id == 1L })
+    }
+
+    private suspend fun idle() = withTimeout(10_000) { while (vm.generating) delay(10) }
+
+    /** A real parent HTTP session with a deterministic Android child boundary. */
+    private fun delegation(multi: Boolean = false, block: suspend (List<JsonObject>, StoredMessageRecord) -> Unit) = runBlocking {
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val requests = CopyOnWriteArrayList<JsonObject>()
+        server.createContext("/chat/completions") { exchange ->
+            exchange.use {
+                requests += Json.parseToJsonElement(it.requestBody.readBytes().decodeToString()).jsonObject
+                val sse = if (multi && requests.size == 1) """
+                    data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"time","type":"function","function":{"name":"get_time","arguments":"{}"}},{"index":1,"id":"call_12","type":"function","function":{"name":"run_automation","arguments":"{\"instruction\":\"打开时钟\",\"background\":false}"}},{"index":2,"id":"call_13","type":"function","function":{"name":"run_automation","arguments":"{\"instruction\":\"打开地图\",\"background\":true}"}}]},"finish_reason":"tool_calls"}]}
+                    data: [DONE]
+                """ else if (requests.size == 1) """
+                    data: {"choices":[{"delta":{"role":"assistant","content":"我来查看。","reasoning_content":"内部思考"}}]}
+                    data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_12","type":"function","function":{"name":"run_automation","arguments":"{\"instruction\":\"打开时"}}]}}]}
+                    data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"钟\",\"background\":false}"}}]},"finish_reason":"tool_calls"}]}
+                    data: [DONE]
+                """ else """
+                    data: {"choices":[{"delta":{"content":"这是主助手的回执。"}}]}
+                    data: [DONE]
+                """
+                val bytes = sse.trimIndent().plus("\n").toByteArray()
+                it.responseHeaders.set("Content-Type", "text/event-stream")
+                it.sendResponseHeaders(200, bytes.size.toLong())
+                it.responseBody.write(bytes)
+            }
+        }
+        server.start()
+        try {
+            val connection = ChatConnection(mockk(), null, "fixture-key", "http://127.0.0.1:${server.address.port}/", "sample")
+            coEvery { client.connect(profile, false) } returns connection
+            coEvery { client.history(any(), any(), false) } returns listOf(ChatRequestMessage("user", "打开时钟"))
+            vm.load(true)
+            vm.replaceDraft("打开时钟")
+            assertTrue(vm.generate())
+            idle()
+            val last = vm.book!!.active.messages.last()
+            assertEquals("打开时钟", last.card?.instruction)
+            assertEquals(false, last.automationBackground)
+            assertEquals(1, requests.size)
+            assertTrue(vm.bindRun(1, vm.book!!.active.messages.lastIndex, last, "run-12"))
+            block(requests, last)
+            idle()
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test fun terminalReceiptReturnsOnceToOriginalParentWithoutLogsOrNestedTools() = delegation { requests, _ ->
+        vm.select(2)
+        val result = TaskSnapshot("run-12", "打开时钟", 10, TaskStatus.SUBMITTED, steps = 2,
+            log = "私人记录", message = "请求已提交")
+        task.value = result.copy(goal = "不同任务")
+        task.value = result.copy(runId = "different")
+        task.value = result.copy(status = TaskStatus.RUNNING)
+        assertEquals(1, requests.size)
+        task.value = result
+        idle()
+        task.value = result.copy(sequence = 23)
+        idle()
+        assertEquals(2, requests.size)
+        val initial = requests.first()
+        val follow = requests.last()
+        assertEquals("auto", initial["tool_choice"]!!.jsonPrimitive.content)
+        assertEquals("run_automation", initial["tools"]!!.jsonArray.first().jsonObject["function"]!!.jsonObject["name"]!!.jsonPrimitive.content)
+        assertFalse("tools" in follow)
+        assertFalse("tool_choice" in follow)
+        val wire = follow["messages"]!!.jsonArray
+        assertEquals(3, wire.size)
+        val call = wire[1].jsonObject["tool_calls"]!!.jsonArray.single().jsonObject
+        val receipt = wire[2].jsonObject
+        assertEquals("tool", receipt["role"]!!.jsonPrimitive.content)
+        assertEquals("call_12", receipt["tool_call_id"]!!.jsonPrimitive.content)
+        assertEquals(call["id"], receipt["tool_call_id"])
+        for (privateValue in listOf("私人记录", "fixture-key", "内部思考", "reasoning_content")) {
+            assertFalse(follow.toString().contains(privateValue))
+        }
+        val content = Json.parseToJsonElement(receipt["content"]!!.jsonPrimitive.content).jsonObject
+        assertEquals("SUBMITTED", content["status"]!!.jsonPrimitive.content)
+        assertEquals("false", content["verified"]!!.jsonPrimitive.content)
+        assertEquals("请求已提交", content["summary"]!!.jsonPrimitive.content)
+        assertEquals(2L, vm.book!!.activeId)
+        assertEquals(original.rows[1], vm.book!!.active)
+        val messages = vm.book!!.rows.first().messages
+        assertEquals("这是主助手的回执。", messages.last().content)
+        assertEquals("SUBMITTED", messages[messages.lastIndex-1].card?.outcome)
+    }
+
+    @Test fun childLaunchFailureIsAReceiptAndCannotReopenTheCall() = delegation { requests, _ ->
+        vm.launchFailed("run-12")
+        idle()
+        vm.launchFailed("run-12")
+        assertEquals(2, requests.size)
+        assertTrue(requests.last().toString().contains("FAILED"))
+        assertEquals("这是主助手的回执。", vm.book!!.active.messages.last().content)
+    }
+
+    @Test fun replacementProfileNeverReceivesAnEarlierToolsOutput() = delegation { requests, _ ->
+        profiles.value = profile.copy(keyId = "different")
+        task.value = TaskSnapshot("run-12", "打开时钟", 10, TaskStatus.CANCELLED)
+        idle()
+        assertEquals(1, requests.size)
+        assertTrue(vm.book!!.active.messages.last().notice)
+        assertEquals("CANCELLED", vm.book!!.active.messages.first { it.runId == "run-12" }.card!!.outcome)
+    }
+
+    @Test fun deletedParentNeverSendsOrRestoresAChildResult() = delegation { requests, _ ->
+        vm.delete(1)
+        task.value = TaskSnapshot("run-12", "打开时钟", 10, TaskStatus.SUCCEEDED)
+        assertEquals(1, requests.size)
+        assertTrue(vm.book!!.rows.none { it.id == 1L })
+    }
+
+    @Test fun mixedTurnAwaitsEachChildOnceThenReturnsAllResultsInWireOrder() = delegation(true) { requests, _ ->
+        val first = TaskSnapshot("run-12", "打开时钟", 11, TaskStatus.SUCCEEDED)
+        task.value = first
+        val row = vm.book!!.active
+        val next = row.messages.last()
+        assertEquals("打开地图", next.card?.instruction)
+        assertEquals(true, next.automationBackground)
+        assertNull(next.runId)
+        assertEquals(1, requests.size)
+        assertTrue(vm.bindRun(1, row.messages.lastIndex, next, "run-13"))
+        task.value = first.copy(sequence = 20)
+        assertEquals(1, requests.size)
+        task.value = TaskSnapshot("run-13", "打开地图", 17, TaskStatus.FAILED)
+        idle()
+        assertEquals(2, requests.size)
+        val messages = requests.last().getValue("messages").jsonArray
+        assertEquals(5, messages.size)
+        assertEquals(listOf("time", "call_12", "call_13"), messages.drop(2).map {
+            it.jsonObject.getValue("tool_call_id").jsonPrimitive.content
+        })
+        assertTrue(messages[2].toString().contains("timezone"))
+        assertTrue(messages[3].toString().contains("SUCCEEDED"))
+        assertTrue(messages[4].toString().contains("FAILED"))
+    }
+
+    private fun unverifiedQueue(status: TaskStatus) = delegation(true) { requests, _ ->
+        task.value = TaskSnapshot("run-12", "打开时钟", 11, status)
+        idle()
+        assertEquals(2, requests.size)
+        val tools = requests.last().getValue("messages").jsonArray.drop(2)
+        assertEquals(listOf("time", "call_12", "call_13"), tools.map {
+            it.jsonObject.getValue("tool_call_id").jsonPrimitive.content
+        })
+        val results = tools.drop(1).map {
+            Json.parseToJsonElement(it.jsonObject.getValue("content").jsonPrimitive.content).jsonObject
+        }
+        assertEquals(status.name, results.first().getValue("status").jsonPrimitive.content)
+        assertEquals("INTERRUPTED", results.last().getValue("status").jsonPrimitive.content)
+        assertTrue(results.all { it.getValue("verified").jsonPrimitive.content == "false" })
+        assertFalse(vm.book!!.active.messages.any { it.card?.instruction == "打开地图" })
+        assertNull(vm.countdownCandidate)
+    }
+
+    @Test fun submittedIsNotProofToRunAnotherDeviceAction() = unverifiedQueue(TaskStatus.SUBMITTED)
+
+    @Test fun modelReportIsNotProofToRunAnotherDeviceAction() = unverifiedQueue(TaskStatus.MODEL_REPORTED_COMPLETE)
+
+    @Test fun cancellationAbortsRemainingDeviceQueueButClosesEveryToolId() = delegation(true) { requests, _ ->
+        task.value = TaskSnapshot("run-12", "打开时钟", 11, TaskStatus.CANCELLED)
+        idle()
+        assertEquals(2, requests.size)
+        assertTrue(requests.last().toString().contains("INTERRUPTED"))
+        assertFalse(vm.book!!.active.messages.any { it.card?.instruction == "打开地图" })
     }
 }

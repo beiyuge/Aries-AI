@@ -13,7 +13,7 @@ import com.ai.phoneagent.core.designsystem.theme.AriesMaterialTheme
 import com.ai.phoneagent.data.preferences.AppPreferencesRepository
 import com.ai.phoneagent.data.security.AndroidKeyStoreSecretStore
 import com.ai.phoneagent.net.resolvedModel
-import com.ai.phoneagent.ui.settings.SettingsFlutterFragment
+import com.ai.phoneagent.home.HomeFlutterFragment
 import com.ai.phoneagent.ui.settings.SettingsRoute
 import com.ai.phoneagent.viewmodel.SettingsViewModel
 import java.io.File
@@ -37,8 +37,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.koin.core.context.GlobalContext
 
-/** Uses an isolated vault and a loopback directory. Never reads the user's
- * credentials, contacts a public service or issues a completion. */
+/** An isolated vault, a loopback directory, and a local connection probe.
+ * Never reads a real credential or contacts a public service. */
 @RunWith(AndroidJUnit4::class)
 class ProviderDeviceTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
@@ -51,6 +51,7 @@ class ProviderDeviceTest {
         val prefs = AppPreferencesRepository(context, AndroidKeyStoreSecretStore(), data("style"), data("keys"), data("old"))
         val server = ServerSocket(0, 4, InetAddress.getByName("127.0.0.1"))
         val calls = CopyOnWriteArrayList<String>()
+        val tests = CopyOnWriteArrayList<String>()
         scope.launch {
             while (isActive) {
                 val socket = try { server.accept() } catch (_: java.io.IOException) { break }
@@ -59,14 +60,30 @@ class ProviderDeviceTest {
                     val input = it.getInputStream().bufferedReader()
                     val line = input.readLine()
                     val headers = generateSequence { input.readLine()?.takeIf(String::isNotBlank) }.toList()
+                    val probe = line == "POST /v1/chat/completions HTTP/1.1"
                     val name = when {
-                        line != "GET /v1/models HTTP/1.1" -> "invalid-method"
+                        !probe && line != "GET /v1/models HTTP/1.1" -> "invalid-method"
                         headers.any { value -> value.endsWith("Bearer example-first") } -> "chat-a"
                         headers.any { value -> value.endsWith("Bearer example-second") } -> "chat-b"
                         else -> "invalid-key"
                     }
-                    calls.add(name)
-                    val body = """{"data":[{"id":"$name"},{"id":"common"},{"id":"common"}]}"""
+                    val body = if (probe) {
+                        val size = headers.first { h -> h.startsWith("Content-Length:", true) }
+                            .substringAfter(':').trim().toInt()
+                        val request = CharArray(size)
+                        var offset = 0
+                        while (offset < size) {
+                            val read = input.read(request, offset, size - offset)
+                            require(read > 0)
+                            offset += read
+                        }
+                        val model = org.json.JSONObject(String(request)).getString("model")
+                        tests.add("$name/$model")
+                        """{"choices":[{"message":{"role":"assistant","content":"OK"}}]}"""
+                    } else {
+                        calls.add(name)
+                        """{"data":[{"id":"$name"},{"id":"common"},{"id":"common"}]}"""
+                    }
                     val response = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${body.length}\r\nConnection: close\r\n\r\n$body"
                     it.getOutputStream().apply { write(response.toByteArray()); flush() }
                 }
@@ -84,16 +101,16 @@ class ProviderDeviceTest {
                         AriesMaterialTheme { SettingsRoute(rememberNavController(), settings, embedded = true) }
                     }
                 }
-                fun FragmentActivity.host() = supportFragmentManager.fragments.filterIsInstance<SettingsFlutterFragment>().singleOrNull()
+                fun FragmentActivity.host() = supportFragmentManager.fragments.filterIsInstance<HomeFlutterFragment>().singleOrNull()
                 suspend fun painted(predicate: (SettingsFrame) -> Boolean): SettingsFrame = withTimeout(240_000) {
                     val frame = CompletableDeferred<SettingsFrame>()
                     while (!frame.isCompleted) {
                         delay(150)
-                        scene.onActivity { it.host()?.rendered?.takeIf(predicate)?.let(frame::complete) }
+                        scene.onActivity { it.host()?.rendered?.settings?.takeIf { it.loading == null }?.takeIf(predicate)?.let(frame::complete) }
                     }
                     frame.await()
                 }
-                suspend fun send(action: SettingsFlutterFragment.((Result<Boolean>) -> Unit) -> Unit): Boolean {
+                suspend fun send(action: HomeFlutterFragment.((Result<Boolean>) -> Unit) -> Unit): Boolean {
                     val done = CompletableDeferred<Boolean>()
                     scene.onActivity { checkNotNull(it.host()).action { answer -> done.complete(answer.getOrThrow()) } }
                     return withTimeout(45_000) { done.await() }
@@ -116,8 +133,22 @@ class ProviderDeviceTest {
                 assertFalse(command(picker, SettingsCommand.SELECT_MODEL, "chat-b"))
                 assertTrue(command(picker, SettingsCommand.SELECT_MODEL, "common"))
                 val selected = painted { it.model == "common" && it.connection?.models == null }
-                assertTrue(send { saveKey(selected.revision, null, "工作", "example-second", it) })
+                assertTrue(command(selected, SettingsCommand.VERIFY_CONNECTION))
+                val test = painted { it.connection?.testing == true && it.connection.models != null }
+                assertEquals(listOf("common", "chat-a"), test.connection!!.models)
+                assertTrue(tests.isEmpty())
+                assertFalse(command(test, SettingsCommand.SELECT_MODEL, "chat-a"))
+                assertFalse(command(test, SettingsCommand.VERIFY_CONNECTION, "chat-b"))
+                capture("test-model")
+                assertTrue(command(test, SettingsCommand.VERIFY_CONNECTION, "chat-a"))
+                val tested = painted { it.connection?.testModel == "chat-a" && it.connection.testPassed == true }
+                assertEquals("common", tested.model)
+                assertFalse(tested.positive)
+                assertEquals("common", prefs.chatProfileFlow.first().resolvedModel())
+                assertEquals(listOf("chat-a/chat-a"), tests.toList())
+                assertTrue(send { saveKey(tested.revision, null, "工作", "example-second", it) })
                 val two = painted { it.connection?.keys?.size == 2 && it.connection.modelCount == 2L }
+                assertNull(two.connection!!.testModel)
                 capture("provider-keys")
                 assertTrue(command(two, SettingsCommand.SHOW_MODELS))
                 val secondList = painted { it.connection?.models?.firstOrNull() == "chat-b" }

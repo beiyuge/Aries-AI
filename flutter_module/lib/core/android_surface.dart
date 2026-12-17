@@ -13,6 +13,7 @@ abstract class AndroidSurface<W extends StatefulWidget, F extends Object>
   int _connection = 0;
   bool _attaching = false;
   int? _scheduled;
+  final _updates = ValueNotifier<int>(0);
 
   void listen(bool enabled);
   Future<F> attach();
@@ -35,6 +36,7 @@ abstract class AndroidSurface<W extends StatefulWidget, F extends Object>
   @override
   void dispose() {
     listen(false);
+    _updates.dispose();
     super.dispose();
   }
 
@@ -54,17 +56,23 @@ abstract class AndroidSurface<W extends StatefulWidget, F extends Object>
 
   void _disconnect() {
     FocusManager.instance.primaryFocus?.unfocus();
-    setState(() => _offline = true);
+    _offline = true;
+    _updates.value++;
   }
 
   void changed(F next) {
     if (!mounted || frame != null && !accepts(frame!, next)) return;
+    if (!_offline && next == frame) return;
+    final previous = palette;
     beforeChange(next);
-    setState(() {
-      _connection++;
-      frame = next;
-      _offline = false;
-    });
+    _connection++;
+    frame = next;
+    _offline = false;
+    if (previous != palette) {
+      setState(() {});
+    } else {
+      _updates.value++;
+    }
     reportLayout(next);
   }
 
@@ -113,13 +121,12 @@ abstract class AndroidSurface<W extends StatefulWidget, F extends Object>
     }
   }
 
-  @override
-  Widget build(BuildContext context) {
+  Widget _body() {
     final current = frame;
     final ready = current != null && palette != null;
     // Do not dispose the editable subtree on a transient bridge failure.
     // The draft, pending answer and scroll position belong to this session.
-    final body = Stack(
+    return Stack(
       fit: StackFit.expand,
       children: [
         if (ready)
@@ -141,6 +148,14 @@ abstract class AndroidSurface<W extends StatefulWidget, F extends Object>
         else if (!ready && !transparent)
           const Center(child: CircularProgressIndicator()),
       ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final body = ValueListenableBuilder<int>(
+      valueListenable: _updates,
+      builder: (_, _, _) => _body(),
     );
     return MaterialApp(
       scaffoldMessengerKey: messenger,

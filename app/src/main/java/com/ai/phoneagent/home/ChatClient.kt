@@ -3,7 +3,10 @@ package com.ai.phoneagent.home
 import android.content.Context
 import com.ai.phoneagent.R
 import com.ai.phoneagent.core.automation.ReasoningEffort
-import com.ai.phoneagent.core.prompt.MainChatPromptRepository
+import com.ai.phoneagent.automation.ChatStep
+import com.ai.phoneagent.automation.NativeAgent
+import com.ai.phoneagent.automation.StreamEnd
+import kotlinx.serialization.json.JsonArray
 import com.ai.phoneagent.data.local.StoredMessageRecord
 import com.ai.phoneagent.data.model.ChatContent
 import com.ai.phoneagent.data.preferences.AppPreferencesRepository
@@ -12,6 +15,8 @@ import com.ai.phoneagent.net.remoteEndpoint
 import com.ai.phoneagent.net.AutoGlmClient
 import com.ai.phoneagent.net.resolvedModel
 import com.ai.phoneagent.net.ChatRequestMessage
+import com.ai.phoneagent.net.ConversationTools
+import com.ai.phoneagent.automation.ToolRequest
 import com.ai.phoneagent.net.LocalMnnInferenceEngine
 import com.ai.phoneagent.net.ModelScopeModelDownloader
 import kotlinx.coroutines.Dispatchers
@@ -36,21 +41,36 @@ internal class ChatConnection(
 ) {
     @Volatile private var active: Call? = null
 
+    val tools = ConversationTools(endpoint, key)
+
     fun stop() { active?.cancel() }
+
+    suspend fun read(call: ToolRequest, stopped: () -> Boolean) = try {
+        tools.read(call) {
+            active = it
+            if (stopped()) it.cancel()
+        }
+    } finally {
+        active = null
+    }
 
     suspend fun stream(
         history: List<ChatRequestMessage>,
         retry: Boolean,
         reasoning: (String) -> Unit,
         content: (String) -> Unit,
+        receipt: JsonArray?,
+        step: ChatStep,
         stopped: () -> Boolean,
     ) = if (local != null) {
-        local.sendChatStreamResult(context, history, reasoning, content, stopped)
+        check(receipt == null)
+        local.sendChatStreamResult(context, history, reasoning, content, stopped).map { StreamEnd(true) }
     } else {
         AutoGlmClient.sendChatStreamResult(
             apiKey = key, baseUrl = endpoint, model = model, messages = history,
             temperature = if (retry) 0.7f else null, onReasoningDelta = reasoning,
-            onContentDelta = content, shouldStop = stopped, effort = effort,
+            onContentDelta = content, shouldStop = stopped, effort = effort, receipt = receipt,
+            step = step, web = step.allowTools && tools.webEnabled(), shizuku = step.allowTools && tools.systemReady(),
             onActiveCall = { call ->
                 active = call
                 // Stop may race the registration of an in-flight call.
@@ -112,7 +132,7 @@ internal class ChatClient(
     suspend fun history(messages: List<StoredMessageRecord>, plan: ContextPlan, retry: Boolean) =
         withContext(Dispatchers.IO) {
             buildList {
-                add(ChatRequestMessage(role = "system", content = MainChatPromptRepository.getMainChatSystemPrompt(context)))
+                add(ChatRequestMessage(role = "system", content = NativeAgent.chatPrompt()))
                 if (retry) add(ChatRequestMessage(role = "system", content = "保留原问题语义，尝试以另一种方式回答。"))
                 for (index in plan.indexes) {
                     val message = messages[index]

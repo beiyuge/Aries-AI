@@ -34,8 +34,8 @@ internal class HomeVoice(private val activity: AppCompatActivity, private val ro
     private var punctuation: Job? = null
     private var earlyFinal: String? = null
     private var origin: Origin? = null
-    private data class Origin(val row: Long, val draft: String, val version: Long, val agent: Boolean)
-    private fun current() = chat.book?.let { Origin(it.activeId, chat.draft, chat.draftVersion, chat.agent) }
+    private data class Origin(val row: Long, val draft: String, val version: Long)
+    private fun current() = chat.book?.let { Origin(it.activeId, chat.draft, chat.draftVersion) }
     val phase get() = session.phase
     var amplitude by mutableDoubleStateOf(0.0)
         private set
@@ -139,7 +139,7 @@ internal class HomeVoice(private val activity: AppCompatActivity, private val ro
         val profile = chat.profile.value
         punctuation = activity.lifecycleScope.launch {
             val spoken = if (raw.length < 10 || raw.any { it in "，。！？；：,.!?;:" } ||
-                AlarmRequest.parse(raw) != null || profile == null || saved.agent) raw
+                AlarmRequest.parse(raw) != null || profile == null) raw
             else withTimeoutOrNull(5_000) {
                 try {
                     chat.client.connect(profile, false).punctuate(raw)

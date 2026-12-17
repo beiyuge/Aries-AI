@@ -61,7 +61,7 @@ class AutomationViewModel(
         const val EXTRA_KEEP_MAIN_ON_TOP = "keep_main_on_top"
         const val EXTRA_AUTOMATION_DISPATCH_TOKEN = "automation_dispatch_token"
 
-        fun extractLaunchArgsFromIntent(intent: Intent?): LaunchArgs? {
+        internal fun extractLaunchArgsFromIntent(intent: Intent?): LaunchArgs? {
             intent ?: return null
             val task = intent.getStringExtra(EXTRA_AUTOMATION_TASK)
             val forceTop = intent.getBooleanExtra(EXTRA_FORCE_TOP_ON_ENTRY, false)
@@ -79,13 +79,14 @@ class AutomationViewModel(
 
     data class HomeDraft(val conversationId: Long, val version: Long)
 
-    data class LaunchArgs(
+    internal data class LaunchArgs(
         val forceTopOnEntry: Boolean = false,
         val automationTask: String? = null,
         val automationAutoStart: Boolean = false,
         val runId: String? = null,
         val background: Boolean? = null,
         val draft: HomeDraft? = null,
+        val expectedProfile: com.ai.phoneagent.data.preferences.ChatProfile? = null,
     )
 
     private val appContext: Context = application.applicationContext
@@ -110,7 +111,7 @@ class AutomationViewModel(
         hostActivityRef = activity?.let { WeakReference(it) }
     }
 
-    fun consumeLaunchArgs(args: LaunchArgs) {
+    internal fun consumeLaunchArgs(args: LaunchArgs) {
         if (args.forceTopOnEntry && args.automationTask.isNullOrBlank()) {
             viewModelScope.launch {
                 runtime.restoredTask()?.let { events.send(LaunchEvent.Task(it.runId)) }
@@ -153,6 +154,7 @@ class AutomationViewModel(
                 // Resolve the provider off the main thread and freeze the settings for this run.
                 val spec = withContext(Dispatchers.IO) {
                     val profile = appPrefsRepository.chatProfileFlow.first()
+                    if (args.expectedProfile != null && args.expectedProfile != profile) return@withContext null
                     val key = appPrefsRepository.providers.credential(profile) ?: return@withContext null
                     val model = profile.resolvedModel(automation = true)
                     RunSpec(runId, goal, plan.config, level, key, profile.remoteEndpoint(), model, profile.local,
@@ -173,7 +175,7 @@ class AutomationViewModel(
                 }
                 runtime.start(spec)
                 args.draft?.let { events.send(LaunchEvent.DraftAccepted(it, initial)) }
-                events.send(LaunchEvent.Task(runId))
+                if (args.runId == null) events.send(LaunchEvent.Task(runId))
             }
         }
     }

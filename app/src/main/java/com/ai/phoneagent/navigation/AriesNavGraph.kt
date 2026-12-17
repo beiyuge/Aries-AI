@@ -1,6 +1,12 @@
 package com.ai.phoneagent.navigation
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -47,6 +53,10 @@ fun AriesNavGraph(
     NavHost(
         navController = navController,
         startDestination = Routes.Home.route,
+        enterTransition = { fadeIn(tween(250, 40)) + slideInHorizontally(tween(360, easing = FastOutSlowInEasing)) { it / 12 } },
+        exitTransition = { fadeOut(tween(180)) + slideOutHorizontally(tween(300, easing = FastOutSlowInEasing)) { -it / 16 } },
+        popEnterTransition = { fadeIn(tween(220, 30)) + slideInHorizontally(tween(300, easing = FastOutSlowInEasing)) { -it / 16 } },
+        popExitTransition = { fadeOut(tween(160)) + slideOutHorizontally(tween(260, easing = FastOutSlowInEasing)) { it / 12 } },
     ) {
         composable(Routes.Home.route) { homeContent() }
         composable(Routes.Settings.route) { SettingsRoute(navController = navController) }

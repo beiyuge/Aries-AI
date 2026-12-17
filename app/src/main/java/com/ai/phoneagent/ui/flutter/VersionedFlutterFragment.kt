@@ -1,5 +1,6 @@
 package com.ai.phoneagent.ui.flutter
 
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -28,6 +29,8 @@ abstract class VersionedFlutterFragment<F : Any, A : Any>(
         private set
     internal var rendered by mutableStateOf<F?>(null)
         private set
+
+    internal val ready by derivedStateOf { rendered != null }
 
     protected abstract fun connect(messenger: BinaryMessenger, enabled: Boolean)
     protected abstract fun publish(frame: F)

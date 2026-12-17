@@ -1,7 +1,7 @@
 /// Simplified Chinese home resources.
 abstract final class HomeCopy {
-  static const title = '把任务交给 Aries';
-  static const description = '告诉我你想做什么，我来帮你操作手机。';
+  static const title = '今天想做什么？';
+  static const description = '可以问我问题，也可以直接让我操作手机。';
   static const tryThese = '试着说';
   static const suggestions = [
     '打开大众点评搜附近好吃的餐馆',
@@ -37,11 +37,7 @@ abstract final class HomeCopy {
   static const send = '发送';
   static const stop = '停止生成';
   static const model = '选择模型';
-  static const agent = '任务';
-  static const chat = '聊天';
-  static const mode = '切换聊天或自动化任务';
-  static const input = '输入消息';
-  static const task = '描述要执行的任务';
+  static const input = '发消息或描述要做的事';
   static const effort = '思考';
   static const generated = '内容由 AI 生成';
   static const microphone = '语音输入';

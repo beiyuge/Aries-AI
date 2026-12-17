@@ -139,15 +139,19 @@ class AndroidTaskHostDeviceTest {
             for ((index, message) in messages.withIndex()) {
                 when (message.string("role")) {
                     "assistant" -> {
-                        val call = message.getValue("tool_calls").jsonArray.single().jsonObject
-                        assertEquals("function", call.string("type"))
-                        assertTrue(call.getValue("function").jsonObject.string("name") in tools)
-                        assertTrue(ids.add(call.string("id")))
-                        val next = messages[index + 1]
-                        assertEquals("tool", next.string("role"))
-                        assertEquals(call.string("id"), next.string("tool_call_id"))
+                        val calls = message.getValue("tool_calls").jsonArray
+                        assertTrue(calls.isNotEmpty())
+                        for ((offset, raw) in calls.withIndex()) {
+                            val call = raw.jsonObject
+                            assertEquals("function", call.string("type"))
+                            assertTrue(call.getValue("function").jsonObject.string("name") in tools)
+                            assertTrue(ids.add(call.string("id")))
+                            val next = messages[index + 1 + offset]
+                            assertEquals("tool", next.string("role"))
+                            assertEquals(call.string("id"), next.string("tool_call_id"))
+                        }
                     }
-                    "tool" -> assertEquals("assistant", messages[index - 1].string("role"))
+                    "tool" -> assertTrue(message.string("tool_call_id") in ids)
                 }
             }
         }
@@ -623,12 +627,40 @@ class AndroidTaskHostDeviceTest {
                     } else {
                         call("tap", """{"id":1}""", id = "call-1")
                     }
-                    else -> error("invalid protocol must not be retried")
+                    3 -> {
+                        assertTrue(messages[1].string("content").contains("retry_tools"))
+                        finish()
+                    }
+                    else -> error("unexpected retry")
                 }
             }
-            assertEquals(TaskStatus.FAILED, result.status)
+            assertEquals(TaskStatus.MODEL_REPORTED_COMPLETE, result.status)
             assertTrue(device.actions.isEmpty())
         }
+    }
+
+    @Test fun missingAndMixedCallsRetryThenTwoReadsShareOneObservation(): Unit = runBlocking {
+        val device = Device()
+        val result = task(device) {
+            when (number) {
+                1 -> buildJsonObject { put("tool_calls", JsonArray(emptyList())) }
+                2, 3 -> {
+                    assertTrue(messages[1].string("content").contains("retry_tools"))
+                    val read = call("read_screen", id = "screen").getValue("tool_calls").jsonArray.single()
+                    val other = if (number == 2) tap() else call("find_element", """{"query":"详情"}""")
+                    buildJsonObject { put("tool_calls", JsonArray(listOf(read, other.getValue("tool_calls").jsonArray.single()))) }
+                }
+                4 -> {
+                    assertEquals("screen", messages[messages.lastIndex - 1].string("tool_call_id"))
+                    receipt("matches")
+                    finish()
+                }
+                else -> error("unexpected request")
+            }
+        }
+        assertEquals(TaskStatus.MODEL_REPORTED_COMPLETE, result.status)
+        assertTrue(device.actions.isEmpty())
+        assertEquals(2, device.observations.size)
     }
 
     @Test fun repeatedInvalidToolArgumentsStopWithoutPhysicalInputOrTimeout(): Unit = runBlocking {
@@ -660,9 +692,14 @@ class AndroidTaskHostDeviceTest {
         for ((effort, expected) in mapOf(
             ReasoningEffort.DEFAULT to 45_000L,
             ReasoningEffort.NONE to 45_000L,
+            ReasoningEffort.MINIMAL to 45_000L,
             ReasoningEffort.LOW to 60_000L,
             ReasoningEffort.MEDIUM to 90_000L,
             ReasoningEffort.HIGH to 150_000L,
+            // The separate 180s idle budget remains an upper bound.
+            ReasoningEffort.XHIGH to 180_000L,
+            ReasoningEffort.MAX to 180_000L,
+            ReasoningEffort.ULTRA to 180_000L,
         )) {
             val config = spec(background = null, effort = effort).configJson()
             assertEquals(effort.wire, config.string("reasoningEffort"))
@@ -790,8 +827,16 @@ class AndroidTaskHostDeviceTest {
     }
 
     @Test fun chatAndDirectEntryAgreeOnBackgroundAndLaunchResolvesNameOrPackage(): Unit = runBlocking {
-        val handoff = checkNotNull(com.ai.phoneagent.home.ChatProtocol.answer("""好的。
-[[AUTO_EXECUTE:{"instruction":"打开地图","background":true}]]""".trim()).handoff)
+        val chunks = listOf(
+            """data: {"choices":[{"delta":{"tool_calls":[{"index":0,"type":"function","id":"c1","function":{"name":"run_automation","arguments":"{\"instruction\":\"打开地图\",\"background\":true}"}}]}}]}""",
+            "data: [DONE]",
+        ).iterator()
+        val port = object : ChatPort {
+            override fun line() = if (chunks.hasNext()) chunks.next() else null
+            override fun delta(reasoning: String, content: String) = error("tools are not display content")
+        }
+        val end = kotlinx.serialization.json.Json.decodeFromString<StreamEnd>(checkNotNull(NativeAgent.readStream(port, """{"web":true,"shizuku":false}""", "{}")))
+        val handoff = checkNotNull(end.calls.single().handoff)
         assertEquals("打开地图", handoff.instruction)
         assertEquals(true, handoff.background)
         assertEquals(null, com.ai.phoneagent.home.ChatProtocol.answer("""[[AUTO_EXECUTE:{"instruction":"打开地图","background":"false"}]]""".trim()).handoff)

@@ -3,9 +3,6 @@
     <string name="chat_server_busy">当前服务器访问量过高，请稍后再试</string>
     <string name="retry">重试</string>
     <string name="automation_terminate_requested">已请求终止任务</string>
-    <string name="automation_scene_need_confirm">需求待确认</string>
-    <string name="automation_scene_confirmed">需求已确认</string>
-    <string name="automation_scene_rejected">需求已拒绝</string>
     <string name="automation_scene_running">执行中</string>
     <string name="automation_scene_collapse">收起自动化面板</string>
     <string name="automation_scene_expand">展开自动化面板</string>
@@ -20,7 +17,6 @@
     <string name="automation_pause">暂停</string>
     <string name="automation_resume">继续</string>
     <string name="automation_stop">停止</string>
-    <string name="automation_scene_stop_requested">终止请求中</string>
     <string name="automation_shizuku_permission_requested">已发起 Shizuku 授权请求，请在弹窗中确认</string>
     <string name="automation_shizuku_authorize_success">已通过 Shizuku 自动开启无障碍</string>
     <string name="automation_shizuku_authorize_failed">Shizuku 自动开启无障碍失败，请手动开启</string>

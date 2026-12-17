@@ -468,6 +468,24 @@ fn a_row_and_its_indented_children_do_not_count_as_movement() {
 }
 
 #[test]
+fn a_standalone_swipe_can_recover_from_an_unavailable_tool_before_input() {
+    for invalid in [
+        call("drag_list", json!({})),
+        call("swipe", json!({"direction":"sideways"})),
+    ] {
+        let mut a = start("上滑一下");
+        messages(a.advance(frame("a", vec![list("left", 1, true)])));
+        let cue = messages(a.advance(invalid));
+        assert!(cue.contains("retry_tools") && !cue.contains("drag_list"));
+        assert_eq!(a.steps, 0);
+        plan(a.advance(call("scroll", json!({"list":1,"direction":"down"}))));
+        assert_eq!(a.advance(sent()), Effect::Observe { image: false });
+        succeeded(settled(&mut a, frame("b", vec![list("left", 6, true)])));
+        assert_eq!(a.steps, 1);
+    }
+}
+
+#[test]
 fn one_swipe_cannot_finish_before_input_or_from_a_different_direction() {
     for raw in [
         call("finish", json!({"message": "ok"})),

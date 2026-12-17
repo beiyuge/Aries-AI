@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
+import '../../design_system/motion.dart';
 import '../../design_system/expressive.dart';
 import 'package:flutter/services.dart';
 import '../../core/task_api.g.dart';
@@ -16,10 +18,14 @@ class ComposerPage extends StatefulWidget {
     required this.frame,
     required this.send,
     required this.host,
+    required this.live,
+    required this.amplitude,
   });
   final HomeFrame frame;
   final HomeSend send;
   final HomeHost host;
+  final ValueListenable<LiveReply?> live;
+  final ValueListenable<double> amplitude;
 
   @override
   State<ComposerPage> createState() => _ComposerPageState();
@@ -81,7 +87,7 @@ class _ComposerPageState extends State<ComposerPage> {
     final send = command == HomeCommand.send;
     final origin = widget.frame;
     final version = model.version;
-    focus.unfocus();
+    if (command != HomeCommand.reasoning) focus.unfocus();
     HapticFeedback.selectionClick();
     setState(() {
       options = false;
@@ -105,7 +111,7 @@ class _ComposerPageState extends State<ComposerPage> {
   }
 
   void toggleOptions() {
-    focus.unfocus();
+    HapticFeedback.selectionClick();
     setState(() => options = !options);
   }
 
@@ -149,17 +155,20 @@ class _ComposerPageState extends State<ComposerPage> {
                     if (model.picking) widget.send(HomeCommand.attach);
                   },
                   decoration: InputDecoration(
-                    hintText: model.agent ? HomeCopy.task : HomeCopy.input,
+                    hintText: HomeCopy.input,
                     hintMaxLines: 1,
                     border: InputBorder.none,
                     isDense: true,
                     contentPadding: EdgeInsets.symmetric(vertical: p.gap),
                   ),
                 )
-              : VoiceButton(
-                  phase: model.voice,
-                  amplitude: model.amplitude,
-                  send: widget.send,
+              : ValueListenableBuilder<double>(
+                  valueListenable: widget.amplitude,
+                  builder: (_, level, _) => VoiceButton(
+                    phase: model.voice,
+                    amplitude: level,
+                    send: widget.send,
+                  ),
                 ),
         ),
         if (!recording &&
@@ -243,20 +252,27 @@ class _ComposerPageState extends State<ComposerPage> {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  if (model.picking)
-                    AttachmentSources(
-                      onPick: submitting ? null : (source) => act(source),
-                    )
-                  else
-                    ComposerToolbar(
-                      model: model,
-                      gap: p.gap,
-                      options: options,
-                      act: idle && !submitting && !model.generating
-                          ? act
-                          : null,
-                      toggle: editable && !submitting ? toggleOptions : null,
-                    ),
+                  MotionSwap(
+                    child: model.picking
+                        ? AttachmentSources(
+                            onPick: submitting ? null : (source) => act(source),
+                          )
+                        : ComposerToolbar(
+                            model: model,
+                            gap: p.gap,
+                            options: options,
+                            act: idle && !submitting && !model.generating
+                                ? act
+                                : null,
+                            toggle: editable && !submitting
+                                ? toggleOptions
+                                : null,
+                            choose: editable && !submitting
+                                ? (key) =>
+                                      act(HomeCommand.reasoning, value: key)
+                                : null,
+                          ),
+                  ),
                   if (model.files.isNotEmpty)
                     AttachmentStrip(
                       files: model.files,
@@ -272,14 +288,6 @@ class _ComposerPageState extends State<ComposerPage> {
                   if (model.importing)
                     const LinearProgressIndicator(
                       semanticsLabel: HomeCopy.importing,
-                    ),
-                  if (options)
-                    ReasoningPanel(
-                      gap: p.gap,
-                      value: model.reasoning,
-                      choose: submitting
-                          ? null
-                          : (key) => act(HomeCommand.reasoning, value: key),
                     ),
                   input(context),
                 ],
@@ -318,6 +326,7 @@ class _ComposerPageState extends State<ComposerPage> {
               key: ValueKey(widget.frame.activeId),
               host: widget.host,
               frame: transcript,
+              live: widget.live,
               conversationId: widget.frame.activeId,
               palette: p,
               save: (extension, bytes) =>
@@ -329,7 +338,9 @@ class _ComposerPageState extends State<ComposerPage> {
           ),
         ConstrainedBox(
           constraints: BoxConstraints(maxHeight: box.maxHeight),
-          child: SingleChildScrollView(reverse: true, child: panel(context)),
+          child: RepaintBoundary(
+            child: SingleChildScrollView(reverse: true, child: panel(context)),
+          ),
         ),
       ],
     ),

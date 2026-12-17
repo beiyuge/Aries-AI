@@ -23,7 +23,6 @@ HomeFrame composer({
   bool importing = false,
   List<FilePreview>? files,
   bool dark = false,
-  bool agent = false,
   String effort = 'default',
   VoicePhase voice = VoicePhase.keyboard,
 }) => HomeFrame(
@@ -36,7 +35,6 @@ HomeFrame composer({
     draft: draft,
     version: version,
     model: model,
-    agent: agent,
     files:
         files ??
         [
@@ -309,14 +307,15 @@ void main() {
     },
   );
   testWidgets(
-    'model, task switch, attachments and attachment-only sends remain typed',
+    'one composer for model, attachments and attachment-only sends remain typed',
     (t) async {
       final host = FakeHome(composer(empty: false));
       await show(t, host);
       await tap(t, find.byTooltip(HomeCopy.send));
       expect(host.events, isEmpty);
       await tap(t, find.text('Aries'));
-      await tap(t, find.text(HomeCopy.chat));
+      expect(find.text('聊天'), findsNothing);
+      expect(find.text('任务'), findsNothing);
       await tap(t, find.byTooltip(HomeCopy.attach));
       await update(
         t,
@@ -327,7 +326,6 @@ void main() {
       await tap(t, find.byTooltip(HomeCopy.newChat));
       expect(host.events, [
         (1, HomeCommand.model, 0, ''),
-        (1, HomeCommand.agent, 0, 'true'),
         (1, HomeCommand.attach, 0, ''),
         (2, HomeCommand.send, 0, ''),
         (2, HomeCommand.newChat, 0, ''),
@@ -414,12 +412,14 @@ void main() {
       expect(t.getSize(controls).height, greaterThan(height));
       await t.enterText(field, '');
       await tap(t, find.byTooltip(AutomationCopy.reasoning));
-      expect(t.getSize(controls).height, greaterThan(height));
+      expect(find.byKey(const ValueKey('effort-selector')), findsOneWidget);
       expect(
-        t.widget<ChoiceChip>(find.widgetWithText(ChoiceChip, '默认')).selected,
+        t
+            .widget<ChoiceChip>(find.widgetWithText(ChoiceChip, 'medium'))
+            .selected,
         isTrue,
       );
-      await tap(t, find.text('高'));
+      await tap(t, find.text('high'));
       expect(host.events.last.$2, HomeCommand.reasoning);
       expect(host.events.last.$4, 'high');
       await update(
@@ -430,7 +430,7 @@ void main() {
       expect(t.getSize(controls).height, height);
       await tap(t, find.byTooltip(AutomationCopy.reasoning));
       expect(
-        t.widget<ChoiceChip>(find.widgetWithText(ChoiceChip, '高')).selected,
+        t.widget<ChoiceChip>(find.widgetWithText(ChoiceChip, 'high')).selected,
         isTrue,
       );
       await update(
@@ -451,7 +451,7 @@ void main() {
     },
   );
   testWidgets(
-    'narrow device and large text do not push the send or mode controls offscreen',
+    'narrow device and large text do not push the send or reasoning controls offscreen',
     (t) async {
       final host = FakeHome(
         composer(
@@ -459,7 +459,6 @@ void main() {
           empty: false,
           dark: true,
           draft: '检测',
-          agent: true,
           effort: 'medium',
         ),
       );
@@ -472,23 +471,22 @@ void main() {
       );
     },
   );
-  testWidgets('extra large text keeps model, task, and reasoning usable', (
-    t,
-  ) async {
+  testWidgets('extra large text keeps model and reasoning usable', (t) async {
     final host = FakeHome(
-      composer(
-        empty: false,
-        model: 'glm-4.6v-flash',
-        effort: 'default',
-        agent: true,
-      ),
+      composer(empty: false, model: 'glm-4.6v-flash', effort: 'default'),
     );
     await show(t, host, width: 320, height: 460, scale: 2.0);
     expect(t.takeException(), isNull);
     expect(find.text('glm-4.6v-flash').hitTestable(), findsOneWidget);
-    expect(find.text(HomeCopy.agent).hitTestable(), findsOneWidget);
     await tap(t, find.byTooltip(AutomationCopy.reasoning));
-    expect(find.byType(ChoiceChip), findsNWidgets(5));
+    expect(find.byType(ChoiceChip), findsNWidgets(7));
+    await t.drag(
+      find.byKey(const ValueKey('effort-medium')),
+      const Offset(-1200, 0),
+    );
+    await t.pumpAndSettle();
+    await tap(t, find.byKey(const ValueKey('effort-ultra')));
+    expect(host.events.last.$4, 'ultra');
     expect(t.takeException(), isNull);
   });
   testWidgets('large text history supports search and delete confirmation', (
@@ -669,4 +667,104 @@ void main() {
     expect(t.widget<TextField>(field).controller!.text, '新草稿');
     expect(host.events.single.$2, HomeCommand.input);
   });
+
+  testWidgets(
+    'history IME preserves search and row anchors on open and close',
+    (t) async {
+      final data = history()..topInset = 92;
+      data.history = List.generate(
+        24,
+        (i) => HistoryPreview(
+          id: i,
+          title: '历史 $i',
+          preview: '正文 $i',
+          updatedAt: i,
+        ),
+      );
+      final host = FakeHome(data);
+      await show(t, host, height: 800);
+      final search = find.byType(TextField);
+      final top = t.getTopLeft(search);
+      await t.drag(find.byType(ListView), const Offset(-40, -220));
+      await t.pumpAndSettle();
+      final row = find.text('历史 4');
+      final anchor = t.getTopLeft(row);
+      await t.tap(search);
+      addTearDown(t.view.resetViewInsets);
+      for (final height in <double>[90, 200, 310, 200, 0]) {
+        t.view.viewInsets = FakeViewPadding(bottom: height);
+        await t.pumpAndSettle();
+        expect(t.getTopLeft(search), top);
+        expect(t.getTopLeft(row), anchor);
+      }
+      expect(host.events, isEmpty);
+    },
+  );
+
+  testWidgets(
+    'a page transition preserves the draft and only the active tab accepts input',
+    (t) async {
+      final host = FakeHome(composer());
+      await show(t, host);
+      await t.enterText(field, '我的草稿');
+      final controller = t.widget<TextField>(field).controller;
+      final listener = t.state(find.byType(AriesHome)) as HomeListener;
+      listener.changed(history(revision: 2));
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 110));
+      expect(find.byKey(const ValueKey('draft')), findsOneWidget);
+      expect(find.text(HomeCopy.history), findsOneWidget);
+      expect(find.byTooltip(HomeCopy.send).hitTestable(), findsNothing);
+      await t.pumpAndSettle();
+      expect(field, findsNothing);
+      await update(t, host, composer(revision: 3));
+      expect(t.widget<TextField>(field).controller, same(controller));
+      expect(controller!.text, '我的草稿');
+      expect(host.paints, [1, 2, 3]);
+    },
+  );
+
+  testWidgets('reversing a page transition preserves both painted positions', (
+    t,
+  ) async {
+    final host = FakeHome(composer());
+    await show(t, host);
+    final listener = t.state(find.byType(AriesHome)) as HomeListener;
+    listener.changed(history(revision: 2));
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 116));
+    final title = find.text(HomeCopy.history);
+    final before = t.getCenter(title);
+    final input = t.getCenter(field);
+    listener.changed(composer(revision: 3));
+    await t.pump();
+    expect(t.getCenter(title), before);
+    expect(t.getCenter(field), input);
+    await t.pumpAndSettle();
+    expect(title, findsNothing);
+    expect(field, findsOneWidget);
+  });
+
+  testWidgets(
+    'effort selection morphs in place without dismissing the IME or shifting send',
+    (t) async {
+      final host = FakeHome(composer(empty: false));
+      await show(t, host, height: 740);
+      await t.enterText(field, '保留输入状态');
+      final target = find.byTooltip(HomeCopy.send);
+      final before = t.getCenter(target);
+      await t.tap(find.byTooltip(AutomationCopy.reasoning));
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 70));
+      expect(find.byKey(const ValueKey('effort-selector')), findsOneWidget);
+      expect(find.byKey(const ValueKey('composer-toolbar')), findsOneWidget);
+      await t.pumpAndSettle();
+      expect(t.getCenter(target).dy, closeTo(before.dy, 1));
+      expect(t.widget<TextField>(field).focusNode!.hasFocus, isTrue);
+      expect(find.byType(Dialog), findsNothing);
+      await tap(t, find.text('low'));
+      expect(host.events.last.$4, 'low');
+      expect(t.widget<TextField>(field).controller!.text, '保留输入状态');
+    },
+  );
 }

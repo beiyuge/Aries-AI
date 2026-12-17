@@ -7,6 +7,7 @@ import com.ai.phoneagent.core.automation.ReasoningEffort
 import com.ai.phoneagent.core.automation.alarm.ClockGoal
 import com.ai.phoneagent.core.automation.alarm.ReviewedAlarm
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -20,7 +21,13 @@ internal object NativeAgent {
     external fun changeProviders(request: String): String?
     external fun discoverModels(listing: String): String?
     external fun providerPlan(profile: String): String?
-    external fun chatDelta(line: String): Array<String>?
+    external fun readStream(port: ChatPort, catalog: String, progress: String): String?
+    external fun webData(raw: String, search: Boolean, html: Boolean): String?
+    external fun toolReceipt(input: String): String?
+    external fun localDelta(state: String, chunk: String, elapsed: Long, finish: Boolean): String?
+    external fun textMessages(input: String): String?
+    external fun chatPrompt(): String
+    external fun probeOk(raw: String): Boolean
     external fun readChat(raw: String, stored: Boolean): String?
     external fun previewChat(raw: String): String?
     external fun chatContext(roles: String, retry: Int): String?
@@ -34,8 +41,43 @@ internal fun interface NativePort {
     @Keep fun exchange(turn: String): String
 }
 
+@Keep
+internal interface ChatPort {
+    @Keep fun line(): String?
+    @Keep fun delta(reasoning: String, content: String)
+}
+
 @Serializable
-internal data class ChatHandoff(val instruction: String, val background: Boolean?)
+internal data class ChatHandoff(val id: String, val instruction: String, val background: Boolean)
+
+@Serializable
+internal data class ToolRequest(
+    val id: String, val name: String, val arguments: JsonObject,
+    val io: JsonObject? = null,
+) {
+    val handoff get() = if (name != "run_automation") null else ChatHandoff(
+        id, arguments.getValue("instruction").jsonPrimitive.content,
+        arguments.getValue("background").jsonPrimitive.boolean,
+    )
+}
+
+/** Opaque continuation returned by Rust. Kept for one request only. */
+@Serializable
+internal data class ChatStep(
+    val allowTools: Boolean,
+    val progress: JsonObject = JsonObject(emptyMap()),
+    val hint: String? = null,
+)
+
+@Serializable
+internal data class StreamEnd(
+    val received: Boolean,
+    val calls: List<ToolRequest> = emptyList(),
+    val invalidHandoff: Boolean = false,
+    val next: ChatStep? = null,
+    val autoEligible: Boolean = false,
+    val preserveReasoning: Boolean = false,
+)
 
 internal fun canUseCountdown(instruction: String): Boolean = try {
     NativeAgent.canUseCountdown(instruction)

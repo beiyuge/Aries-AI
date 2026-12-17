@@ -1,8 +1,16 @@
 package com.ai.phoneagent.home
 
-import com.ai.phoneagent.automation.ChatHandoff
+import com.ai.phoneagent.automation.ChatStep
+import com.ai.phoneagent.automation.ToolRequest
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonArray
 import com.ai.phoneagent.automation.NativeAgent
+import com.ai.phoneagent.core.automation.TaskSnapshot
 import com.ai.phoneagent.data.local.StoredMessageRecord
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.encodeToJsonElement
+import kotlinx.serialization.json.put
 import com.ai.phoneagent.data.local.StoredTaskCard
 import java.util.Base64
 import kotlinx.serialization.Serializable
@@ -13,10 +21,18 @@ import kotlinx.serialization.json.Json
 internal data class ChatReply(
     val text: String,
     val thinking: String?,
-    val handoff: ChatHandoff?,
+    val calls: List<ToolRequest> = emptyList(),
     val invalidHandoff: Boolean,
     val legacy: LegacyCard?,
-)
+    val reasoningContinuation: String? = null,
+    val reads: Map<String, JsonObject> = emptyMap(),
+    val previous: JsonArray? = null,
+    @kotlinx.serialization.Transient val next: ChatStep? = null,
+    @kotlinx.serialization.Transient val autoEligible: Boolean = false,
+) {
+    val devices get() = calls.mapNotNull { it.handoff }
+    val handoff get() = devices.firstOrNull()
+}
 
 @Serializable
 internal data class LegacyCard(
@@ -31,6 +47,32 @@ internal data class ContextPlan(val target: Int, val indexes: List<Int>)
 
 internal object ChatProtocol {
     fun answer(raw: String): ChatReply = read(raw, stored = false)
+
+    /** Role and tool_call_id come from the validated call, never from the task output. */
+    fun receipt(reply: ChatReply, tasks: Map<String, TaskSnapshot> = emptyMap()): JsonArray {
+        val input = buildJsonObject {
+            put("content", reply.text)
+            reply.reasoningContinuation?.let { put("reasoning_content", it) }
+            put("calls", Json.encodeToJsonElement(reply.calls.map { it.copy(io = null) }))
+            put("results", buildJsonArray {
+                for (call in reply.calls) add(buildJsonObject {
+                    put("id", call.id)
+                    val device = call.handoff
+                    if (device != null) {
+                        val task = tasks.getValue(device.id)
+                        require(task.status.isTerminal && task.goal == device.instruction)
+                        put("task", buildJsonObject {
+                            put("status", task.status.name)
+                            put("steps", task.steps)
+                            put("summary", task.message.preview(4096))
+                        })
+                    } else put("read", reply.reads.getValue(call.id))
+                })
+            })
+        }
+        val turn = Json.decodeFromString<JsonArray>(checkNotNull(NativeAgent.toolReceipt(input.toString())))
+        return reply.previous?.let { JsonArray(it + turn) } ?: turn
+    }
 
     fun preview(raw: String): ChatReply =
         Json.decodeFromString(checkNotNull(NativeAgent.previewChat(raw)))

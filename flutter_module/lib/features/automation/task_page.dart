@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import '../../core/task_api.g.dart';
 import '../../design_system/expressive.dart';
 import '../../design_system/page.dart';
+import '../../design_system/motion.dart';
 import 'task_progress.dart';
 import 'task_state.dart';
 
@@ -266,8 +267,9 @@ class _TaskLogState extends State<_TaskLog> {
             ),
           ],
         ),
-        if (show)
-          Material(
+        MotionReveal(
+          show: show,
+          child: Material(
             color: colors.surfaceContainerLow,
             borderRadius: BorderRadius.circular(Expressive.radius),
             child: Padding(
@@ -280,6 +282,7 @@ class _TaskLogState extends State<_TaskLog> {
               ),
             ),
           ),
+        ),
       ],
     );
   }

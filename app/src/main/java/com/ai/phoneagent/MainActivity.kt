@@ -23,9 +23,7 @@ import android.os.Bundle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AppCompatActivity
-import androidx.lifecycle.lifecycleScope
 import com.ai.phoneagent.core.automation.AutomationDispatchAuthenticator
-import com.ai.phoneagent.core.prompt.MainChatPromptRepository
 import com.ai.phoneagent.data.preferences.AppPreferencesRepository
 import com.ai.phoneagent.home.DownloadMonitor
 import com.ai.phoneagent.home.HomeFilePicker
@@ -36,8 +34,6 @@ import com.ai.phoneagent.net.ModelScopeModelDownloader
 import com.ai.phoneagent.updates.UpdateStartupCoordinator
 import com.ai.phoneagent.viewmodel.AutomationViewModel
 import com.ai.phoneagent.viewmodel.ChatViewModel
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import org.koin.android.ext.android.inject
 import org.koin.androidx.viewmodel.ext.android.viewModel
 
@@ -66,9 +62,6 @@ class MainActivity : AppCompatActivity() {
         setContent { MainContent(router, preferences, onboarding, voice) }
 
         UpdateStartupCoordinator.silentCheckOnLaunch(this)
-        lifecycleScope.launch(Dispatchers.IO) {
-            runCatching { MainChatPromptRepository.refreshFromRemoteIfNewer(applicationContext) }
-        }
     }
 
     override fun onResume() {

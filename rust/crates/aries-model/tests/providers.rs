@@ -19,9 +19,13 @@ fn effort_has_a_single_task_timeout() {
     for (effort, budget) in [
         ("default", 45),
         ("none", 45),
+        ("minimal", 45),
         ("low", 60),
         ("medium", 90),
         ("high", 150),
+        ("xhigh", 180),
+        ("max", 240),
+        ("ultra", 300),
     ] {
         let parsed: ReasoningEffort = serde_json::from_value(json!(effort)).unwrap();
         assert_eq!(parsed.timeout_ms(), budget * 1000);
@@ -40,7 +44,14 @@ fn native_and_toggle_providers_get_distinct_options() {
         let p = plan(&setup(host, "glm-4.6v-flash", "medium")).unwrap();
         let qwen = host.starts_with("dashscope");
         let key = if qwen { "enable_thinking" } else { "thinking" };
-        assert_eq!(p["reasoning"], "toggle");
+        assert_eq!(
+            p["reasoning"],
+            if host == "api.deepseek.com" {
+                "effort"
+            } else {
+                "toggle"
+            }
+        );
         assert_eq!(p["preserveReasoning"], host == "api.deepseek.com");
         assert!(p["fields"]["temperature"].is_null());
         assert_eq!(
@@ -172,5 +183,50 @@ fn nested_errors_and_malformed_or_non_client_replies_are_never_retried() {
     ] {
         p["rejection"] = json!({"status":400, "body":body});
         assert_eq!(plan(&p).unwrap()["text"], true, "{body}");
+    }
+}
+
+#[test]
+fn seven_levels_reach_both_chat_and_device_plans() {
+    for level in ["minimal", "low", "medium", "high", "xhigh", "max", "ultra"] {
+        for stream in [true, false] {
+            let mut request = setup("model.example", "reasoner", level);
+            request["stream"] = json!(stream);
+            request["delegate"] = json!(stream);
+            let wire = plan(&request).unwrap();
+            assert_eq!(wire["fields"]["reasoning_effort"], level);
+            assert_eq!(wire["reasoning"], "effort");
+        }
+    }
+}
+
+#[test]
+fn deepseek_keeps_the_requested_alias_and_negotiates_each_field_independently() {
+    for effort in ["minimal", "low", "medium", "high", "xhigh", "max", "ultra"] {
+        for stream in [false, true] {
+            let mut request = setup("api.deepseek.com", "deepseek-v4-pro", effort);
+            request["stream"] = json!(stream);
+            request["delegate"] = json!(stream);
+            let p = plan(&request).unwrap();
+            assert_eq!(p["fields"]["thinking"]["type"], "enabled");
+            assert_eq!(p["fields"]["reasoning_effort"], effort);
+            assert_eq!(p["preserveReasoning"], true);
+            for key in ["temperature", "top_p", "frequency_penalty"] {
+                assert!(p["fields"].get(key).is_none());
+            }
+            for key in ["thinking", "reasoning_effort"] {
+                request["rejection"] = json!({"status":400,"body":json!({"error":{"param":key,"code":"unsupported_parameter"}}).to_string()});
+                let next = plan(&request).unwrap();
+                assert!(next["fields"].get(key).is_none());
+                assert_eq!(
+                    next["reasoning"],
+                    if key == "thinking" {
+                        "effort"
+                    } else {
+                        "toggle"
+                    }
+                );
+            }
+        }
     }
 }

@@ -73,11 +73,13 @@ class AutomationResultIdentityTest {
         try {
             store.edit { it.remove(key) }
             val original = repository.automationSettings.first()
-            assertEquals("default", original.reasoningEffort)
+            assertEquals("medium", original.reasoningEffort)
             store.edit { it[key] = "unsupported" }
             assertEquals(original, repository.automationSettings.first())
             assertEquals("unsupported", store.data.first()[key])
-            for (wire in listOf("none", "low", "medium", "high", "default")) {
+            store.edit { it[key] = "none" }
+            assertEquals("minimal", repository.automationSettings.first().reasoningEffort)
+            for (wire in listOf("minimal", "low", "high", "xhigh", "max", "ultra", "medium")) {
                 assertEquals(wire, ReasoningEffort.from(wire).wire)
                 val selection = original.copy(reasoningEffort = wire)
                 repository.saveAutomationSettings(selection)

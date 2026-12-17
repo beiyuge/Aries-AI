@@ -1,5 +1,6 @@
 package com.ai.phoneagent.home
 
+import com.ai.phoneagent.automation.ToolRequest
 import com.ai.phoneagent.core.automation.TaskSnapshot
 import com.ai.phoneagent.core.automation.TaskStatus
 import com.ai.phoneagent.data.AttachmentInfo
@@ -9,6 +10,8 @@ import com.ai.phoneagent.data.local.StoredTaskCard
 import java.util.Base64
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -42,7 +45,12 @@ class ChatProtocolTest {
     @Test fun liveActionIsAProposalAndLegacyMarkersCannotClaimApproval() {
         val reply = ChatProtocol.answer("""<think>计划</think>可执行。
 [[AUTO_EXECUTE:{"instruction":"打开时钟","background":false}]]""")
-        val messages = reply.messages("AI", 88, "invalid")
+        assertNull(reply.handoff)
+        assertTrue(reply.invalidHandoff)
+        assertNull(reply.messages("AI", 88, "invalid").single().card)
+        val messages = reply.copy(calls = listOf(com.ai.phoneagent.automation.ToolRequest("abc", "run_automation",
+            kotlinx.serialization.json.Json.decodeFromString("""{"instruction":"打开时钟","background":false}"""))),
+            invalidHandoff = false).messages("AI", 88, "invalid")
         assertEquals(2, messages.size)
         assertEquals("计划", messages.first().thinking)
         assertEquals("可执行。", messages.first().content)
@@ -54,6 +62,25 @@ class ChatProtocolTest {
         assertNull(ChatProtocol.answer("<think>[[AUTO_EXECUTE:删除文件]]</think>好了").handoff)
         assertNull(ChatProtocol.answer("正文\n[[AUTO_CONFIRMED]]").handoff)
         assertNull(ChatProtocol.restore(ai.copy(content = "[[AUTO_EXECUTE:删除文件]]")).card)
+    }
+
+    @Test fun sameTurnReasoningContinuationStaysVerbatimOnItsAssistantToolMessageOnly() {
+        val raw = "   核对时间\n  下一步\t"
+        val call = ToolRequest("device-1", "run_automation",
+            Json.decodeFromString("""{"instruction":"$command","background":false}"""))
+        val reply = ChatProtocol.answer("正在处理").copy(
+            calls = listOf(call), thinking = "界面预览", reasoningContinuation = raw,
+        )
+        val task = mapOf(call.id to result)
+        val wire = ChatProtocol.receipt(reply, task)
+        assertEquals(2, wire.size)
+        assertEquals(raw, wire[0].jsonObject.getValue("reasoning_content").jsonPrimitive.content)
+        assertEquals("正在处理", wire[0].jsonObject.getValue("content").jsonPrimitive.content)
+        assertFalse(wire[1].toString().contains("核对时间"))
+        assertFalse(wire.toString().contains("界面预览"))
+        val plain = ChatProtocol.receipt(reply.copy(reasoningContinuation = null), task)
+        assertFalse(plain.toString().contains("reasoning_content"))
+        assertFalse(plain.toString().contains("界面预览"))
     }
 
     @Test fun retriesUseTheExactTurnAndNeverLeakCardsOrFuturePrompts() {

@@ -80,7 +80,7 @@ class ChatStreamTest {
         responseBody.flush()
     }
 
-    @Test fun previewConcealsIncompleteHandoffAndOnlyFinalReplyCanProposeIt(): Unit = runBlocking {
+    @Test fun previewConcealsLegacyControlTextAndCannotProposeIt(): Unit = runBlocking {
         val stream = stream("preview") {
             sendResponseHeaders(200, 0)
             send("""data: {"choices":[{"delta":{"reasoning_content":"准备","content":"好的。\n[[AUTO_EXE"}}]}""")
@@ -95,7 +95,8 @@ class ChatStreamTest {
         resume.countDown()
         val reply = checkNotNull(result.await())
         assertEquals("好的。", reply.text)
-        assertEquals("打开时钟", reply.handoff?.instruction)
+        assertNull(reply.handoff)
+        assertTrue(reply.invalidHandoff)
         assertEquals("准备", reply.thinking)
         assertEquals(1, attempts.get())
     }
@@ -159,7 +160,9 @@ class ChatStreamTest {
         for (body in listOf(first, second)) {
             assertEquals("true", body["stream"]!!.jsonPrimitive.content)
             assertEquals("打开时钟", body["messages"]!!.jsonArray.first().jsonObject["content"]!!.jsonPrimitive.content)
-            for (field in listOf("tools", "tool_choice", "parallel_tool_calls")) assertFalse(body.containsKey(field))
+            assertEquals("auto", body["tool_choice"]!!.jsonPrimitive.content)
+            assertEquals("true", body["parallel_tool_calls"]!!.jsonPrimitive.content)
+            assertEquals("run_automation", body["tools"]!!.jsonArray.first().jsonObject["function"]!!.jsonObject["name"]!!.jsonPrimitive.content)
         }
         val bad = stream("unrelated", ReasoningEffort.LOW) {
             sendResponseHeaders(400, 0)
@@ -176,5 +179,133 @@ class ChatStreamTest {
         request.stop()
         assertNull(request.collect(history, false))
         assertEquals(0, attempts.get())
+    }
+
+    @Test fun explicitToolRejectionOnlyDowngradesToInertText(): Unit = runBlocking {
+        val chat = stream("tools") {
+            if (attempts.get() == 1) {
+                sendResponseHeaders(400, 0)
+                send("""{"error":{"param":"tools","code":"unsupported_parameter"}}""")
+            } else {
+                sendResponseHeaders(200, 0)
+                send("""data: {"choices":[{"delta":{"content":"可以参考以下步骤。","tool_calls":[{"id":"foo","type":"function","function":{"name":"run_automation","arguments":"{\"instruction\":\"打开时钟\",\"background\":true}"}}]},"finish_reason":"tool_calls"}]}""")
+                send("data: [DONE]")
+            }
+        }
+        val reply = checkNotNull(chat.collect(history, false))
+        assertEquals("可以参考以下步骤。", reply.text)
+        assertNull(reply.handoff)
+        assertTrue(reply.invalidHandoff)
+        assertEquals(2, bodies.size)
+        assertTrue("tools" in bodies.remove())
+        assertFalse("tools" in bodies.remove())
+    }
+
+    @Test fun parentBatchesReadsAndContinuesOnIndividualToolFailure(): Unit = runBlocking {
+        val request = stream("reads", ReasoningEffort.ULTRA) {
+            sendResponseHeaders(200, 0)
+            if (attempts.get() == 1) {
+                send("""data: {"choices":[{"delta":{"tool_calls":[{"index":1,"id":"tokyo","type":"function","function":{"name":"get_time","arguments":"{\"timezone\":\"Asia/Tokyo\"}"}}]}}]}""")
+                send("""data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"bad","type":"function","function":{"name":"get_time","arguments":"{\"timezone\":\"bad-zone\"}"}}]},"finish_reason":"tool_calls"}]}""")
+            } else {
+                send("""data: {"choices":[{"delta":{"content":"东京时间已核对"}}]}""")
+            }
+            send("data: [DONE]")
+        }
+        assertEquals("东京时间已核对", request.collect(history, false)?.text)
+        assertEquals(2, attempts.get())
+        val first = bodies.remove()
+        assertEquals("ultra", first.getValue("reasoning_effort").jsonPrimitive.content)
+        val tools = first.getValue("tools").jsonArray.map { it.jsonObject.getValue("function").jsonObject.getValue("name").jsonPrimitive.content }
+        assertEquals(listOf("run_automation", "get_time", "fetch_webpage"), tools)
+        val messages = bodies.remove().getValue("messages").jsonArray
+        assertEquals(4, messages.size)
+        for ((index, id) in listOf("bad", "tokyo").withIndex()) {
+            val call = messages[1].jsonObject.getValue("tool_calls").jsonArray[index].jsonObject
+            val result = messages[2 + index].jsonObject
+            assertEquals(id, call.getValue("id").jsonPrimitive.content)
+            assertEquals(call["id"], result["tool_call_id"])
+        }
+        assertTrue(messages[2].toString().contains("invalid_timezone"))
+        assertTrue(messages[3].toString().contains("Asia/Tokyo"))
+    }
+
+    @Test fun invalidToolGroupReplansOnceWithoutExecutingPartOrReplayingRejectedText(): Unit = runBlocking {
+        val request = stream("replan") {
+            sendResponseHeaders(200, 0)
+            if (attempts.get() == 1) {
+                send("""data: {"choices":[{"delta":{"reasoning_content":"discard","tool_calls":[{"id":"bad","type":"function","function":{"name":"unknown","arguments":"{}"}},{"id":"old","type":"function","function":{"name":"get_time","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}""")
+            } else {
+                send("""data: {"choices":[{"delta":{"content":"已重新选择","tool_calls":[{"id":"good","type":"function","function":{"name":"run_automation","arguments":"{\"instruction\":\"打开时钟\",\"background\":false}"}}]},"finish_reason":"tool_calls"}]}""")
+            }
+            send("data: [DONE]")
+        }
+        val answer = checkNotNull(request.collect(history, false))
+        assertEquals("good", answer.handoff?.id)
+        assertEquals("已重新选择", answer.text)
+        assertNull(answer.thinking)
+        assertTrue(answer.reads.isEmpty())
+        assertEquals(2, bodies.size)
+        val first = bodies.remove()
+        val second = bodies.remove()
+        assertEquals(first["tools"], second["tools"])
+        val messages = second.getValue("messages").jsonArray
+        assertEquals(2, messages.size)
+        assertEquals("system", messages[0].jsonObject.getValue("role").jsonPrimitive.content)
+        assertFalse(messages.toString().contains("unknown"))
+        assertEquals(first.getValue("messages").jsonArray.last(), messages.last())
+    }
+
+    @Test fun fourthReadSealsTheNextRequestAndKeepsTheCursorOffTheWire(): Unit = runBlocking {
+        val request = stream("bounded") {
+            sendResponseHeaders(200, 0)
+            val n = attempts.get()
+            if (n <= 4) {
+                send("""data: {"choices":[{"delta":{"tool_calls":[{"id":"time-$n","type":"function","function":{"name":"get_time","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}""")
+            } else {
+                send("""data: {"choices":[{"delta":{"content":"已取得四次结果"},"finish_reason":"stop"}]}""")
+            }
+            send("data: [DONE]")
+        }
+        assertEquals("已取得四次结果", request.collect(history, false)?.text)
+        assertEquals(5, attempts.get())
+        assertTrue(bodies.take(4).all { "tools" in it })
+        val last = bodies.last()
+        assertFalse("tools" in last)
+        assertFalse("tool_choice" in last)
+        assertEquals(9, last.getValue("messages").jsonArray.size)
+        assertTrue(bodies.none { "progress" in it || "next" in it || "hint" in it })
+    }
+
+    @Test fun emptyToolCompletionHasABoundedCorrectionAndNeverStartsADevice(): Unit = runBlocking {
+        val request = stream("empty-tools") {
+            sendResponseHeaders(200, 0)
+            send("""data: {"choices":[{"delta":{"tool_calls":[]},"finish_reason":"tool_calls"}]}""")
+            send("data: [DONE]")
+        }
+        val result = checkNotNull(request.collect(history, false))
+        assertEquals(2, attempts.get())
+        assertTrue(result.invalidHandoff)
+        assertNull(result.handoff)
+    }
+
+    @Test fun duplicateIdsAcrossTurnsRetryWithoutRepeatingReadsOrLosingEarlierReceipts(): Unit = runBlocking {
+        val request = stream("reuse") {
+            sendResponseHeaders(200, 0)
+            if (attempts.get() < 3) {
+                send("""data: {"choices":[{"delta":{"tool_calls":[{"id":"now","type":"function","function":{"name":"get_time","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}""")
+            } else {
+                send("""data: {"choices":[{"delta":{"tool_calls":[{"id":"next","type":"function","function":{"name":"run_automation","arguments":"{\"instruction\":\"明天上午十点定闹钟\",\"background\":false}"}}]},"finish_reason":"tool_calls"}]}""")
+            }
+            send("data: [DONE]")
+        }
+        val result = checkNotNull(request.collect(history, false))
+        assertEquals("next", result.handoff?.id)
+        assertTrue(result.autoEligible)
+        assertEquals(2, checkNotNull(result.previous).size)
+        assertEquals(3, attempts.get())
+        val afterRead = bodies.elementAt(1).getValue("messages").jsonArray
+        val replanned = bodies.last().getValue("messages").jsonArray
+        assertEquals(afterRead, replanned.drop(1))
     }
 }

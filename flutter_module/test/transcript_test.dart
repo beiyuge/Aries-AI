@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:aries_ui/core/task_api.g.dart';
 import 'package:aries_ui/features/conversation/message.dart';
+import 'package:aries_ui/design_system/motion.dart';
 import 'package:aries_ui/features/home/home.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -167,7 +168,7 @@ void main() {
           TranscriptCard(
             index: 1,
             command: '定个闹钟',
-            status: '等待确认',
+            status: action == CardAction.confirm ? 'PROPOSED' : 'STOPPING',
             enabled: enabled,
             details: true,
             action: action,
@@ -178,6 +179,8 @@ void main() {
     );
     final host = _Host(task(1, CardAction.confirm, true));
     await show(t, host, width: 320, height: 820, scale: 1.3);
+    expect(find.byIcon(Icons.pan_tool_alt_outlined), findsOneWidget);
+    expect(find.byIcon(Icons.check_circle_outline), findsNothing);
     await tap(t, find.text('任务详情'));
     await tap(t, find.text('立即执行 · 3 秒'));
     expect(host.events, [
@@ -194,4 +197,207 @@ void main() {
     expect(host.reads, hasLength(1));
     expect(t.takeException(), isNull);
   });
+
+  testWidgets(
+    'only verified success shows a check on a conversation task card',
+    (t) async {
+      HomeFrame task(int revision, String status) => view(
+        revision: revision,
+        messages: feed(
+          cards: [
+            TranscriptCard(
+              index: 1,
+              command: '定个闹钟',
+              status: status,
+              enabled: true,
+              details: true,
+              action: CardAction.retry,
+            ),
+          ],
+        ),
+      );
+      final host = _Host(task(1, 'SUBMITTED'));
+      await show(t, host, width: 320, height: 820, scale: 1.3);
+      expect(find.text('已提交闹钟，请在时钟里核实'), findsOneWidget);
+      expect(find.byIcon(Icons.alarm_rounded), findsOneWidget);
+      expect(find.byIcon(Icons.check_circle_outline), findsNothing);
+      expect(find.widgetWithText(OutlinedButton, '重新执行'), findsOneWidget);
+      await update(t, host, task(2, 'MODEL_REPORTED_COMPLETE'));
+      expect(find.text('模型报告已完成 · 待核验'), findsOneWidget);
+      expect(find.byIcon(Icons.info_outline), findsOneWidget);
+      expect(find.byIcon(Icons.check_circle_outline), findsNothing);
+      await update(t, host, task(3, 'FAILED'));
+      expect(find.byIcon(Icons.error_outline), findsOneWidget);
+      expect(find.byIcon(Icons.check_circle_outline), findsNothing);
+      await update(t, host, task(4, 'SUCCEEDED'));
+      expect(find.byIcon(Icons.check_circle_outline), findsOneWidget);
+      expect(find.text('任务已完成'), findsOneWidget);
+      expect(host.reads, hasLength(1));
+      expect(t.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'live tokens repaint only their row and stale stream IDs cannot update it',
+    (t) async {
+      final host = _Host(view());
+      await show(t, host, height: 890);
+      final listener = t.state(find.byType(AriesHome)) as HomeListener;
+      listener.changed(
+        view(
+          revision: 2,
+          messages: feed(
+            live: LiveReply(id: 'live', author: 'Aries', body: ''),
+          ),
+        ),
+      );
+      await t.pump();
+      final editor = t.widget<TextField>(field);
+      final saved = t.widgetList<MessageView>(find.byType(MessageView)).first;
+      for (var n = 0; n < 12; n++) {
+        listener.updateLive(
+          10,
+          LiveReply(id: 'live', author: 'Aries', body: '正文 $n'),
+        );
+        await t.pump(const Duration(milliseconds: 80));
+      }
+      listener.updateLive(
+        99,
+        LiveReply(id: 'live', author: 'Aries', body: '错误对话'),
+      );
+      listener.updateLive(
+        10,
+        LiveReply(id: 'old', author: 'Aries', body: '过时内容'),
+      );
+      await t.pump();
+      expect(
+        t.widget<LiveMessage>(find.byType(LiveMessage)).reply.body,
+        '正文 11',
+      );
+      expect(t.widget<TextField>(field), same(editor));
+      expect(
+        t.widgetList<MessageView>(find.byType(MessageView)).first,
+        same(saved),
+      );
+      expect(host.reads, hasLength(1));
+      expect(host.paints, [1, 2]);
+      await update(t, host, view(revision: 3));
+    },
+  );
+
+  testWidgets(
+    'thinking opens progressively and stays open across the live to saved transition',
+    (t) async {
+      final host = _Host(view(messages: feed(length: 1)));
+      await show(t, host, height: 930);
+      final listener = t.state(find.byType(AriesHome)) as HomeListener;
+      listener.changed(
+        view(
+          revision: 2,
+          messages: feed(
+            length: 1,
+            live: LiveReply(
+              id: 'answer',
+              author: 'Aries',
+              body: '回复 1',
+              thinking: '思考内容\n第二行\n第三行',
+            ),
+          ),
+        ),
+      );
+      await t.pump();
+      await t.tap(find.text('思考过程'));
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 60));
+      final during = t.getSize(find.byType(MotionReveal)).height;
+      await t.pump(const Duration(milliseconds: 350));
+      expect(during, greaterThan(0));
+      expect(t.getSize(find.byType(MotionReveal)).height, greaterThan(during));
+      host.delay = Completer<List<TranscriptLine>?>();
+      listener.changed(view(revision: 3, messages: feed(length: 2)));
+      await t.pump();
+      expect(find.text('提问 0'), findsOneWidget);
+      expect(find.byType(LiveMessage), findsOneWidget);
+      host.delay!.complete([
+        line(1, user: false, body: '回复 1')..thinking = '思考内容\n第二行\n第三行',
+      ]);
+      await t.pumpAndSettle();
+      expect(find.byType(LiveMessage), findsNothing);
+      expect(find.textContaining('第二行'), findsOneWidget);
+      expect(find.text('提问 0'), findsOneWidget);
+    },
+  );
+
+  testWidgets('finishing a long stream never moves the older rows being read', (
+    t,
+  ) async {
+    final host = _Host(view(messages: feed(length: 19)));
+    await show(t, host, height: 760);
+    final listener = t.state(find.byType(AriesHome)) as HomeListener;
+    listener.changed(
+      view(
+        revision: 2,
+        messages: feed(
+          length: 19,
+          live: LiveReply(id: 'active', author: 'Aries', body: '一小段'),
+        ),
+      ),
+    );
+    await t.pump();
+    await t.drag(find.byType(ListView), const Offset(28, 270));
+    await t.pump(const Duration(milliseconds: 450));
+    final row = find.text('提问 16');
+    final anchor = t.getTopLeft(row);
+    final long = List.filled(60, '增长的回答').join('\n');
+    listener.updateLive(
+      10,
+      LiveReply(id: 'active', author: 'Aries', body: long),
+    );
+    await t.pump();
+    expect(t.getTopLeft(row), anchor);
+    host.delay = Completer<List<TranscriptLine>?>()
+      ..complete([line(19, user: false, body: long)]);
+    listener.changed(view(revision: 3, messages: feed(length: 20)));
+    await t.pump();
+    await t.pump();
+    expect(t.getTopLeft(row), anchor);
+    expect(host.reads, hasLength(2));
+    await t.tap(find.byTooltip('回到最新消息'));
+    await t.pumpAndSettle();
+    expect(find.byTooltip('回到最新消息'), findsNothing);
+    expect(find.byType(LiveMessage), findsNothing);
+    expect(
+      t.widgetList<MessageView>(find.byType(MessageView)).first.line.index,
+      19,
+    );
+  });
+
+  testWidgets(
+    'a tall reveal keeps its tapped heading anchored through layout and collapse',
+    (t) async {
+      final host = _Host(view(messages: feed(length: 18)));
+      host.delay = Completer<List<TranscriptLine>?>();
+      host.delay!.complete(
+        List.generate(18, (i) {
+          final current = line(17 - i, user: false, body: '回复 $i');
+          if (i == 1) {
+            current.thinking = List.generate(70, (i) => '思考内容 $i').join('\n');
+          }
+          return current;
+        }),
+      );
+      await show(t, host, height: 760);
+      final heading = find.text('思考过程');
+      final before = t.getCenter(heading).dy;
+      await t.tap(heading);
+      await t.pump();
+      for (int i = 0; i < 8; i++) {
+        await t.pump(const Duration(milliseconds: 45));
+        expect(t.getCenter(heading).dy, closeTo(before, 2));
+      }
+      await t.tap(heading);
+      await t.pumpAndSettle();
+      expect(t.getCenter(heading).dy, closeTo(before, 2));
+    },
+  );
 }

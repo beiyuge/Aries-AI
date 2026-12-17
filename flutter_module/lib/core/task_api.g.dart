@@ -133,7 +133,6 @@ enum HomeCommand {
   insertAttachment,
   removeAttachment,
   model,
-  agent,
   reasoning,
   microphone,
   keyboard,
@@ -182,8 +181,14 @@ enum SettingsProvider {
   aries,
 }
 
+enum SettingsLoading {
+  pending,
+  failed,
+}
+
 enum SettingsCommand {
   back,
+  retryLoad,
   openModel,
   openAppearance,
   openMembership,
@@ -192,6 +197,8 @@ enum SettingsCommand {
   confirmFull,
   reasoning,
   countdown,
+  webTools,
+  shizukuTools,
   openPermissions,
   openAbout,
   provider,
@@ -557,7 +564,6 @@ class ComposerFrame {
     required this.draft,
     required this.version,
     required this.model,
-    required this.agent,
     required this.files,
     required this.picking,
     required this.importing,
@@ -576,8 +582,6 @@ class ComposerFrame {
   int version;
 
   String model;
-
-  bool agent;
 
   List<FilePreview> files;
 
@@ -603,7 +607,6 @@ class ComposerFrame {
       draft,
       version,
       model,
-      agent,
       files,
       picking,
       importing,
@@ -626,16 +629,15 @@ class ComposerFrame {
       draft: result[1]! as String,
       version: result[2]! as int,
       model: result[3]! as String,
-      agent: result[4]! as bool,
-      files: (result[5]! as List<Object?>).cast<FilePreview>(),
-      picking: result[6]! as bool,
-      importing: result[7]! as bool,
-      generating: result[8]! as bool,
-      voice: result[9]! as VoicePhase,
-      amplitude: result[10]! as double,
-      local: result[11]! as bool,
-      editable: result[12]! as bool,
-      reasoning: result[13] as String?,
+      files: (result[4]! as List<Object?>).cast<FilePreview>(),
+      picking: result[5]! as bool,
+      importing: result[6]! as bool,
+      generating: result[7]! as bool,
+      voice: result[8]! as VoicePhase,
+      amplitude: result[9]! as double,
+      local: result[10]! as bool,
+      editable: result[11]! as bool,
+      reasoning: result[12] as String?,
     );
   }
 
@@ -648,7 +650,7 @@ class ComposerFrame {
     if (identical(this, other)) {
       return true;
     }
-    return _deepEquals(empty, other.empty) && _deepEquals(draft, other.draft) && _deepEquals(version, other.version) && _deepEquals(model, other.model) && _deepEquals(agent, other.agent) && _deepEquals(files, other.files) && _deepEquals(picking, other.picking) && _deepEquals(importing, other.importing) && _deepEquals(generating, other.generating) && _deepEquals(voice, other.voice) && _deepEquals(amplitude, other.amplitude) && _deepEquals(local, other.local) && _deepEquals(editable, other.editable) && _deepEquals(reasoning, other.reasoning);
+    return _deepEquals(empty, other.empty) && _deepEquals(draft, other.draft) && _deepEquals(version, other.version) && _deepEquals(model, other.model) && _deepEquals(files, other.files) && _deepEquals(picking, other.picking) && _deepEquals(importing, other.importing) && _deepEquals(generating, other.generating) && _deepEquals(voice, other.voice) && _deepEquals(amplitude, other.amplitude) && _deepEquals(local, other.local) && _deepEquals(editable, other.editable) && _deepEquals(reasoning, other.reasoning);
   }
 
   @override
@@ -1032,6 +1034,8 @@ class HomeFrame {
     this.composer,
     this.alarm,
     this.transcript,
+    this.settings,
+    this.topInset,
   });
 
   int revision;
@@ -1050,6 +1054,10 @@ class HomeFrame {
 
   TranscriptFrame? transcript;
 
+  SettingsFrame? settings;
+
+  double? topInset;
+
   List<Object?> _toList() {
     return <Object?>[
       revision,
@@ -1060,6 +1068,8 @@ class HomeFrame {
       composer,
       alarm,
       transcript,
+      settings,
+      topInset,
     ];
   }
 
@@ -1077,6 +1087,8 @@ class HomeFrame {
       composer: result[5] as ComposerFrame?,
       alarm: result[6] as AlarmFrame?,
       transcript: result[7] as TranscriptFrame?,
+      settings: result[8] as SettingsFrame?,
+      topInset: result[9] as double?,
     );
   }
 
@@ -1089,7 +1101,7 @@ class HomeFrame {
     if (identical(this, other)) {
       return true;
     }
-    return _deepEquals(revision, other.revision) && _deepEquals(palette, other.palette) && _deepEquals(activeId, other.activeId) && _deepEquals(visible, other.visible) && _deepEquals(history, other.history) && _deepEquals(composer, other.composer) && _deepEquals(alarm, other.alarm) && _deepEquals(transcript, other.transcript);
+    return _deepEquals(revision, other.revision) && _deepEquals(palette, other.palette) && _deepEquals(activeId, other.activeId) && _deepEquals(visible, other.visible) && _deepEquals(history, other.history) && _deepEquals(composer, other.composer) && _deepEquals(alarm, other.alarm) && _deepEquals(transcript, other.transcript) && _deepEquals(settings, other.settings) && _deepEquals(topInset, other.topInset);
   }
 
   @override
@@ -1354,6 +1366,9 @@ class SettingsConnection {
     required this.loadingModels,
     this.modelCount,
     this.discoveryHint,
+    this.testing,
+    this.testModel,
+    this.testPassed,
   });
 
   bool unlocked;
@@ -1382,6 +1397,12 @@ class SettingsConnection {
 
   String? discoveryHint;
 
+  bool? testing;
+
+  String? testModel;
+
+  bool? testPassed;
+
   List<Object?> _toList() {
     return <Object?>[
       unlocked,
@@ -1397,6 +1418,9 @@ class SettingsConnection {
       loadingModels,
       modelCount,
       discoveryHint,
+      testing,
+      testModel,
+      testPassed,
     ];
   }
 
@@ -1419,6 +1443,9 @@ class SettingsConnection {
       loadingModels: result[10]! as bool,
       modelCount: result[11] as int?,
       discoveryHint: result[12] as String?,
+      testing: result[13] as bool?,
+      testModel: result[14] as String?,
+      testPassed: result[15] as bool?,
     );
   }
 
@@ -1431,7 +1458,7 @@ class SettingsConnection {
     if (identical(this, other)) {
       return true;
     }
-    return _deepEquals(unlocked, other.unlocked) && _deepEquals(activeProvider, other.activeProvider) && _deepEquals(services, other.services) && _deepEquals(keys, other.keys) && _deepEquals(activeKey, other.activeKey) && _deepEquals(downloadLabel, other.downloadLabel) && _deepEquals(canDownload, other.canDownload) && _deepEquals(signingIn, other.signingIn) && _deepEquals(selectedModel, other.selectedModel) && _deepEquals(models, other.models) && _deepEquals(loadingModels, other.loadingModels) && _deepEquals(modelCount, other.modelCount) && _deepEquals(discoveryHint, other.discoveryHint);
+    return _deepEquals(unlocked, other.unlocked) && _deepEquals(activeProvider, other.activeProvider) && _deepEquals(services, other.services) && _deepEquals(keys, other.keys) && _deepEquals(activeKey, other.activeKey) && _deepEquals(downloadLabel, other.downloadLabel) && _deepEquals(canDownload, other.canDownload) && _deepEquals(signingIn, other.signingIn) && _deepEquals(selectedModel, other.selectedModel) && _deepEquals(models, other.models) && _deepEquals(loadingModels, other.loadingModels) && _deepEquals(modelCount, other.modelCount) && _deepEquals(discoveryHint, other.discoveryHint) && _deepEquals(testing, other.testing) && _deepEquals(testModel, other.testModel) && _deepEquals(testPassed, other.testPassed);
   }
 
   @override
@@ -1446,6 +1473,8 @@ class SettingsAutomation {
     required this.reasoning,
     required this.countdown,
     required this.editable,
+    required this.webTools,
+    required this.shizukuTools,
   });
 
   String level;
@@ -1456,12 +1485,18 @@ class SettingsAutomation {
 
   bool editable;
 
+  bool webTools;
+
+  bool shizukuTools;
+
   List<Object?> _toList() {
     return <Object?>[
       level,
       reasoning,
       countdown,
       editable,
+      webTools,
+      shizukuTools,
     ];
   }
 
@@ -1475,6 +1510,8 @@ class SettingsAutomation {
       reasoning: result[1]! as String,
       countdown: result[2]! as bool,
       editable: result[3]! as bool,
+      webTools: result[4]! as bool,
+      shizukuTools: result[5]! as bool,
     );
   }
 
@@ -1487,7 +1524,7 @@ class SettingsAutomation {
     if (identical(this, other)) {
       return true;
     }
-    return _deepEquals(level, other.level) && _deepEquals(reasoning, other.reasoning) && _deepEquals(countdown, other.countdown) && _deepEquals(editable, other.editable);
+    return _deepEquals(level, other.level) && _deepEquals(reasoning, other.reasoning) && _deepEquals(countdown, other.countdown) && _deepEquals(editable, other.editable) && _deepEquals(webTools, other.webTools) && _deepEquals(shizukuTools, other.shizukuTools);
   }
 
   @override
@@ -1508,6 +1545,7 @@ class SettingsFrame {
     required this.status,
     required this.positive,
     required this.checking,
+    this.loading,
     this.accessibility,
     this.countdown,
     this.connection,
@@ -1537,6 +1575,8 @@ class SettingsFrame {
 
   bool checking;
 
+  SettingsLoading? loading;
+
   String? accessibility;
 
   bool? countdown;
@@ -1560,6 +1600,7 @@ class SettingsFrame {
       status,
       positive,
       checking,
+      loading,
       accessibility,
       countdown,
       connection,
@@ -1585,11 +1626,12 @@ class SettingsFrame {
       status: result[8]! as String,
       positive: result[9]! as bool,
       checking: result[10]! as bool,
-      accessibility: result[11] as String?,
-      countdown: result[12] as bool?,
-      connection: result[13] as SettingsConnection?,
-      appearance: result[14] as SettingsAppearance?,
-      automation: result[15] as SettingsAutomation?,
+      loading: result[11] as SettingsLoading?,
+      accessibility: result[12] as String?,
+      countdown: result[13] as bool?,
+      connection: result[14] as SettingsConnection?,
+      appearance: result[15] as SettingsAppearance?,
+      automation: result[16] as SettingsAutomation?,
     );
   }
 
@@ -1602,7 +1644,7 @@ class SettingsFrame {
     if (identical(this, other)) {
       return true;
     }
-    return _deepEquals(revision, other.revision) && _deepEquals(page, other.page) && _deepEquals(palette, other.palette) && _deepEquals(embedded, other.embedded) && _deepEquals(provider, other.provider) && _deepEquals(providerName, other.providerName) && _deepEquals(account, other.account) && _deepEquals(model, other.model) && _deepEquals(status, other.status) && _deepEquals(positive, other.positive) && _deepEquals(checking, other.checking) && _deepEquals(accessibility, other.accessibility) && _deepEquals(countdown, other.countdown) && _deepEquals(connection, other.connection) && _deepEquals(appearance, other.appearance) && _deepEquals(automation, other.automation);
+    return _deepEquals(revision, other.revision) && _deepEquals(page, other.page) && _deepEquals(palette, other.palette) && _deepEquals(embedded, other.embedded) && _deepEquals(provider, other.provider) && _deepEquals(providerName, other.providerName) && _deepEquals(account, other.account) && _deepEquals(model, other.model) && _deepEquals(status, other.status) && _deepEquals(positive, other.positive) && _deepEquals(checking, other.checking) && _deepEquals(loading, other.loading) && _deepEquals(accessibility, other.accessibility) && _deepEquals(countdown, other.countdown) && _deepEquals(connection, other.connection) && _deepEquals(appearance, other.appearance) && _deepEquals(automation, other.automation);
   }
 
   @override
@@ -2016,86 +2058,89 @@ class _PigeonCodec extends StandardMessageCodec {
     }    else if (value is SettingsProvider) {
       buffer.putUint8(134);
       writeValue(buffer, value.index);
-    }    else if (value is SettingsCommand) {
+    }    else if (value is SettingsLoading) {
       buffer.putUint8(135);
       writeValue(buffer, value.index);
-    }    else if (value is GuidePage) {
+    }    else if (value is SettingsCommand) {
       buffer.putUint8(136);
       writeValue(buffer, value.index);
-    }    else if (value is GuideCommand) {
+    }    else if (value is GuidePage) {
       buffer.putUint8(137);
       writeValue(buffer, value.index);
-    }    else if (value is TaskFrame) {
+    }    else if (value is GuideCommand) {
       buffer.putUint8(138);
-      writeValue(buffer, value.encode());
-    }    else if (value is TaskPalette) {
+      writeValue(buffer, value.index);
+    }    else if (value is TaskFrame) {
       buffer.putUint8(139);
       writeValue(buffer, value.encode());
-    }    else if (value is HistoryPreview) {
+    }    else if (value is TaskPalette) {
       buffer.putUint8(140);
       writeValue(buffer, value.encode());
-    }    else if (value is FilePreview) {
+    }    else if (value is HistoryPreview) {
       buffer.putUint8(141);
       writeValue(buffer, value.encode());
-    }    else if (value is ComposerFrame) {
+    }    else if (value is FilePreview) {
       buffer.putUint8(142);
       writeValue(buffer, value.encode());
-    }    else if (value is AlarmFrame) {
+    }    else if (value is ComposerFrame) {
       buffer.putUint8(143);
       writeValue(buffer, value.encode());
-    }    else if (value is TranscriptLine) {
+    }    else if (value is AlarmFrame) {
       buffer.putUint8(144);
       writeValue(buffer, value.encode());
-    }    else if (value is TranscriptCard) {
+    }    else if (value is TranscriptLine) {
       buffer.putUint8(145);
       writeValue(buffer, value.encode());
-    }    else if (value is LiveReply) {
+    }    else if (value is TranscriptCard) {
       buffer.putUint8(146);
       writeValue(buffer, value.encode());
-    }    else if (value is TranscriptFrame) {
+    }    else if (value is LiveReply) {
       buffer.putUint8(147);
       writeValue(buffer, value.encode());
-    }    else if (value is HomeFrame) {
+    }    else if (value is TranscriptFrame) {
       buffer.putUint8(148);
       writeValue(buffer, value.encode());
-    }    else if (value is SettingsSwatch) {
+    }    else if (value is HomeFrame) {
       buffer.putUint8(149);
       writeValue(buffer, value.encode());
-    }    else if (value is SettingsAppearance) {
+    }    else if (value is SettingsSwatch) {
       buffer.putUint8(150);
       writeValue(buffer, value.encode());
-    }    else if (value is ProviderOption) {
+    }    else if (value is SettingsAppearance) {
       buffer.putUint8(151);
       writeValue(buffer, value.encode());
-    }    else if (value is ProviderKey) {
+    }    else if (value is ProviderOption) {
       buffer.putUint8(152);
       writeValue(buffer, value.encode());
-    }    else if (value is SettingsConnection) {
+    }    else if (value is ProviderKey) {
       buffer.putUint8(153);
       writeValue(buffer, value.encode());
-    }    else if (value is SettingsAutomation) {
+    }    else if (value is SettingsConnection) {
       buffer.putUint8(154);
       writeValue(buffer, value.encode());
-    }    else if (value is SettingsFrame) {
+    }    else if (value is SettingsAutomation) {
       buffer.putUint8(155);
       writeValue(buffer, value.encode());
-    }    else if (value is GuideAction) {
+    }    else if (value is SettingsFrame) {
       buffer.putUint8(156);
       writeValue(buffer, value.encode());
-    }    else if (value is GuidePermissions) {
+    }    else if (value is GuideAction) {
       buffer.putUint8(157);
       writeValue(buffer, value.encode());
-    }    else if (value is GuideRelease) {
+    }    else if (value is GuidePermissions) {
       buffer.putUint8(158);
       writeValue(buffer, value.encode());
-    }    else if (value is GuideHistory) {
+    }    else if (value is GuideRelease) {
       buffer.putUint8(159);
       writeValue(buffer, value.encode());
-    }    else if (value is GuideAbout) {
+    }    else if (value is GuideHistory) {
       buffer.putUint8(160);
       writeValue(buffer, value.encode());
-    }    else if (value is GuideFrame) {
+    }    else if (value is GuideAbout) {
       buffer.putUint8(161);
+      writeValue(buffer, value.encode());
+    }    else if (value is GuideFrame) {
+      buffer.putUint8(162);
       writeValue(buffer, value.encode());
     } else {
       super.writeValue(buffer, value);
@@ -2125,60 +2170,63 @@ class _PigeonCodec extends StandardMessageCodec {
         return value == null ? null : SettingsProvider.values[value];
       case 135:
         final value = readValue(buffer) as int?;
-        return value == null ? null : SettingsCommand.values[value];
+        return value == null ? null : SettingsLoading.values[value];
       case 136:
         final value = readValue(buffer) as int?;
-        return value == null ? null : GuidePage.values[value];
+        return value == null ? null : SettingsCommand.values[value];
       case 137:
         final value = readValue(buffer) as int?;
-        return value == null ? null : GuideCommand.values[value];
+        return value == null ? null : GuidePage.values[value];
       case 138:
-        return TaskFrame.decode(readValue(buffer)!);
+        final value = readValue(buffer) as int?;
+        return value == null ? null : GuideCommand.values[value];
       case 139:
-        return TaskPalette.decode(readValue(buffer)!);
+        return TaskFrame.decode(readValue(buffer)!);
       case 140:
-        return HistoryPreview.decode(readValue(buffer)!);
+        return TaskPalette.decode(readValue(buffer)!);
       case 141:
-        return FilePreview.decode(readValue(buffer)!);
+        return HistoryPreview.decode(readValue(buffer)!);
       case 142:
-        return ComposerFrame.decode(readValue(buffer)!);
+        return FilePreview.decode(readValue(buffer)!);
       case 143:
-        return AlarmFrame.decode(readValue(buffer)!);
+        return ComposerFrame.decode(readValue(buffer)!);
       case 144:
-        return TranscriptLine.decode(readValue(buffer)!);
+        return AlarmFrame.decode(readValue(buffer)!);
       case 145:
-        return TranscriptCard.decode(readValue(buffer)!);
+        return TranscriptLine.decode(readValue(buffer)!);
       case 146:
-        return LiveReply.decode(readValue(buffer)!);
+        return TranscriptCard.decode(readValue(buffer)!);
       case 147:
-        return TranscriptFrame.decode(readValue(buffer)!);
+        return LiveReply.decode(readValue(buffer)!);
       case 148:
-        return HomeFrame.decode(readValue(buffer)!);
+        return TranscriptFrame.decode(readValue(buffer)!);
       case 149:
-        return SettingsSwatch.decode(readValue(buffer)!);
+        return HomeFrame.decode(readValue(buffer)!);
       case 150:
-        return SettingsAppearance.decode(readValue(buffer)!);
+        return SettingsSwatch.decode(readValue(buffer)!);
       case 151:
-        return ProviderOption.decode(readValue(buffer)!);
+        return SettingsAppearance.decode(readValue(buffer)!);
       case 152:
-        return ProviderKey.decode(readValue(buffer)!);
+        return ProviderOption.decode(readValue(buffer)!);
       case 153:
-        return SettingsConnection.decode(readValue(buffer)!);
+        return ProviderKey.decode(readValue(buffer)!);
       case 154:
-        return SettingsAutomation.decode(readValue(buffer)!);
+        return SettingsConnection.decode(readValue(buffer)!);
       case 155:
-        return SettingsFrame.decode(readValue(buffer)!);
+        return SettingsAutomation.decode(readValue(buffer)!);
       case 156:
-        return GuideAction.decode(readValue(buffer)!);
+        return SettingsFrame.decode(readValue(buffer)!);
       case 157:
-        return GuidePermissions.decode(readValue(buffer)!);
+        return GuideAction.decode(readValue(buffer)!);
       case 158:
-        return GuideRelease.decode(readValue(buffer)!);
+        return GuidePermissions.decode(readValue(buffer)!);
       case 159:
-        return GuideHistory.decode(readValue(buffer)!);
+        return GuideRelease.decode(readValue(buffer)!);
       case 160:
-        return GuideAbout.decode(readValue(buffer)!);
+        return GuideHistory.decode(readValue(buffer)!);
       case 161:
+        return GuideAbout.decode(readValue(buffer)!);
+      case 162:
         return GuideFrame.decode(readValue(buffer)!);
       default:
         return super.readValueOfType(type, buffer);
@@ -2442,6 +2490,11 @@ abstract class HomeListener {
 
   void changed(HomeFrame frame);
 
+  /// Volatile observations never invalidate the user's current command revision.
+  void updateLive(int conversationId, LiveReply reply);
+
+  void voiceLevel(int conversationId, int version, double level);
+
   static void setUp(HomeListener? api, {BinaryMessenger? binaryMessenger, String messageChannelSuffix = '',}) {
     messageChannelSuffix = messageChannelSuffix.isNotEmpty ? '.$messageChannelSuffix' : '';
     {
@@ -2456,6 +2509,51 @@ abstract class HomeListener {
           final HomeFrame arg_frame = args[0]! as HomeFrame;
           try {
             api.changed(arg_frame);
+            return wrapResponse(empty: true);
+          } on PlatformException catch (e) {
+            return wrapResponse(error: e);
+          }          catch (e) {
+            return wrapResponse(error: PlatformException(code: 'error', message: e.toString()));
+          }
+        });
+      }
+    }
+    {
+      final pigeonVar_channel = BasicMessageChannel<Object?>(
+          'dev.flutter.pigeon.aries_ui.HomeListener.updateLive$messageChannelSuffix', pigeonChannelCodec,
+          binaryMessenger: binaryMessenger);
+      if (api == null) {
+        pigeonVar_channel.setMessageHandler(null);
+      } else {
+        pigeonVar_channel.setMessageHandler((Object? message) async {
+          final List<Object?> args = message! as List<Object?>;
+          final int arg_conversationId = args[0]! as int;
+          final LiveReply arg_reply = args[1]! as LiveReply;
+          try {
+            api.updateLive(arg_conversationId, arg_reply);
+            return wrapResponse(empty: true);
+          } on PlatformException catch (e) {
+            return wrapResponse(error: e);
+          }          catch (e) {
+            return wrapResponse(error: PlatformException(code: 'error', message: e.toString()));
+          }
+        });
+      }
+    }
+    {
+      final pigeonVar_channel = BasicMessageChannel<Object?>(
+          'dev.flutter.pigeon.aries_ui.HomeListener.voiceLevel$messageChannelSuffix', pigeonChannelCodec,
+          binaryMessenger: binaryMessenger);
+      if (api == null) {
+        pigeonVar_channel.setMessageHandler(null);
+      } else {
+        pigeonVar_channel.setMessageHandler((Object? message) async {
+          final List<Object?> args = message! as List<Object?>;
+          final int arg_conversationId = args[0]! as int;
+          final int arg_version = args[1]! as int;
+          final double arg_level = args[2]! as double;
+          try {
+            api.voiceLevel(arg_conversationId, arg_version, arg_level);
             return wrapResponse(empty: true);
           } on PlatformException catch (e) {
             return wrapResponse(error: e);
@@ -2480,43 +2578,6 @@ class SettingsHost {
   static const MessageCodec<Object?> pigeonChannelCodec = _PigeonCodec();
 
   final String pigeonVar_messageChannelSuffix;
-
-  Future<SettingsFrame> attach() async {
-    final pigeonVar_channelName = 'dev.flutter.pigeon.aries_ui.SettingsHost.attach$pigeonVar_messageChannelSuffix';
-    final pigeonVar_channel = BasicMessageChannel<Object?>(
-      pigeonVar_channelName,
-      pigeonChannelCodec,
-      binaryMessenger: pigeonVar_binaryMessenger,
-    );
-    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(null);
-    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
-
-    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
-        pigeonVar_replyList,
-        pigeonVar_channelName,
-        isNullValid: false,
-    )
-    ;
-    return pigeonVar_replyValue! as SettingsFrame;
-  }
-
-  Future<void> displayed(int revision) async {
-    final pigeonVar_channelName = 'dev.flutter.pigeon.aries_ui.SettingsHost.displayed$pigeonVar_messageChannelSuffix';
-    final pigeonVar_channel = BasicMessageChannel<Object?>(
-      pigeonVar_channelName,
-      pigeonChannelCodec,
-      binaryMessenger: pigeonVar_binaryMessenger,
-    );
-    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(<Object?>[revision]);
-    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
-
-    _extractReplyValueOrThrow(
-        pigeonVar_replyList,
-        pigeonVar_channelName,
-        isNullValid: true,
-    )
-    ;
-  }
 
   Future<bool> submit(int revision, SettingsCommand command, String value) async {
     final pigeonVar_channelName = 'dev.flutter.pigeon.aries_ui.SettingsHost.submit$pigeonVar_messageChannelSuffix';
@@ -2574,37 +2635,6 @@ class SettingsHost {
     )
     ;
     return pigeonVar_replyValue! as bool;
-  }
-}
-
-abstract class SettingsListener {
-  static const MessageCodec<Object?> pigeonChannelCodec = _PigeonCodec();
-
-  void changed(SettingsFrame frame);
-
-  static void setUp(SettingsListener? api, {BinaryMessenger? binaryMessenger, String messageChannelSuffix = '',}) {
-    messageChannelSuffix = messageChannelSuffix.isNotEmpty ? '.$messageChannelSuffix' : '';
-    {
-      final pigeonVar_channel = BasicMessageChannel<Object?>(
-          'dev.flutter.pigeon.aries_ui.SettingsListener.changed$messageChannelSuffix', pigeonChannelCodec,
-          binaryMessenger: binaryMessenger);
-      if (api == null) {
-        pigeonVar_channel.setMessageHandler(null);
-      } else {
-        pigeonVar_channel.setMessageHandler((Object? message) async {
-          final List<Object?> args = message! as List<Object?>;
-          final SettingsFrame arg_frame = args[0]! as SettingsFrame;
-          try {
-            api.changed(arg_frame);
-            return wrapResponse(empty: true);
-          } on PlatformException catch (e) {
-            return wrapResponse(error: e);
-          }          catch (e) {
-            return wrapResponse(error: PlatformException(code: 'error', message: e.toString()));
-          }
-        });
-      }
-    }
   }
 }
 

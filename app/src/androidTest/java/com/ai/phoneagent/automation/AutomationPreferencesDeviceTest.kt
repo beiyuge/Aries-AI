@@ -12,7 +12,7 @@ import com.ai.phoneagent.core.designsystem.theme.ThemeColorStyle
 import com.ai.phoneagent.core.designsystem.theme.ThemeMode
 import com.ai.phoneagent.data.preferences.VirtualDisplayConfigRepository
 import com.ai.phoneagent.data.preferences.virtualDisplayConfigDataStore
-import com.ai.phoneagent.ui.settings.SettingsFlutterFragment
+import com.ai.phoneagent.home.HomeFlutterFragment
 import com.ai.phoneagent.ui.settings.SettingsRoute
 import com.ai.phoneagent.viewmodel.AutomationViewModel
 import com.ai.phoneagent.viewmodel.SettingsViewModel
@@ -71,7 +71,7 @@ class AutomationPreferencesDeviceTest {
             .asMap().filterKeys { it.name !in setOf("rust_preview_level", "auto_approve_automation", "automation_reasoning_effort") }
         val legacy = unrelated()
         try {
-            val baseline = original.copy(level = "BALANCED", reasoningEffort = "default")
+            val baseline = original.copy(level = "BALANCED", reasoningEffort = "medium")
             assertTrue(runtime.changeOptions(baseline))
             ActivityScenario.launch(FragmentActivity::class.java).use { scenario ->
                 scenario.awaitHostFocus()
@@ -89,9 +89,9 @@ class AutomationPreferencesDeviceTest {
                         delay(300)
                         scenario.onActivity { activity ->
                             val host = activity.supportFragmentManager.fragments
-                                .filterIsInstance<SettingsFlutterFragment>().singleOrNull()
+                                .filterIsInstance<HomeFlutterFragment>().singleOrNull()
                             if (host?.flutterEngine?.renderer?.isDisplayingFlutterUi == true) {
-                                host.rendered?.takeIf(match)?.let { found.complete(it) }
+                                host.rendered?.settings?.takeIf { it.loading == null }?.takeIf(match)?.let { found.complete(it) }
                             }
                         }
                     }
@@ -100,7 +100,7 @@ class AutomationPreferencesDeviceTest {
                 suspend fun send(frame: SettingsFrame, command: SettingsCommand, value: String = ""): Boolean {
                     val ack = CompletableDeferred<Boolean>()
                     scenario.onActivity { activity ->
-                        activity.supportFragmentManager.fragments.filterIsInstance<SettingsFlutterFragment>().single()
+                        activity.supportFragmentManager.fragments.filterIsInstance<HomeFlutterFragment>().single()
                             .submit(frame.revision, command, value) { ack.complete(it.getOrThrow()) }
                     }
                     return withTimeout(30_000) { ack.await() }

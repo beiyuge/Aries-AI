@@ -21,6 +21,8 @@ class VirtualDisplayConfigRepository(context: Context) {
         val dpi = intPreferencesKey("virtual_display_dpi")
         val width = intPreferencesKey("virtual_display_width")
         val height = intPreferencesKey("virtual_display_height")
+        val webTools = booleanPreferencesKey("chat_web_tools")
+        val shizukuTools = booleanPreferencesKey("chat_shizuku_tools")
         val countdown = booleanPreferencesKey("auto_approve_automation")
         val approvalLevel = stringPreferencesKey("rust_preview_level")
         val reasoningEffort = stringPreferencesKey("automation_reasoning_effort")
@@ -29,7 +31,9 @@ class VirtualDisplayConfigRepository(context: Context) {
     data class AutomationSettings(
         val level: String = "BALANCED",
         val countdown: Boolean = true,
-        val reasoningEffort: String = ReasoningEffort.DEFAULT.wire,
+        val reasoningEffort: String = ReasoningEffort.MEDIUM.wire,
+        val webTools: Boolean = true,
+        val shizukuTools: Boolean = true,
     )
     data class Display(val width: Int = 1088, val height: Int = 1920, val dpi: Int = 480)
 
@@ -37,7 +41,9 @@ class VirtualDisplayConfigRepository(context: Context) {
         AutomationSettings(
             level = it[Keys.approvalLevel] ?: "BALANCED",
             countdown = it[Keys.countdown] ?: true,
-            reasoningEffort = ReasoningEffort.from(it[Keys.reasoningEffort].orEmpty()).wire,
+            webTools = it[Keys.webTools] ?: true,
+            shizukuTools = it[Keys.shizukuTools] ?: true,
+            reasoningEffort = ReasoningEffort.selected(it[Keys.reasoningEffort].orEmpty()).wire,
         )
     }
 
@@ -45,8 +51,10 @@ class VirtualDisplayConfigRepository(context: Context) {
         store.edit {
             it[Keys.approvalLevel] = settings.level
             if ((it[Keys.countdown] ?: true) != settings.countdown) it[Keys.countdown] = settings.countdown
-            val effort = ReasoningEffort.from(settings.reasoningEffort)
-            if (effort == ReasoningEffort.DEFAULT) it.remove(Keys.reasoningEffort)
+            if ((it[Keys.webTools] ?: true) != settings.webTools) it[Keys.webTools] = settings.webTools
+            if ((it[Keys.shizukuTools] ?: true) != settings.shizukuTools) it[Keys.shizukuTools] = settings.shizukuTools
+            val effort = ReasoningEffort.selected(settings.reasoningEffort)
+            if (effort == ReasoningEffort.MEDIUM) it.remove(Keys.reasoningEffort)
             else it[Keys.reasoningEffort] = effort.wire
         }
     }

@@ -5,15 +5,23 @@ abstract final class AutomationCopy {
   static const automaticNote = 'Aries 会根据任务和权限选择执行方式。指定后台时，只在隔离屏幕中操作，无法隔离时会停止。';
   static const active = '任务正在运行，结束后可修改设置。';
   static const reasoning = '模型思考强度';
-  static const reasoningNote = '下次在线聊天或自动化任务生效。默认沿用模型设置，部分模型仅支持开关或不支持调节。';
+  static const reasoningNote =
+      '用于主对话和自动化子 Agent，默认 medium。部分提供商仅支持开关，或不支持所选强度。';
   static const localNote = '本地模型不支持调节思考强度。切回在线模型后会沿用已选档位。';
-  static const efforts = {
-    'default': '默认',
-    'none': '关闭',
-    'low': '低',
-    'medium': '中',
-    'high': '高',
-  };
+  static const efforts = [
+    'minimal',
+    'low',
+    'medium',
+    'high',
+    'xhigh',
+    'max',
+    'ultra',
+  ];
+  static String selected(String? value) => value == 'none'
+      ? 'minimal'
+      : efforts.contains(value)
+      ? value!
+      : 'medium';
   static const policy = '操作确认方式';
   static const levels = {
     'CAUTIOUS': ('谨慎', '首次进入敏感应用前也会询问。'),

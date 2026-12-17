@@ -12,9 +12,15 @@ pub struct Profile {
     host: String,
     model: String,
     effort: ReasoningEffort,
-    /// The home composer requests a streaming text reply, with no automation tools.
     #[serde(default)]
     stream: bool,
+    /// Only a tool-enabled main-agent turn can delegate device work.
+    #[serde(default)]
+    delegate: bool,
+    #[serde(default)]
+    web: bool,
+    #[serde(default)]
+    shizuku: bool,
     max_tokens: Option<u32>,
     temperature: Option<Number>,
     top_p: Option<Number>,
@@ -47,6 +53,7 @@ pub struct Plan {
     text: bool,
     reasoning: Support,
     preserve_reasoning: bool,
+    main_tools: Option<crate::main_tools::Catalog>,
 }
 
 impl Profile {
@@ -71,14 +78,28 @@ impl Profile {
         let openai = ["gpt-5", "o1", "o3", "o4"]
             .iter()
             .any(|prefix| model.starts_with(prefix));
-        let text = self.stream || phone || self.disabled.contains("tools");
+        let text = (self.stream && !self.delegate) || phone || self.disabled.contains("tools");
         let mut fields = Map::new();
         fields.insert("model".into(), json!(self.model));
         fields.insert("stream".into(), Value::Bool(self.stream));
+        let main_tools = (!text && self.stream).then(|| crate::main_tools::Catalog {
+            web: self.web,
+            shizuku: self.shizuku,
+            search: self
+                .web
+                .then(|| crate::main_tools::Search::supported(&self.host, &self.model))
+                .flatten(),
+        });
+        if let Some(catalog) = &main_tools {
+            fields.insert("tools".into(), json!(catalog.schemas()));
+        }
         if !text && !self.glm() {
             for (name, value) in [
-                ("tool_choice", json!("required")),
-                ("parallel_tool_calls", json!(false)),
+                (
+                    "tool_choice",
+                    json!(if self.stream { "auto" } else { "required" }),
+                ),
+                ("parallel_tool_calls", json!(true)),
             ] {
                 if !self.disabled.contains(name) {
                     fields.insert(name.into(), value);
@@ -87,6 +108,26 @@ impl Profile {
         }
         let reasoning = if self.effort == ReasoningEffort::Default {
             Support::Default
+        } else if self.host == "api.deepseek.com" && !phone {
+            // Chat Completions accepts all seven aliases. Never send
+            // sampling controls alongside a thinking request.
+            let enabled = self.effort != ReasoningEffort::None;
+            if !self.disabled.contains("thinking") {
+                fields.insert(
+                    "thinking".into(),
+                    json!({"type":if enabled{"enabled"}else{"disabled"}}),
+                );
+            }
+            if enabled && !self.disabled.contains("reasoning_effort") {
+                fields.insert("reasoning_effort".into(), json!(self.effort));
+                Support::Effort
+            } else if self.disabled.contains("thinking") {
+                Support::Unsupported
+            } else if enabled {
+                Support::Toggle
+            } else {
+                Support::Effort
+            }
         } else if phone || self.disabled.contains(key) {
             Support::Unsupported
         } else {
@@ -111,7 +152,11 @@ impl Profile {
             };
             fields.insert(name.into(), json!(limit));
         }
-        if !openai && !self.glm() && matches!(reasoning, Support::Default | Support::Unsupported) {
+        if !openai
+            && !self.glm()
+            && self.host != "api.deepseek.com"
+            && matches!(reasoning, Support::Default | Support::Unsupported)
+        {
             for (name, number) in [
                 ("temperature", &self.temperature),
                 ("top_p", &self.top_p),
@@ -124,10 +169,13 @@ impl Profile {
         }
         Plan {
             fields,
+            main_tools,
             disabled: self.disabled.clone(),
             text,
             reasoning,
-            preserve_reasoning: !text && self.host == "api.deepseek.com",
+            preserve_reasoning: !text
+                && self.host == "api.deepseek.com"
+                && self.effort != ReasoningEffort::None,
         }
     }
 
@@ -146,6 +194,7 @@ impl Profile {
             "tool_choice",
             "parallel_tool_calls",
             self.reasoning_key(),
+            "reasoning_effort",
         ];
         for name in rejected(&error.body, &options) {
             if previous.fields.contains_key(name) || (name == "tools" && !previous.text) {
@@ -306,4 +355,38 @@ fn rejects_tools(message: &str) -> bool {
             .iter()
             .any(|part| right.starts_with(part))
     })
+}
+
+/// Never surface a gateway's raw answer or echoed credential to the UI.
+pub fn probe_ok(raw: &str) -> bool {
+    let Ok(v) = serde_json::from_str::<Value>(raw) else {
+        return false;
+    };
+    let message = &v["choices"][0]["message"];
+    v["error"].is_null()
+        && message.is_object()
+        && (message["content"].is_string()
+            || message["content"].is_array()
+            || message["reasoning_content"].is_string())
+        && (message["role"].is_null() || message["role"] == "assistant")
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn validate_probes_without_echoing_server_text() {
+        for raw in [
+            r#"{"choices":[{"message":{"role":"assistant","content":"OK"}}]}"#,
+            r#"{"choices":[{"message":{"content":null,"reasoning_content":"ok"}}]}"#,
+        ] {
+            assert!(super::probe_ok(raw));
+        }
+        for raw in [
+            "<html/>",
+            r#"{"choices":[{}]}"#,
+            r#"{"error":{},"choices":[{"message":{"content":"ok"}}]}"#,
+        ] {
+            assert!(!super::probe_ok(raw));
+        }
+    }
 }

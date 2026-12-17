@@ -139,6 +139,7 @@ internal class AndroidTaskHost(
         "scrolled" -> R.string.automation_engine_log_scrolled
         "stale" -> R.string.automation_engine_log_stale
         "unknown" -> R.string.automation_engine_log_unknown
+        "retry_tools" -> R.string.automation_engine_log_retry_tools
         "tool_error" -> R.string.automation_engine_log_tool_error
         "tool_unknown" -> R.string.automation_engine_log_tool_unknown
         "tool_display_locked" -> R.string.automation_engine_log_tool_display_locked

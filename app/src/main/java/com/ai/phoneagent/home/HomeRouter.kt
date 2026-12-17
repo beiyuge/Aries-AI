@@ -128,11 +128,11 @@ internal class HomeRouter(
         if (chat.generating || chat.importing) return false
         val text = chat.draft.trim()
         val files = chat.attachments.attachments.value
-        if (!chat.agent && (files.isNotEmpty() || AlarmRequest.parse(text) == null)) return chat.generate()
-        if (files.isNotEmpty() || text.isEmpty()) {
-            toast(if (files.isNotEmpty()) R.string.home_agent_attachments else R.string.home_agent_needs_text)
-            return false
-        }
+        // Keep the OS alarm editor available offline. Configured chat models
+        // always receive user requests through the same tool-enabled turn.
+        val profile = chat.profile.value
+        val offline = profile?.let { it.local || (!it.aries && it.keyId.isEmpty()) } == true
+        if (!offline || files.isNotEmpty() || AlarmRequest.parse(text) == null) return chat.generate()
         return open(LaunchArgs(
             automationTask = text, automationAutoStart = true, draft = HomeDraft(conversation, chat.draftVersion),
         ))
@@ -147,6 +147,7 @@ internal class HomeRouter(
         if (!chat.bindRun(rowId, index, message, id)) return
         val accepted = open(LaunchArgs(
             runId = id, automationTask = instruction, background = message.automationBackground,
+            expectedProfile = chat.profile.value,
             automationAutoStart = true,
         ))
         if (!accepted) chat.launchFailed(id)

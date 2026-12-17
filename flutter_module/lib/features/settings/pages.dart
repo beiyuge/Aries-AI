@@ -57,27 +57,64 @@ class _Page extends StatelessWidget {
                   alignment: Alignment.topCenter,
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 680),
-                    child: SingleChildScrollView(
-                      key: PageStorageKey(frame.page),
-                      keyboardDismissBehavior:
-                          ScrollViewKeyboardDismissBehavior.onDrag,
-                      padding: EdgeInsets.all(padding),
-                      child: SizedBox(width: double.infinity, child: body),
-                    ),
+                    child: frame.page == SettingsDestination.model
+                        ? body
+                        : SingleChildScrollView(
+                            key: PageStorageKey(frame.page),
+                            keyboardDismissBehavior:
+                                ScrollViewKeyboardDismissBehavior.onDrag,
+                            padding: EdgeInsets.all(padding),
+                            child: SizedBox(
+                              width: double.infinity,
+                              child: body,
+                            ),
+                          ),
                   ),
                 ),
               ),
             ),
           ),
         ),
-        if (models != null) ...[
-          ModalBarrier(
-            color: Theme.of(context).colorScheme.scrim.withValues(alpha: .4),
-            semanticsLabel: '关闭模型选择',
-            onDismiss: () => submit(SettingsCommand.dismissModels),
+        AnimatedSwitcher(
+          duration: AriesMotion.time(context, AriesMotion.reveal),
+          reverseDuration: AriesMotion.time(context, AriesMotion.effects),
+          switchInCurve: AriesMotion.enter,
+          switchOutCurve: Curves.easeIn,
+          layoutBuilder: (current, old) => Stack(
+            fit: StackFit.expand,
+            children: [
+              for (final page in old)
+                IgnorePointer(child: ExcludeSemantics(child: page)),
+              ?current,
+            ],
           ),
-          _ModelPicker(frame.connection!, models, submit),
-        ],
+          transitionBuilder: (child, animation) => FadeTransition(
+            opacity: animation,
+            child: SlideTransition(
+              position: Tween(
+                begin: const Offset(0, .04),
+                end: Offset.zero,
+              ).animate(animation),
+              child: child,
+            ),
+          ),
+          child: models == null
+              ? const SizedBox.shrink()
+              : Stack(
+                  key: ValueKey(frame.connection?.testing),
+                  fit: StackFit.expand,
+                  children: [
+                    ModalBarrier(
+                      color: Theme.of(
+                        context,
+                      ).colorScheme.scrim.withValues(alpha: .4),
+                      semanticsLabel: '关闭模型选择',
+                      onDismiss: () => submit(SettingsCommand.dismissModels),
+                    ),
+                    _ModelPicker(frame.connection!, models, submit),
+                  ],
+                ),
+        ),
         if (busy) const ModalBarrier(dismissible: false),
       ],
     );

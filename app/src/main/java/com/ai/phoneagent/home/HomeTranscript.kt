@@ -36,11 +36,12 @@ internal class HomeTranscript(
 )
 
 @Composable
-internal fun rememberTranscript(router: HomeRouter, visible: Boolean, style: MessageStyle): HomeTranscript? {
+internal fun rememberTranscript(
+    router: HomeRouter, visible: Boolean, style: MessageStyle, window: MessageWindow,
+): HomeTranscript? {
     val context = LocalContext.current
     val chat = router.chat
     val row = chat.book?.active?.takeIf { it.messages.isNotEmpty() } ?: return null
-    val window = remember(row.id, row.messages) { MessageWindow(row) }
     val plain by chat.plainMessages.collectAsState(initial = false)
     val runtime = router.automation.runtime
     val frame by runtime.task.collectAsState()
@@ -51,11 +52,19 @@ internal fun rememberTranscript(router: HomeRouter, visible: Boolean, style: Mes
     var seconds by remember(row.id) { mutableStateOf<Int?>(null) }
     val candidate = chat.countdownCandidate
     val eligible = visible && !running && !chat.generating && options?.countdown == true
-    LaunchedEffect(candidate, eligible, row.id) {
+    LaunchedEffect(candidate, eligible, row.id, options?.level) {
         seconds = null
         val message = candidate ?: return@LaunchedEffect
         val goal = message.card?.instruction ?: return@LaunchedEffect
-        if (!eligible || row.messages.lastOrNull() !== message || !canUseCountdown(goal) ||
+        if (!eligible || row.messages.lastOrNull() !== message) return@LaunchedEffect
+        if (options?.level == "FULL" && ExecutionPlan.resolve(goal, message.automationBackground) {
+                DeviceCapabilities.read(context)
+            } !is ExecutionPlan.Unavailable) {
+            if (chat.countdownCandidate === message && router.page == 1 && !router.pickerVisible &&
+                runtime.options.value == options && !router.automation.busy) router.confirm(row.id, row.messages.lastIndex, message)
+            return@LaunchedEffect
+        }
+        if (!canUseCountdown(goal) ||
             AlarmRequest.parse(goal) != null || ExecutionPlan.resolve(goal, message.automationBackground) {
                 DeviceCapabilities.read(context)
             } !is ExecutionPlan.Screen) return@LaunchedEffect
@@ -84,11 +93,12 @@ internal fun rememberTranscript(router: HomeRouter, visible: Boolean, style: Mes
                 stopping && current != null, seconds.takeIf { candidate === msg })
         }
     }
+    val live = chat.stream?.display?.takeIf { it.conversationId == row.id }
     val state = TranscriptFrame(
         version = window.version, length = row.messages.size.toLong(), scroll = chat.scrollSignal,
         plain = plain, expandThinking = expanded, wrapCode = style.wrap, lineNumbers = style.numbers,
         collapseCode = style.collapse, cards = cards,
-        live = chat.stream?.display?.takeIf { it.conversationId == row.id }?.reply,
+        live = remember(live) { live?.reply },
     )
     return HomeTranscript(window, state) { command, token, value ->
         if (!visible || chat.book?.active !== row || token !in 0L until row.messages.size.toLong()) {
@@ -156,28 +166,23 @@ private fun Context.taskCard(
         current != null -> CardAction.CANCEL
         else -> null
     }
-    val status = getString(when {
-        card.rejected -> R.string.automation_scene_rejected
-        finished -> when (result) {
-            TaskStatus.SUCCEEDED -> R.string.ui_v2_success
-            TaskStatus.MODEL_REPORTED_COMPLETE -> R.string.ui_v2_model_reported_completion
-            TaskStatus.SUBMITTED -> R.string.alarm_submitted
-            TaskStatus.STOP -> R.string.ui_v2_stopped
-            TaskStatus.TIMEOUT -> R.string.automation_engine_timeout
-            TaskStatus.CANCELLED -> R.string.ui_v2_cancelled
-            TaskStatus.FAILED -> if (card.logs.isEmpty() && current == null) R.string.home_task_start_failed else R.string.ui_v2_failed
-            else -> R.string.home_task_interrupted
-        }
-        unavailable != null -> unavailable.reason
-        pending -> R.string.automation_scene_need_confirm
-        stopping -> R.string.automation_scene_stop_requested
-        result == TaskStatus.PAUSED -> R.string.ui_v2_paused
-        current == null -> R.string.automation_scene_confirmed
-        current.promptId != 0L -> R.string.automation_engine_action_needed
-        else -> R.string.automation_scene_running
-    })
+    // Use the same machine status as the task page. Only the lifecycle of a
+    // proposal lives outside TaskStatus. Flutter owns the label, icon and tone.
+    val status = when {
+        card.rejected -> "REJECTED"
+        finished -> (result ?: TaskStatus.INTERRUPTED).name
+        unavailable != null -> "BLOCKED"
+        pending -> "PROPOSED"
+        stopping -> "STOPPING"
+        else -> current?.status?.name ?: "STARTING"
+    }
+    val summary = when {
+        unavailable != null -> getString(unavailable.reason)
+        result == TaskStatus.FAILED && card.logs.isEmpty() && current == null -> getString(R.string.home_task_start_failed)
+        else -> current?.message
+    }
     return TranscriptCard(
-        index = index.toLong(), command = card.instruction, status = status, summary = current?.message,
+        index = index.toLong(), command = card.instruction, status = status, summary = summary,
         background = msg.automationBackground, details = current != null, action = action,
         enabled = if (action == CardAction.CANCEL) !stopping else !busy && action != null,
         countdown = seconds?.toLong(),

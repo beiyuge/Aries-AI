@@ -48,6 +48,7 @@
     <string name="automation_engine_log_end">任务已结束</string>
     <string name="automation_engine_log_unknown">上一步结果不明，正在重新读取界面以便核实</string>
     <string name="automation_engine_log_stale">目标已变化，正在重新定位</string>
+    <string name="automation_engine_log_retry_tools">本轮未执行，正在根据可用工具重试</string>
     <string name="automation_engine_log_tool_error">工具参数不正确，正在重新选择</string>
     <string name="automation_engine_log_tool_unknown">模型选择了未提供的工具，正在按本轮清单重选</string>
     <string name="automation_engine_log_tool_display_locked">本次任务的执行屏幕已固定，正在选择其他操作</string>

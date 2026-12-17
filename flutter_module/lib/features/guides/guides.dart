@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import '../../core/android_surface.dart';
 import '../../core/task_api.g.dart';
+import '../../design_system/motion.dart';
 import 'about.dart';
 import 'guide_components.dart';
 import 'guide_copy.dart';
@@ -59,8 +60,9 @@ class _AriesGuidesState extends AndroidSurface<AriesGuides, GuideFrame>
       pending,
       (action) => submit(frame, action),
     );
-    return KeyedSubtree(
-      key: ValueKey((frame.page, frame.firstRun)),
+    return MotionPages(
+      key: ValueKey(frame.firstRun),
+      index: frame.page.index,
       child: switch (frame.page) {
         GuidePage.welcome ||
         GuidePage.agreement ||

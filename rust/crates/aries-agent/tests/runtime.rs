@@ -174,14 +174,25 @@ fn unavailable_or_failed_virtual_display_never_reads_the_foreground() {
 }
 
 #[test]
-fn invalid_route_cannot_select_a_default_display_or_repeat() {
+fn invalid_route_retries_only_the_selector_without_defaulting_to_a_display() {
     for event in [
         call("tap", json!({"element":[12,13],"background":true})),
         call("select_display", json!({"background":"maybe"})),
         call("select_display", json!({"app":"weather"})),
     ] {
-        let (turns, end) = script(request(None, true), vec![event]);
-        assert_eq!(turns.len(), 1);
+        let (turns, end) = script(request(None, true), vec![event; 4]);
+        assert_eq!(turns.len(), 4);
+        assert!(
+            turns
+                .iter()
+                .all(|turn| turn["effect"]["type"] == "request" && turn["background"].is_null())
+        );
+        assert!(
+            turns[1]["effect"]["messages"][0]["content"]
+                .as_str()
+                .unwrap()
+                .contains("重新调用")
+        );
         assert_eq!(
             turns[0]["effect"]["tools"][0]["function"]["name"],
             "select_display"

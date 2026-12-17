@@ -1,8 +1,11 @@
 import 'package:flutter/material.dart';
 import '../../core/task_api.g.dart';
 import '../../design_system/expressive.dart';
+import '../../design_system/motion.dart';
+import '../automation/task_state.dart';
 import 'chat_actions.dart';
 import 'rich_message.dart';
+import 'reveal_anchor.dart';
 
 typedef MessageAction =
     Future<bool> Function(HomeCommand command, {String? value});
@@ -20,6 +23,8 @@ class MessageView extends StatelessWidget {
     required this.newer,
     required this.send,
     required this.save,
+    this.expanded,
+    this.onExpand,
   });
   final TranscriptLine line;
   final TranscriptFrame options;
@@ -27,6 +32,8 @@ class MessageView extends StatelessWidget {
   final bool pending, busy, newer;
   final MessageAction send;
   final SaveFile save;
+  final bool? expanded;
+  final ValueChanged<bool>? onExpand;
 
   Future<void> _edit(BuildContext context) async {
     final value = await showDialog<String>(
@@ -153,7 +160,8 @@ class MessageView extends StatelessWidget {
             if (line.thinking?.trim().isNotEmpty == true)
               _Thinking(
                 text: line.thinking!,
-                expanded: options.expandThinking,
+                expanded: expanded ?? options.expandThinking,
+                onExpand: onExpand,
                 elapsed: line.thinkingMs,
               ),
             if (task != null)
@@ -179,10 +187,14 @@ class LiveMessage extends StatelessWidget {
     required this.reply,
     required this.options,
     required this.save,
+    this.expanded,
+    this.onExpand,
   });
   final LiveReply reply;
   final TranscriptFrame options;
   final SaveFile save;
+  final bool? expanded;
+  final ValueChanged<bool>? onExpand;
   @override
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
@@ -191,7 +203,8 @@ class LiveMessage extends StatelessWidget {
       if (reply.thinking?.trim().isNotEmpty == true)
         _Thinking(
           text: reply.thinking!,
-          expanded: options.expandThinking,
+          expanded: expanded ?? options.expandThinking,
+          onExpand: onExpand,
           live: true,
         ),
       if (reply.body.isNotEmpty)
@@ -249,11 +262,13 @@ class _Thinking extends StatefulWidget {
   const _Thinking({
     required this.text,
     required this.expanded,
+    this.onExpand,
     this.elapsed,
     this.live = false,
   });
   final String text;
   final bool expanded, live;
+  final ValueChanged<bool>? onExpand;
   final int? elapsed;
 
   @override
@@ -262,6 +277,7 @@ class _Thinking extends StatefulWidget {
 
 class _ThinkingState extends State<_Thinking> {
   late bool expanded = widget.expanded;
+  bool anchored = false;
   @override
   void didUpdateWidget(_Thinking old) {
     super.didUpdateWidget(old);
@@ -283,7 +299,10 @@ class _ThinkingState extends State<_Thinking> {
       child: Material(
         clipBehavior: Clip.antiAlias,
         color: colors.surfaceContainer,
-        borderRadius: BorderRadius.circular(Expressive.radius),
+        animationDuration: AriesMotion.time(context, AriesMotion.reveal),
+        borderRadius: BorderRadius.circular(
+          expanded ? Expressive.radius : Expressive.large,
+        ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -291,7 +310,11 @@ class _ThinkingState extends State<_Thinking> {
               expanded: expanded,
               button: true,
               child: InkWell(
-                onTap: () => setState(() => expanded = !expanded),
+                onTap: () {
+                  anchored = true;
+                  setState(() => expanded = !expanded);
+                  widget.onExpand?.call(expanded);
+                },
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(minHeight: 48),
                   child: Padding(
@@ -308,7 +331,11 @@ class _ThinkingState extends State<_Thinking> {
                           child: Text(label, style: theme.textTheme.labelLarge),
                         ),
                         AnimatedRotation(
-                          duration: Expressive.motion(context),
+                          curve: AriesMotion.move,
+                          duration: AriesMotion.time(
+                            context,
+                            AriesMotion.reveal,
+                          ),
                           turns: expanded ? 0.5 : 0,
                           child: const Icon(Icons.expand_more_rounded),
                         ),
@@ -318,19 +345,27 @@ class _ThinkingState extends State<_Thinking> {
                 ),
               ),
             ),
-            if (expanded)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-                child: SelectionArea(
-                  child: Text(
-                    widget.text,
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      height: 1.6,
-                      color: colors.onSurfaceVariant,
+            RevealAnchor(
+              anchored: anchored,
+              child: MotionReveal(
+                show: expanded,
+                onEnd: () {
+                  if (mounted && anchored) setState(() => anchored = false);
+                },
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                  child: SelectionArea(
+                    child: Text(
+                      widget.text,
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        height: 1.6,
+                        color: colors.onSurfaceVariant,
+                      ),
                     ),
                   ),
                 ),
               ),
+            ),
           ],
         ),
       ),
@@ -352,7 +387,33 @@ class _TaskCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
+    final state = TaskState.fromWire(card.status);
+    final (icon, label) = switch (card.status) {
+      'REJECTED' => (Icons.block_rounded, '已拒绝执行'),
+      'PROPOSED' => (Icons.pan_tool_alt_outlined, '等待确认'),
+      'BLOCKED' => (Icons.lock_outline_rounded, '暂时无法执行'),
+      'STARTING' => (Icons.hourglass_top_rounded, '正在启动'),
+      'STOPPING' => (Icons.stop_circle_outlined, '正在停止任务'),
+      _ => (
+        state.icon,
+        switch (state) {
+          TaskState.submitted => '已提交闹钟，请在时钟里核实',
+          TaskState.reported => '模型报告已完成 · 待核验',
+          TaskState.stopped => '任务已自动终止',
+          TaskState.cancelled => '任务已取消',
+          _ => state.title,
+        },
+      ),
+    };
+    final tone = state.error
+        ? colors.error
+        : state.done && state != TaskState.success
+        ? colors.onSurfaceVariant
+        : colors.primary;
     final stop = card.action == CardAction.cancel;
+    final perform = card.enabled && !pending
+        ? () => send(HomeCommand.taskAction)
+        : null;
     final action = switch (card.action) {
       CardAction.retry => '重新执行',
       CardAction.setup => '检查权限',
@@ -372,21 +433,16 @@ class _TaskCard extends StatelessWidget {
           children: [
             Row(
               children: [
-                Icon(
-                  stop
-                      ? Icons.play_circle_outline_rounded
-                      : Icons.task_alt_rounded,
-                  color: colors.primary,
+                MotionSwap(
+                  child: Icon(icon, key: ValueKey(card.status), color: tone),
                 ),
                 const SizedBox(width: 10),
                 Expanded(
                   child: Semantics(
                     liveRegion: true,
                     child: Text(
-                      card.status,
-                      style: theme.textTheme.labelLarge?.copyWith(
-                        color: colors.primary,
-                      ),
+                      label,
+                      style: theme.textTheme.labelLarge?.copyWith(color: tone),
                     ),
                   ),
                 ),
@@ -434,7 +490,9 @@ class _TaskCard extends StatelessWidget {
                             : () => send(HomeCommand.taskDetails),
                         child: const Text('任务详情'),
                       ),
-                    if (action != null)
+                    if (action != null && card.action == CardAction.retry)
+                      OutlinedButton(onPressed: perform, child: Text(action))
+                    else if (action != null)
                       FilledButton(
                         style: stop
                             ? FilledButton.styleFrom(
@@ -442,9 +500,7 @@ class _TaskCard extends StatelessWidget {
                                 foregroundColor: colors.onErrorContainer,
                               )
                             : null,
-                        onPressed: card.enabled && !pending
-                            ? () => send(HomeCommand.taskAction)
-                            : null,
+                        onPressed: perform,
                         child: Text(action),
                       ),
                   ],

@@ -1,7 +1,7 @@
 import 'dart:async';
 
 import 'package:aries_ui/core/task_api.g.dart';
-import 'package:aries_ui/features/settings/settings.dart';
+import 'package:aries_ui/features/home/home.dart';
 import 'package:aries_ui/features/automation/automation_copy.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -31,11 +31,15 @@ SettingsFrame preferences({
     level: 'BALANCED',
     reasoning: 'medium',
     countdown: false,
+    webTools: true,
+    shizukuTools: true,
   ),
 );
 
 Future<void> show(WidgetTester tester, SettingsTestHost host) async {
-  await tester.pumpWidget(AriesSettings(host: host));
+  await tester.pumpWidget(
+    AriesHome(host: SettingsHomeHost(host), settingsHost: host),
+  );
   await tester.pumpAndSettle();
 }
 
@@ -48,7 +52,11 @@ Future<void> tap(WidgetTester tester, String label) async {
 }
 
 Future<void> update(WidgetTester tester, SettingsFrame frame) async {
-  (tester.state(find.byType(AriesSettings)) as SettingsListener).changed(frame);
+  final host =
+      tester.widget<AriesHome>(find.byType(AriesHome)).settingsHost!
+          as SettingsTestHost;
+  host.current = frame;
+  (tester.state(find.byType(AriesHome)) as HomeListener).changed(host.home);
   await tester.pumpAndSettle();
 }
 
@@ -92,7 +100,11 @@ void main() {
       expect(find.text(AutomationCopy.warning), findsNothing);
       expect(find.text(AutomationCopy.active), findsOneWidget);
       expect(
-        tester.widget<SwitchListTile>(find.byType(SwitchListTile)).onChanged,
+        tester
+            .widget<SwitchListTile>(
+              find.widgetWithText(SwitchListTile, AutomationCopy.countdown),
+            )
+            .onChanged,
         isNull,
       );
       expect(
@@ -110,11 +122,21 @@ void main() {
     (tester) async {
       final host = SettingsTestHost(preferences());
       await show(tester, host);
-      await tap(tester, '高');
+      await tap(tester, '网页读取与搜索');
+      expect(
+        tester
+            .widget<SwitchListTile>(
+              find.widgetWithText(SwitchListTile, 'Shizuku 系统查询'),
+            )
+            .onChanged,
+        isNull,
+      );
+      await tap(tester, 'high');
       await tap(tester, '谨慎');
       await tap(tester, '便捷');
       await tap(tester, AutomationCopy.countdown);
       expect(host.events, [
+        (1, SettingsCommand.webTools, 'false'),
         (1, SettingsCommand.reasoning, 'high'),
         (1, SettingsCommand.level, 'CAUTIOUS'),
         (1, SettingsCommand.level, 'CONVENIENT'),
@@ -139,7 +161,7 @@ void main() {
       final ack = Completer<bool>();
       final host = SettingsTestHost(preferences())..reply = ack.future;
       await show(tester, host);
-      await tap(tester, '低');
+      await tap(tester, 'low');
       expect(
         tester
             .widget<ChoiceChip>(find.byKey(const ValueKey('effort-high')))

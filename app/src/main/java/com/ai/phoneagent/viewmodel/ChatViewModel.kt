@@ -16,6 +16,8 @@ import com.ai.phoneagent.core.automation.TaskStatus
 import com.ai.phoneagent.data.local.StoredMessageRecord
 import com.ai.phoneagent.data.local.StoredTaskCard
 import com.ai.phoneagent.data.preferences.AppPreferencesRepository
+import com.ai.phoneagent.data.preferences.ChatProfile
+import com.ai.phoneagent.home.ContextPlan
 import com.ai.phoneagent.data.preferences.MainUiPreferencesRepository
 import com.ai.phoneagent.helper.AttachmentManager
 import com.ai.phoneagent.home.AttachmentIntake
@@ -83,7 +85,6 @@ internal class ChatViewModel(
     var readFailed by mutableStateOf(false)
         private set
     private var loading: Job? = null
-    var agent by mutableStateOf(false)
     var draft by mutableStateOf("")
         private set
     var draftVersion by mutableLongStateOf(0L)
@@ -95,6 +96,26 @@ internal class ChatViewModel(
         private set
     private val owner = ChatRequestOwner()
     private var generation: Job? = null
+
+    // Ephemeral by design. No key, screenshot or serialized invocation is stored in Room.
+    // A restored card may show its receipt but must not replay a model request.
+    private class ParentTurn(
+        val conversation: Long,
+        var card: StoredMessageRecord,
+        val profile: ChatProfile,
+        val plan: ContextPlan,
+        val retry: Boolean,
+        val images: Boolean,
+        val effort: ReasoningEffort,
+        val response: ChatReply,
+    ) {
+        var runId: String? = null
+        val devices = response.devices
+        val results = linkedMapOf<String, TaskSnapshot>()
+        val next get() = devices.getOrNull(results.size)
+        var terminal: TaskSnapshot? = null
+    }
+    private val parents = mutableMapOf<Long, ParentTurn>()
 
     fun load(restore: Boolean) {
         if (book != null || loading?.isActive == true) return
@@ -111,7 +132,7 @@ internal class ChatViewModel(
                 return@launch
             }
             runtime.task.filterNotNull().collect { task ->
-                if (task.status.isTerminal) book?.let { change(it.receipt(task)) }
+                if (task.status.isTerminal) receive(task)
             }
         }
     }
@@ -127,6 +148,10 @@ internal class ChatViewModel(
             val saved = drafts.remove(next.activeId)
             replaceDraft(saved?.text.orEmpty())
             attachments = saved?.files ?: AttachmentManager(app)
+        }
+        parents.entries.removeAll { (id, parent) ->
+            val last = next.rows.firstOrNull { it.id == id }?.messages?.lastOrNull()
+            if (parent.runId == null) last !== parent.card else last?.runId != parent.runId
         }
         book = next
         archive.save(next)
@@ -183,6 +208,10 @@ internal class ChatViewModel(
                 return false
             }
         }
+        if (parents[row.id]?.runId != null) {
+            events.trySend(Notice(R.string.home_retry_active_task))
+            return false
+        }
         if (!owner.begin(row.id)) return false
         disarm()
         val version = draftVersion
@@ -199,6 +228,11 @@ internal class ChatViewModel(
                 val turn = input.take(plan.target) + updated
                 val images = plan.indexes.any { i -> turn[i].attachments.any { it.imageMime != null } }
                 val connection = client.connect(config, images, effort)
+                connection.tools.webEnabled = { runtime.options.value?.webTools == true && profile.value == config }
+                connection.tools.systemEnabled = {
+                    val options = runtime.options.value
+                    options?.level == "FULL" && options.shizukuTools && profile.value == config
+                }
                 currentCoroutineContext().ensureActive()
                 if (connection.insecure) events.trySend(Notice(R.string.home_http_warning))
                 val history = client.history(turn, plan, retry)
@@ -224,7 +258,12 @@ internal class ChatViewModel(
                 val reply = request.collect(history, retry)
                 currentCoroutineContext().ensureActive()
                 if (reply == null) finish(row.id, R.string.home_chat_stopped)
-                else finish(row.id, reply, SystemClock.elapsedRealtime() - now)
+                else {
+                    val card = finish(row.id, reply, SystemClock.elapsedRealtime() - now)
+                    if (card != null && reply.handoff != null) {
+                        parents[row.id] = ParentTurn(row.id, card, config, plan, retry, images, effort, reply)
+                    }
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: AttachmentUnavailable) {
@@ -236,9 +275,7 @@ internal class ChatViewModel(
                     R.string.chat_server_busy else R.string.home_chat_failed
                 if (submitted) finish(row.id, message) else events.trySend(Notice(message))
             } finally {
-                stream = null
-                owner.finish(row.id)
-                generating = false
+                release(row.id)
             }
         }
         return true
@@ -252,14 +289,97 @@ internal class ChatViewModel(
         }
     }
 
-    private fun finish(id: Long, reply: ChatReply, elapsed: Long) {
+    private fun finish(id: Long, reply: ChatReply, elapsed: Long): StoredMessageRecord? {
         val messages = reply.messages(app.getString(R.string.app_name), elapsed,
             app.getString(R.string.automation_invalid_handoff))
-        if (messages.isEmpty()) return finish(id, R.string.home_no_answer)
+        if (messages.isEmpty()) {
+            finish(id, R.string.home_no_answer)
+            return null
+        }
         book?.let { current ->
             change(current.update(id) { it.copy(messages = it.messages + messages, updatedAt = System.currentTimeMillis()) })
             if (visible && current.activeId == id && draft.isBlank() && attachments.attachments.value.isEmpty()) {
-                countdownCandidate = messages.lastOrNull()?.takeIf { it.card != null && runtime.options.value?.countdown == true }
+                countdownCandidate = messages.lastOrNull()?.takeIf {
+                    it.card != null && runtime.options.value?.countdown == true && reply.autoEligible
+                }
+            }
+        }
+        return messages.lastOrNull()?.takeIf { it.card != null }
+    }
+
+    private fun release(id: Long) {
+        stream = null
+        owner.finish(id)
+        generating = false
+        resumeParent()
+    }
+
+    private fun receive(task: TaskSnapshot) {
+        val current = book ?: return
+        val updated = current.receipt(task)
+        if (updated === current) return
+        change(updated)
+        val parent = parents.values.singleOrNull { it.runId == task.runId } ?: return
+        val call = parent.next?.takeIf { it.instruction == task.goal } ?: return
+        parent.results[call.id] = task.copy(log = "")
+        // Never schedule another operation after cancellation, a failed or
+        // uncertain outcome, or a user/provider change.
+        val next = parent.next
+        if (next != null && task.status == TaskStatus.SUCCEEDED && profile.value == parent.profile) {
+            val proposal = StoredMessageRecord(app.getString(R.string.app_name), next.instruction, false,
+                automationBackground = next.background, card = StoredTaskCard(next.instruction), structured = true)
+            parent.runId = null
+            parent.card = proposal
+            change(updated.update(parent.conversation) {
+                it.copy(messages = it.messages + proposal, updatedAt = System.currentTimeMillis())
+            })
+            if (visible && updated.activeId == parent.conversation && draft.isBlank() &&
+                attachments.attachments.value.isEmpty() && runtime.options.value?.countdown == true &&
+                parent.response.autoEligible) countdownCandidate = proposal
+            return
+        }
+        for (skipped in parent.devices.drop(parent.results.size)) {
+            parent.results[skipped.id] = TaskSnapshot("", skipped.instruction, task.startedAt, TaskStatus.INTERRUPTED,
+                message = app.getString(R.string.home_child_skipped))
+        }
+        parent.terminal = task
+        resumeParent()
+    }
+
+    /** A second conversation can generate while a child runs. Serialize the
+     * return leg behind that stream, and consume the binding before any IO. */
+    private fun resumeParent() {
+        val parent = parents.values.firstOrNull { it.terminal != null } ?: return
+        val id = parent.conversation
+        val task = checkNotNull(parent.terminal)
+        if (!owner.begin(id)) return
+        parents.remove(id)
+        generating = true
+        generation = viewModelScope.launch {
+            try {
+                val row = book?.rows?.firstOrNull { it.id == id } ?: return@launch
+                val last = row.messages.lastOrNull() ?: return@launch
+                if (last.runId != task.runId || last.card?.outcome != task.status.name) return@launch
+                if (profile.value != parent.profile) return@launch finish(id, R.string.home_reply_unavailable)
+                val connection = client.connect(parent.profile, parent.images, parent.effort)
+                val history = client.history(row.messages, parent.plan, parent.retry)
+                val receipt = ChatProtocol.receipt(parent.response, parent.results)
+                currentCoroutineContext().ensureActive()
+                val now = SystemClock.elapsedRealtime()
+                val display = LiveTurn(id, "result-${task.runId}", app.getString(R.string.app_name))
+                val request = ChatStream(connection, display)
+                stream = request
+                val answer = request.collect(history, parent.retry, receipt)
+                currentCoroutineContext().ensureActive()
+                if (answer == null) finish(id, R.string.home_chat_stopped)
+                else if (answer.text.isBlank() || answer.invalidHandoff) finish(id, R.string.home_reply_unavailable)
+                else finish(id, answer, SystemClock.elapsedRealtime() - now)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                finish(id, R.string.home_reply_unavailable)
+            } finally {
+                release(id)
             }
         }
     }
@@ -290,8 +410,17 @@ internal class ChatViewModel(
     fun bindRun(rowId: Long, index: Int, expected: StoredMessageRecord, runId: String): Boolean {
         val current = book ?: return false
         val card = expected.card ?: return false
-        if (generating || rowId != current.activeId || current.active.messages.getOrNull(index) !== expected ||
+        if (runId.isBlank() || generating || rowId != current.activeId || current.active.messages.getOrNull(index) !== expected ||
             card.rejected || (expected.runId != null && card.outcome == null)) return false
+        val pending = parents[rowId]
+        if (pending != null) {
+            if (pending.card !== expected || pending.runId != null || pending.next?.instruction != card.instruction) return false
+            if (profile.value != pending.profile) {
+                events.trySend(Notice(R.string.home_profile_changed))
+                return false
+            }
+            pending.runId = runId
+        }
         disarm()
         change(current.update(rowId) {
             it.replace(index, expected.copy(runId = runId, card = card.copy(outcome = null, logs = emptyList())))
@@ -305,9 +434,8 @@ internal class ChatViewModel(
         val idx = row.messages.indexOfFirst { it.runId == runId }
         val message = row.messages[idx]
         val card = message.card ?: return
-        if (card.outcome == null) change(current.update(row.id) {
-            it.replace(idx, message.copy(card = card.copy(outcome = TaskStatus.FAILED.name)))
-        })
+        if (card.outcome == null) receive(TaskSnapshot(runId, card.instruction, System.currentTimeMillis(),
+            TaskStatus.FAILED, message = app.getString(R.string.home_task_start_failed)))
     }
 
     override fun onCleared() {

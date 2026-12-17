@@ -12,6 +12,7 @@ import com.ai.phoneagent.automation.NativeRuntimeRunner
 import com.ai.phoneagent.core.automation.AutomationDispatchAuthenticator
 import com.ai.phoneagent.core.automation.TaskSnapshot
 import com.ai.phoneagent.data.AttachmentInfo
+import com.ai.phoneagent.data.preferences.ChatProfile
 import com.ai.phoneagent.navigation.Routes
 import com.ai.phoneagent.viewmodel.AutomationViewModel.HomeDraft
 import com.ai.phoneagent.viewmodel.AutomationViewModel.LaunchEvent
@@ -45,7 +46,7 @@ class HomeRouterTest {
         every { chat.book } returns ConversationBook.open(emptyList(), null, false, 1)
         every { chat.generating } returns false
         every { chat.importing } returns false
-        every { chat.agent } returns false
+        every { chat.profile } returns MutableStateFlow(ChatProfile(false, false, false, "", "", ""))
         every { chat.attachments } returns files
         every { chat.draft } returns "定个闹钟"
         every { chat.draftVersion } returns 5L
@@ -73,12 +74,17 @@ class HomeRouterTest {
         files.addAttachment(AttachmentInfo("/x", "说明.txt", "text/plain", 2, "试试"))
         assertTrue(router.submit())
         verify(exactly = 2) { chat.generate(null, null) }
-        every { chat.agent } returns true
-        assertFalse(router.submit())
         files.clearAttachments()
         every { automation.busy } returns true
         assertFalse(router.submit())
         verify(exactly = 0) { chat.replaceDraft(any()) }
+        verify(exactly = 0) { automation.consumeLaunchArgs(any()) }
+    }
+
+    @Test fun configuredModelsCanDelegateAnAlarmInTheSameConversation() {
+        every { chat.profile } returns MutableStateFlow(ChatProfile(false, false, false, "", "model", "", keyId = "saved"))
+        assertTrue(router.submit())
+        verify(exactly = 1) { chat.generate(null, null) }
         verify(exactly = 0) { automation.consumeLaunchArgs(any()) }
     }
 

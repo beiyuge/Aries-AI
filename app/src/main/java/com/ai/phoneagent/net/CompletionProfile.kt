@@ -19,6 +19,9 @@ internal class CompletionProfile(
     temperature: Float?,
     topP: Float?,
     frequencyPenalty: Float?,
+    delegate: Boolean = false,
+    web: Boolean = false,
+    shizuku: Boolean = false,
 ) {
     @Serializable
     data class Plan(
@@ -27,6 +30,7 @@ internal class CompletionProfile(
         val text: Boolean,
         val reasoning: String,
         val preserveReasoning: Boolean,
+        val mainTools: JsonObject? = null,
     )
 
     private val profile = buildJsonObject {
@@ -34,6 +38,9 @@ internal class CompletionProfile(
         put("model", AutoGlmClient.resolveModel(model))
         put("effort", effort.wire)
         put("stream", stream)
+        put("delegate", delegate)
+        put("web", web)
+        put("shizuku", shizuku)
         maxTokens?.let { put("maxTokens", it) }
         temperature?.let { put("temperature", it) }
         topP?.let { put("topP", it) }

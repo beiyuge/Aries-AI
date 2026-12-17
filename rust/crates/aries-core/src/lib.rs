@@ -25,18 +25,25 @@ pub enum ReasoningEffort {
     #[default]
     Default,
     None,
+    Minimal,
     Low,
     Medium,
     High,
+    Xhigh,
+    Max,
+    Ultra,
 }
 
 impl ReasoningEffort {
     pub fn timeout_ms(self) -> u64 {
         match self {
-            Self::Default | Self::None => 45_000,
+            Self::Default | Self::None | Self::Minimal => 45_000,
             Self::Low => 60_000,
             Self::Medium => 90_000,
             Self::High => 150_000,
+            Self::Xhigh => 180_000,
+            Self::Max => 240_000,
+            Self::Ultra => 300_000,
         }
     }
 }

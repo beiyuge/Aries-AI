@@ -6,26 +6,19 @@ import android.net.Uri
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import com.ai.phoneagent.ui.findActivity
-import androidx.fragment.compose.AndroidFragment
+import com.ai.phoneagent.automation.HomeFrame
+import com.ai.phoneagent.home.HomeSurface
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -38,6 +31,7 @@ import com.ai.phoneagent.core.automation.DeviceCapabilities
 import com.ai.phoneagent.data.preferences.VirtualDisplayConfigRepository.AutomationSettings
 import com.ai.phoneagent.automation.SettingsAppearance
 import com.ai.phoneagent.automation.SettingsCommand
+import com.ai.phoneagent.automation.SettingsLoading
 import com.ai.phoneagent.automation.SettingsDestination
 import com.ai.phoneagent.automation.SettingsFrame
 import com.ai.phoneagent.automation.SettingsProvider
@@ -53,21 +47,44 @@ import com.ai.phoneagent.viewmodel.availablePalettes
 import org.koin.androidx.compose.koinViewModel
 import org.koin.compose.koinInject
 
+internal sealed interface SettingsAction {
+    class Command(val type: SettingsCommand, val value: String) : SettingsAction
+
+    // Deliberately not data classes. A secret must never appear in toString().
+    class Service(
+        val id: String?, val name: String, val endpoint: String, val model: String,
+        val label: String?, val credential: String?,
+    ) : SettingsAction
+    class Key(val id: String?, val label: String, val credential: String?) : SettingsAction
+}
+
+internal class SettingsProjection(val frame: SettingsFrame, val perform: suspend (SettingsAction) -> Boolean)
+
 @Composable
 fun SettingsRoute(
     navController: NavController,
     viewModel: SettingsViewModel = koinViewModel(),
-    isActive: Boolean = true,
     embedded: Boolean = false,
 ) {
+    val projection = projectSettings(navController, viewModel, embedded)
+    val frame = HomeFrame(0, flutterPalette(), 0, true, settings = projection.frame)
+    HomeSurface(frame, settings = projection)
+}
+
+@Composable
+internal fun projectSettings(
+    navController: NavController,
+    viewModel: SettingsViewModel,
+    embedded: Boolean,
+): SettingsProjection {
     val activity = LocalContext.current.findActivity() as ComponentActivity
     val runtime = koinInject<AutomationRuntime>()
     var accessibility by remember(activity) { mutableStateOf<Int?>(null) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    DisposableEffect(lifecycle, isActive, embedded, viewModel, activity) {
+    DisposableEffect(lifecycle, embedded, viewModel, activity) {
         // addObserver also delivers ON_RESUME when switching back to an already resumed tab.
         val observer = LifecycleEventObserver { _, event ->
-            if (isActive && event == Lifecycle.Event.ON_RESUME) {
+            if (event == Lifecycle.Event.ON_RESUME) {
                 viewModel.refreshLocalModelState()
                 val device = DeviceCapabilities.read(activity)
                 accessibility = when {
@@ -90,13 +107,9 @@ fun SettingsRoute(
             !embedded -> navController.popBackStack()
         }
     }
-    BackHandler(enabled = isActive && page != SettingsPage.Home) { back() }
+    BackHandler(enabled = page != SettingsPage.Home) { back() }
     val destination = when (page) {
         SettingsPage.Automation -> SettingsDestination.AUTOMATION
-        SettingsPage.About -> {
-            AboutRoute(navController, onBack = viewModel::openHomePage)
-            return
-        }
         SettingsPage.Home -> SettingsDestination.HOME
         SettingsPage.ModelApi -> SettingsDestination.MODEL
         SettingsPage.Membership -> SettingsDestination.MEMBERSHIP
@@ -109,8 +122,14 @@ fun SettingsRoute(
     } else null
     val controls = if (page == SettingsPage.Automation && options != null) {
         SettingsAutomation(options.level, options.reasoningEffort, options.countdown,
-            editable = !runtime.taskActive.collectAsState().value)
+            editable = !runtime.taskActive.collectAsState().value,
+            webTools = options.webTools, shizukuTools = options.shizukuTools)
     } else null
+    val loading = when {
+        viewModel.loaded -> null
+        viewModel.loadFailed -> SettingsLoading.FAILED
+        else -> SettingsLoading.PENDING
+    }
     val frame = SettingsFrame(
         revision = 0, page = destination, palette = flutterPalette(), embedded = embedded,
         provider = viewModel.provider, providerName = viewModel.providerName,
@@ -119,49 +138,44 @@ fun SettingsRoute(
         checking = viewModel.checking, countdown = options?.countdown?.takeIf { page == SettingsPage.Home },
         accessibility = accessibility?.takeIf { page == SettingsPage.Home }?.let { stringResource(it) },
         automation = controls,
-        connection = if (page == SettingsPage.ModelApi) viewModel.connection() else null,
+        connection = if (page == SettingsPage.ModelApi && loading == null) viewModel.connection() else null,
+        loading = loading,
         appearance = style?.project(),
     )
-    var hosted by remember { mutableStateOf<SettingsFlutterFragment?>(null) }
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        if (viewModel.loadFailed) {
-            TextButton(onClick = viewModel::restoreSettings) { Text(stringResource(R.string.retry)) }
-        } else {
-            if (hosted?.rendered == null) CircularProgressIndicator()
-            AndroidFragment<SettingsFlutterFragment>(modifier = Modifier.fillMaxSize()) { hosted = it }
+    return SettingsProjection(frame) bind@ { action ->
+        if (viewModel.currentPage != page || viewModel.provider != frame.provider) {
+            return@bind false
         }
-    }
-    if (!viewModel.loaded) return
-    SideEffect {
-        hosted?.bind(frame) { action ->
-            if (!isActive || viewModel.currentPage != page || viewModel.provider != frame.provider) {
-                return@bind false
-            }
-            if (action is SettingsAction.Command && action.type == SettingsCommand.BACK) {
-                back()
-                return@bind true
-            }
-            if (page == SettingsPage.ModelApi) return@bind viewModel.modelAction(activity, action)
-            if (action !is SettingsAction.Command) return@bind false
-            if (page == SettingsPage.Automation) {
-                if (options == null || controls?.editable != true) return@bind false
-                val next = options.edit(action, frame.provider) ?: return@bind false
-                return@bind runtime.changeOptions(next, expected = options)
-            }
-            if (page == SettingsPage.Appearance) {
-                return@bind style != null && appearance.update(action.type, action.value)
-            }
-            if (page != SettingsPage.Home) return@bind false
-            when (action.type) {
-                SettingsCommand.OPEN_MODEL -> viewModel.openModelApiPage()
-                SettingsCommand.OPEN_APPEARANCE -> viewModel.navigateTo(SettingsPage.Appearance)
-                SettingsCommand.OPEN_AUTOMATION -> viewModel.navigateTo(SettingsPage.Automation)
-                SettingsCommand.OPEN_PERMISSIONS -> navController.navigate(Routes.PermissionGuide.route)
-                SettingsCommand.OPEN_ABOUT -> viewModel.navigateTo(SettingsPage.About)
-                else -> return@bind false
-            }
-            true
+        if (action is SettingsAction.Command && action.type == SettingsCommand.BACK) {
+            back()
+            return@bind true
         }
+        if (loading != null || !viewModel.loaded) {
+            if (loading != SettingsLoading.FAILED || !viewModel.loadFailed ||
+                action !is SettingsAction.Command || action.type != SettingsCommand.RETRY_LOAD) return@bind false
+            viewModel.restoreSettings()
+            return@bind true
+        }
+        if (page == SettingsPage.ModelApi) return@bind viewModel.modelAction(activity, action)
+        if (action !is SettingsAction.Command) return@bind false
+        if (page == SettingsPage.Automation) {
+            if (options == null || controls?.editable != true) return@bind false
+            val next = options.edit(action, frame.provider) ?: return@bind false
+            return@bind runtime.changeOptions(next, expected = options)
+        }
+        if (page == SettingsPage.Appearance) {
+            return@bind style != null && appearance.update(action.type, action.value)
+        }
+        if (page != SettingsPage.Home) return@bind false
+        when (action.type) {
+            SettingsCommand.OPEN_MODEL -> viewModel.openModelApiPage()
+            SettingsCommand.OPEN_APPEARANCE -> viewModel.navigateTo(SettingsPage.Appearance)
+            SettingsCommand.OPEN_AUTOMATION -> viewModel.navigateTo(SettingsPage.Automation)
+            SettingsCommand.OPEN_PERMISSIONS -> navController.navigate(Routes.PermissionGuide.route)
+            SettingsCommand.OPEN_ABOUT -> navController.navigate(Routes.About.route)
+            else -> return@bind false
+        }
+        true
     }
 }
 
@@ -171,6 +185,10 @@ internal fun AutomationSettings.edit(action: SettingsAction.Command, provider: S
         SettingsCommand.LEVEL -> copy(level = action.value).takeUnless { it.level == AutomationLevel.FULL.name }
         SettingsCommand.CONFIRM_FULL -> copy(level = AutomationLevel.FULL.name).takeIf { action.value.isEmpty() }
         SettingsCommand.REASONING -> copy(reasoningEffort = action.value).takeUnless { provider == SettingsProvider.LOCAL }
+        SettingsCommand.WEB_TOOLS -> action.value.toBooleanStrictOrNull()?.let { copy(webTools = it) }
+            ?.takeUnless { provider == SettingsProvider.LOCAL }
+        SettingsCommand.SHIZUKU_TOOLS -> action.value.toBooleanStrictOrNull()?.let { copy(shizukuTools = it) }
+            ?.takeIf { level == AutomationLevel.FULL.name && provider != SettingsProvider.LOCAL }
         SettingsCommand.COUNTDOWN -> action.value.toBooleanStrictOrNull()?.let { copy(countdown = it) }
         else -> null
     }
@@ -190,6 +208,7 @@ private suspend fun SettingsViewModel.modelAction(activity: Activity, action: Se
                 true
             }
             SettingsCommand.SELECT_MODEL -> selectModel(action.value)
+            SettingsCommand.VERIFY_CONNECTION -> verify(action.value)
             SettingsCommand.REFRESH_MODELS -> discover(automatic = false)
             else -> false
         }
@@ -201,7 +220,7 @@ private suspend fun SettingsViewModel.modelAction(activity: Activity, action: Se
         SettingsCommand.REMOVE_KEY -> removeKey(action.value)
         SettingsCommand.REFRESH_MODELS -> discover(automatic = false)
         SettingsCommand.MANUAL_MODEL -> manualModel(action.value)
-        SettingsCommand.VERIFY_CONNECTION -> verify()
+        SettingsCommand.VERIFY_CONNECTION -> verify(action.value)
         SettingsCommand.KEY_PORTAL -> {
             if (provider != SettingsProvider.OFFICIAL) return false
             activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://open.bigmodel.cn/usercenter/proj-mgmt/apikeys")))

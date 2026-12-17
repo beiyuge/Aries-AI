@@ -167,7 +167,6 @@ dependencies {
     implementation(libs.androidx.fragment.compose)
     implementation(project(":core:common"))
     implementation(project(":core:designsystem"))
-    implementation(project(":core:prompt"))
     implementation(project(":core:shizuku"))
     implementation(project(":feature:updates"))
 

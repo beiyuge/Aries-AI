@@ -22,7 +22,8 @@ internal class ProviderDirectory(
     private val vault: ProviderVault,
     private val scope: CoroutineScope,
 ) {
-    var showing by mutableStateOf(false)
+    enum class Picker { SELECT, TEST }
+    var picker by mutableStateOf<Picker?>(null)
     var loading by mutableStateOf(false)
         private set
     var listing by mutableStateOf<ModelListing?>(null)
@@ -44,7 +45,7 @@ internal class ProviderDirectory(
     fun reset() {
         request?.cancel()
         generation++
-        showing = false
+        picker = null
         listing = null
         loading = false
     }

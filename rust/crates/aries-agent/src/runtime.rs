@@ -212,8 +212,12 @@ impl Session {
             return done(Terminal::Stop, "无法在其他屏幕继续系统闹钟请求");
         }
         let Some(route) = &self.route else {
+            let mut messages = route::messages(&self.agent.config.goal, self.available);
+            if self.agent.planner.invalid_turns > 0 {
+                messages[0].content.push_str(" 上次没有得到唯一有效的工具请求，未执行任何操作。请重新调用一次 select_display，必须提供布尔参数 background。");
+            }
             return Effect::Request {
-                messages: route::messages(&self.agent.config.goal, self.available),
+                messages,
                 tools: Scope::Route.schemas(),
                 image: false,
                 delay_ms,
@@ -284,6 +288,7 @@ impl Session {
                     .and_then(route::select)
                 {
                     Ok(route) => {
+                        self.agent.planner.invalid_turns = 0;
                         self.route = Some(route);
                         self.phase = Phase::Prepare;
                         self.agent.planner.record(Receipt::ok(
@@ -292,7 +297,16 @@ impl Session {
                         ));
                         self.startup(0)
                     }
-                    Err(reason) => failed(format!("未能选择执行屏幕，未操作设备。{reason}")),
+                    Err(reason) => {
+                        let p = &mut self.agent.planner;
+                        p.conversation.retry(reason);
+                        p.invalid_turns += 1;
+                        if p.invalid_turns <= self.agent.config.max_model_retries.clamp(1, 3) {
+                            self.startup(0)
+                        } else {
+                            failed(format!("重试后仍未能选择执行屏幕，未操作设备。{reason}"))
+                        }
+                    }
                 }
             }
             Event::Prepared { ready } if matches!(self.phase, Phase::Prepare) => {

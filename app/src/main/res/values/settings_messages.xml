@@ -16,5 +16,4 @@
     <string name="provider_listing_insecure">当前地址未启用 HTTPS，请使用安全的服务地址。</string>
     <string name="settings_provider_local">本地模型</string>
     <string name="settings_provider_aries">Aries 托管</string>
-    <string name="provider_listing_unlisted">发现 %1$d 个模型。当前模型未在此密钥的目录中列出，你仍可手动测试。</string>
 </resources>

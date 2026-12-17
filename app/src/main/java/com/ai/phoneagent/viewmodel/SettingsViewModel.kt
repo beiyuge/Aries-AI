@@ -44,7 +44,7 @@ class SettingsViewModel(
     private val ariesOidcAuthManager: AriesOidcAuthManager,
     private val modelScopeModelDownloader: ModelScopeModelDownloader,
 ) : AndroidViewModel(application) {
-    enum class SettingsPage { Home, ModelApi, Membership, Appearance, Automation, About }
+    enum class SettingsPage { Home, ModelApi, Membership, Appearance, Automation }
 
     var currentPage by mutableStateOf(SettingsPage.Home)
         private set
@@ -52,7 +52,15 @@ class SettingsViewModel(
     private var snapshot by mutableStateOf<ProviderSnapshot?>(null)
     internal val loaded get() = snapshot != null
     internal val unlocked get() = snapshot?.unlocked == true
-    internal val showingModels get() = directory.showing
+    internal val showingModels get() = directory.picker != null
+    private val testing get() = directory.picker == ProviderDirectory.Picker.TEST
+    private var testModel by mutableStateOf<String?>(null)
+    private var testPassed by mutableStateOf<Boolean?>(null)
+
+    private fun testOptions(chat: ChatProfile): List<String> = buildSet {
+        if (chat.model.isNotBlank()) add(chat.model)
+        addAll(directory.listing?.ids.orEmpty())
+    }.toList()
     internal var loadFailed by mutableStateOf(false)
         private set
     internal var account by mutableStateOf("")
@@ -91,7 +99,7 @@ class SettingsViewModel(
         snapshot?.chat?.keyId.isNullOrEmpty() -> R.string.settings_api_key_missing_entry
         snapshot?.chat?.endpoint.isNullOrEmpty() -> R.string.settings_api_invalid_url
         snapshot?.chat?.model.isNullOrEmpty() -> R.string.settings_select_model_required
-        checking -> R.string.settings_api_checking
+        checking && testModel == snapshot?.chat?.model -> R.string.settings_api_checking
         checked == true -> R.string.settings_api_available
         checked == false -> R.string.settings_api_failed
         else -> R.string.m3t_sidebar_api_not_checked
@@ -114,12 +122,15 @@ class SettingsViewModel(
             }) else null,
             canDownload = local && !downloading && !pendingFiles && !localReady,
             signingIn = signingIn, selectedModel = snapshot?.chat?.resolvedModel(),
-            models = listing?.ids.orEmpty().takeIf { showingModels },
+            models = when {
+                testing -> snapshot?.chat?.let(::testOptions)
+                showingModels -> listing?.ids.orEmpty()
+                else -> null
+            },
+            testing = testing, testModel = testModel, testPassed = testPassed,
             loadingModels = directory.loading,
             modelCount = listing?.ids?.size?.toLong()?.takeIf { listing.failure == null },
-            discoveryHint = directory.hint?.let { text(it) } ?: book.service?.model?.takeIf {
-                it.isNotBlank() && listing != null && listing.failure == null && it !in listing.ids
-            }?.let { text(R.string.provider_listing_unlisted, listing?.ids?.size ?: 0) },
+            discoveryHint = directory.hint?.let { text(it) },
         )
     }
 
@@ -152,6 +163,7 @@ class SettingsViewModel(
                 account = user
                 applySnapshot(state)
             } catch (_: VaultLocked) {
+                loadFailed = !loaded
                 notify(text(R.string.settings_vault_locked))
             } catch (_: IOException) {
                 loadFailed = !loaded
@@ -166,6 +178,8 @@ class SettingsViewModel(
         if (old != chat) {
             check?.cancel()
             checking = false
+            testModel = null
+            testPassed = null
             checked = null
         }
         if (old?.providerId != chat.providerId || old.keyId != chat.keyId || old.endpoint != chat.endpoint) {
@@ -264,29 +278,50 @@ class SettingsViewModel(
     private fun signature(key: String, chat: ChatProfile) =
         ApiConfigSignature.compute(key, chat.remoteEndpoint(), chat.model, chat.providerId)
 
-    internal fun verify(): Boolean {
+    /** A probe never mutates the active model. Only its own exact profile
+     * can receive a durable connectivity status. */
+    internal fun verify(selection: String = ""): Boolean {
         val chat = snapshot?.chat ?: return false
-        if (checking || chat.keyId.isEmpty() || chat.model.isBlank() || chat.endpoint.isBlank()) return false
+        if (checking || directory.loading || chat.keyId.isEmpty() || chat.endpoint.isBlank()) return false
+        val choices = testOptions(chat)
+        val target = when {
+            testing && selection in choices -> selection
+            showingModels || selection.isNotEmpty() || choices.isEmpty() -> return false
+            choices.size > 1 -> {
+                directory.picker = ProviderDirectory.Picker.TEST
+                return true
+            }
+            else -> choices.single()
+        }
+        dismissModels()
         check?.cancel()
         checking = true
-        checked = null
+        testModel = target
+        testPassed = null
         check = viewModelScope.launch {
             try {
                 val key = prefs.providers.credential(chat)?.takeIf(String::isNotBlank) ?: return@launch
-                val result = AutoGlmClient.checkApiDetailed(apiKey = key, baseUrl = chat.remoteEndpoint(), model = chat.model)
+                val result = AutoGlmClient.checkApiDetailed(apiKey = key, baseUrl = chat.remoteEndpoint(), model = target)
                 ensureActive()
                 if (chat != snapshot?.chat) return@launch
-                checked = result.ok
+                testPassed = result.ok
                 if (!result.ok) notify(result.statusCode?.let { text(R.string.settings_api_failed_http, it) }
                     ?: text(R.string.settings_api_failed_generic))
-                val stored = prefs.providers.recordCheck(chat, signature(key, chat), result.ok)
-                if (!stored) notify(text(R.string.settings_check_not_saved))
+                if (target == chat.model) {
+                    checked = result.ok
+                    if (!prefs.providers.recordCheck(chat, signature(key, chat), result.ok)) {
+                        notify(text(R.string.settings_check_not_saved))
+                    }
+                }
             } catch (_: VaultLocked) {
                 notify(text(R.string.settings_vault_locked))
             } catch (_: IOException) {
                 notify(text(R.string.settings_check_not_saved))
             } finally {
-                if (snapshot?.chat == chat) checking = false
+                if (snapshot?.chat == chat) {
+                    checking = false
+                    if (testPassed == null) testModel = null
+                }
             }
         }
         return true
@@ -301,14 +336,14 @@ class SettingsViewModel(
 
     internal fun showModels(): Boolean {
         if (!discover()) return false
-        directory.showing = true
+        directory.picker = ProviderDirectory.Picker.SELECT
         return true
     }
 
-    internal fun dismissModels() { directory.showing = false }
+    internal fun dismissModels() { directory.picker = null }
 
     internal suspend fun selectModel(id: String): Boolean {
-        if (!showingModels || id !in directory.listing?.ids.orEmpty()) return false
+        if (directory.picker != ProviderDirectory.Picker.SELECT || id !in directory.listing?.ids.orEmpty()) return false
         if (provider == SettingsProvider.ARIES && unlocked) {
             prefs.setAriesSelectedModel(id)
             applySnapshot(prefs.providers.snapshots.first())

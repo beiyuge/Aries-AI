@@ -89,7 +89,7 @@ impl Agent {
             }
             return match op {
                 Operation::Device(action) => self.dispatch(action),
-                Operation::Query(query) => self.respond(query.result(o)),
+                Operation::Query(reads) => self.return_reads(reads),
             };
         }
         if let Some(Sent::Awaiting { action, .. }) = &self.evidence.sent
@@ -123,8 +123,7 @@ impl Agent {
             self.access.visited.insert(o.package.clone());
             // A virtual display needs a frame for input binding. Send it to
             // the model only when an explicit image tool requested it.
-            let image_tool =
-                matches!(&self.flow, Workflow::Read(Read::Image(p)) if p == &o.package);
+            let image_tool = matches!(&self.flow, Workflow::Read(reads) if reads.iter().any(|r|matches!(r,Read::Image(p) if p == &o.package)));
             if !o.has_image && (self.config.isolated || image_tool) && !requested_image {
                 return self.observe(true);
             }
@@ -137,10 +136,12 @@ impl Agent {
 
     fn resume_flow(&mut self) -> Effect {
         match std::mem::take(&mut self.flow) {
-            Workflow::Read(read) => {
-                let result = read.result(&self.observation);
-                self.planner.seen(&self.observation.key, &result);
-                return self.respond(result);
+            Workflow::Read(reads) => {
+                if Read::metadata(&reads).is_some() && self.config.level != aries_core::Level::Full
+                {
+                    return self.query(reads);
+                }
+                return self.return_reads(reads);
             }
             Workflow::Clock(edit) => return self.drive_time(edit),
             Workflow::List(nav) => return self.drive_list(nav),

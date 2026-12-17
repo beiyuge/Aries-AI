@@ -1,5 +1,5 @@
 import 'package:aries_ui/core/task_api.g.dart';
-import 'package:aries_ui/features/settings/settings.dart';
+import 'package:aries_ui/features/home/home.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -87,7 +87,9 @@ SettingsFrame _frame({
 
 Future<SettingsTestHost> _show(WidgetTester tester, SettingsFrame frame) async {
   final host = SettingsTestHost(frame);
-  await tester.pumpWidget(AriesSettings(host: host));
+  await tester.pumpWidget(
+    AriesHome(host: SettingsHomeHost(host), settingsHost: host),
+  );
   await tester.pumpAndSettle();
   return host;
 }
@@ -98,7 +100,7 @@ Future<void> _change(
   SettingsFrame frame,
 ) async {
   host.current = frame;
-  (tester.state(find.byType(AriesSettings)) as SettingsListener).changed(frame);
+  (tester.state(find.byType(AriesHome)) as HomeListener).changed(host.home);
   await tester.pumpAndSettle();
 }
 
@@ -111,6 +113,18 @@ Future<void> _tap(WidgetTester tester, String label) async {
 }
 
 void main() {
+  testWidgets('failed startup retries through the visible settings surface', (
+    t,
+  ) async {
+    final host = await _show(t, _frame()..loading = SettingsLoading.failed);
+    await _tap(t, '重新读取设置');
+    expect(host.events.single, (1, SettingsCommand.retryLoad, ''));
+    expect(find.byType(TextField), findsNothing);
+    await _change(t, host, _frame(revision: 2, page: SettingsDestination.home));
+    expect(find.text('重新读取设置'), findsNothing);
+    expect(find.text('模型与 API'), findsOneWidget);
+  });
+
   testWidgets(
     'embedded settings keep the native top tabs and send scoped navigation',
     (tester) async {
@@ -376,6 +390,55 @@ void main() {
         (1, SettingsCommand.codeCollapse, 'true'),
       ]);
       expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'test picker is scoped to a model and leaves the current selection alone',
+    (t) async {
+      final state = _frame();
+      state.connection!.modelCount = 2;
+      final host = await _show(t, state);
+      expect(find.text('发现 2 个模型'), findsOneWidget);
+      expect(find.textContaining('目录可见性'), findsNothing);
+      await _tap(t, '测试连接');
+      final picker = _frame(revision: 2, models: ['first', 'second']);
+      picker.connection!.testing = true;
+      await _change(t, host, picker);
+      expect(find.text('选择要测试的模型'), findsOneWidget);
+      await _tap(t, 'second');
+      expect(host.events.last, (2, SettingsCommand.verifyConnection, 'second'));
+      expect(
+        host.events.any((event) => event.$2 == SettingsCommand.selectModel),
+        isFalse,
+      );
+      final result = _frame(revision: 3);
+      result.connection!
+        ..testModel = 'second'
+        ..testPassed = true;
+      await _change(t, host, result);
+      expect(find.text('second · 连接成功'), findsOneWidget);
+      expect(find.text('first'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'settings and model controls animate while the back gesture remains reversible',
+    (t) async {
+      final host = await _show(t, _frame(page: SettingsDestination.home));
+      final listener = t.state(find.byType(AriesHome)) as HomeListener;
+      host.current = _frame(revision: 2);
+      listener.changed(host.home);
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 95));
+      expect(find.text('外观与阅读'), findsOneWidget);
+      expect(find.text('模型提供商'), findsOneWidget);
+      expect(find.text('外观与阅读').hitTestable(), findsNothing);
+      host.current = _frame(revision: 3, page: SettingsDestination.home);
+      listener.changed(host.home);
+      await t.pumpAndSettle();
+      expect(find.text('外观与阅读').hitTestable(), findsOneWidget);
+      expect(find.text('模型提供商'), findsNothing);
     },
   );
 }

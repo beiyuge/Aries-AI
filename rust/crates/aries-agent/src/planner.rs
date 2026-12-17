@@ -1,7 +1,7 @@
 //! Tool orchestration. The model only chooses a capability and arguments.
 //! Reads, local procedures and policy prompts all return to the same call.
 use super::guard::{Operation, validate};
-use super::tools::{Query, Read};
+use super::tools::Read;
 use super::{Agent, Effect, Intent, Pending, Prompt, Terminal, Workflow, clock, done, failed};
 use aries_core::gesture::{Scroll, Swipe};
 use aries_core::{Action, Level};
@@ -14,7 +14,8 @@ pub(super) struct Planner {
     pub conversation: Conversation,
     pub retries: u32,
     requests: u32,
-    result: Option<Receipt>,
+    results: Vec<Receipt>,
+    pub invalid_turns: u32,
     status: String,
     image: bool,
     frame: String,
@@ -42,6 +43,7 @@ impl Planner {
             "unchanged" | "replay_blocked" => "tool_no_repeat",
             "stale" => "stale",
             "unsupported" => "tool_unsupported",
+            "retry_tools" => "retry_tools",
             "invalid_arguments" | "invalid_swipe" | "invalid_point" | "invalid_list_target" => {
                 "tool_error"
             }
@@ -49,12 +51,18 @@ impl Planner {
         })
     }
     pub fn record(&mut self, result: Receipt) {
-        self.status.clone_from(&result.message);
-        self.last_error = (!result.ok).then_some(result.code);
-        self.image = result.ok && result.code == "image";
-        self.result = Some(result);
+        self.record_turn(vec![result]);
+    }
+    fn record_turn(&mut self, results: Vec<Receipt>) {
+        let failed = results.iter().find(|r| !r.ok);
+        self.last_error = failed.map(|r| r.code);
+        self.status
+            .clone_from(&failed.unwrap_or(&results[0]).message);
+        self.image = results.iter().any(|r| r.ok && r.code == "image");
+        self.results = results;
     }
     pub fn progress(&mut self) {
+        self.invalid_turns = 0;
         self.failures = 0;
         self.calls_without_progress = 0;
     }
@@ -64,8 +72,7 @@ impl Planner {
         self.image = false;
     }
     pub fn seen(&mut self, key: &str, result: &Receipt) {
-        if !result.ok {
-            self.invalidate();
+        if !result.ok || result.code == "metadata" {
             return;
         }
         if self.frame != key {
@@ -102,24 +109,24 @@ impl Agent {
             return failed("已达到本次任务的模型调用上限");
         }
         p.requests += 1;
-        if let Some(result) = p.result.take() {
+        if !p.results.is_empty() {
+            let results = std::mem::take(&mut p.results);
             // Count consecutive refusals. A successful read resolves a missing
             // prerequisite, but must not reset the independent no-progress cap.
-            if !result.ok {
+            if results.iter().all(|r| !r.ok) {
                 p.failures = p.failures.saturating_add(1);
-            } else if matches!(
-                result.code,
-                "screen" | "image" | "matches" | "list" | "clock"
-            ) {
+            } else if results.iter().any(|r| {
+                r.ok && matches!(r.code, "screen" | "image" | "matches" | "list" | "clock")
+            }) {
                 p.failures = 0;
             }
             if p.failures >= 4 || p.calls_without_progress >= 16 {
                 return done(
                     Terminal::Stop,
-                    format!("{}。尚无新进展，已停止继续调用工具", result.message),
+                    format!("{}。尚无新进展，已停止继续调用工具", p.status),
                 );
             }
-            p.conversation.complete(result, c.max_history_turns);
+            p.conversation.complete_turn(results, c.max_history_turns);
         }
         Effect::Request {
             messages: p.conversation.messages(c, &self.observation, &p.status),
@@ -145,27 +152,69 @@ impl Agent {
         self.respond(Receipt::error(code, reason))
     }
 
+    /// A rejected proposal consumes a model turn but never an Android step.
+    /// This budget is independent of network failures, including when their
+    /// retry count is configured as zero.
+    fn retry_tools(&mut self, reason: &str) -> Effect {
+        let p = &mut self.planner;
+        p.invalid_turns += 1;
+        p.last_error = Some("retry_tools");
+        p.status = format!(
+            "{reason}。本轮未执行任何工具。请从 available_tools 重新选择，只读可合并，操作一次一个，先读取再操作。"
+        );
+        p.conversation.retry(&p.status);
+        if p.invalid_turns > self.config.max_model_retries.clamp(1, 3) {
+            return self
+                .manual("模型多次未选出有效工具，未执行本轮请求。请检查当前页面，接管后可继续。");
+        }
+        self.request(0)
+    }
+
     pub(super) fn choose_tool(&mut self, message: &Value) -> Effect {
         self.planner.retries = 0;
-        self.planner.calls_without_progress += 1;
-        let call = match self.planner.conversation.begin(message) {
-            Ok(call) => call,
-            Err(reason) => return failed(reason),
+        let calls = match self.planner.conversation.begin_turn(message) {
+            Ok(calls) => calls,
+            Err(reason) => return self.retry_tools(reason),
         };
-        let explicit_path = call.name == "swipe" && call.arguments.contains_key("start");
         let scope = Scope::for_screen(&self.observation);
-        let mut a = match scope.action(call) {
-            Ok(a) => a,
-            Err(error) => return self.reject(error.code, error.reason),
-        };
-        if let Some(read) = Read::parse(&a, &self.observation) {
-            let image = matches!(read, Read::Image(_));
-            self.flow = Workflow::Read(read);
-            return self.observe(image);
+        let mut reads = Vec::new();
+        let mut action = None;
+        // A standalone gesture or clock procedure cannot use the general
+        // action-failure path. A schema error precedes any physical input,
+        // so it is safe to ask for another proposal in those scopes too.
+        let bounded = self.config.verify_alarm_list || !matches!(self.intent, Intent::General);
+        // Validate the whole proposal before asking, observing, writing a
+        // note, finishing or dispatching anything. Unknown tools fail closed.
+        for call in calls {
+            let a = match scope.action(call) {
+                Ok(a) => a,
+                Err(error) if calls.len() > 1 || bounded => return self.retry_tools(error.reason),
+                Err(error) => return self.reject(error.code, error.reason),
+            };
+            if let Some(read) = Read::parse(&a, &self.observation) {
+                reads.push(read);
+            } else if calls.len() > 1 {
+                return self.retry_tools("多个操作或读写混合不能一起执行");
+            } else {
+                action = Some((
+                    a,
+                    call.name == "swipe" && call.arguments.contains_key("start"),
+                ));
+            }
         }
+        self.planner.invalid_turns = 0;
+        self.planner.calls_without_progress += 1;
+        let Some((mut a, explicit_path)) = action else {
+            let image = reads.iter().any(|r| matches!(r, Read::Image(_)));
+            // Capture an explicitly requested image before binding a metadata
+            // approval to that frame. Nothing is sent until all checks pass.
+            if Read::metadata(&reads).is_some() && (!image || self.observation.has_image) {
+                return self.query(reads);
+            }
+            self.flow = Workflow::Read(reads);
+            return self.observe(image);
+        };
         match a.name.as_str() {
-            "get_current_package" => return self.query(Query::CurrentPackage),
-            "get_page_info" => return self.query(Query::PageInfo),
             "note" => {
                 self.planner.conversation.note(a.message());
                 return self.respond(Receipt::ok("noted", "已保存到本次任务笔记"));
@@ -252,17 +301,32 @@ impl Agent {
         self.authorize(a)
     }
 
-    fn query(&mut self, query: Query) -> Effect {
+    pub(super) fn query(&mut self, reads: Vec<Read>) -> Effect {
         let o = &self.observation;
         if self.config.level == Level::Full {
-            self.access.approved = Some(Operation::Query(query));
+            self.access.approved = Some(Operation::Query(reads));
             return self.observe(o.has_image);
         }
+        let question = Read::metadata(&reads)
+            .expect("metadata query")
+            .confirmation(&o.package, reads.len());
         self.ask(
-            Pending::Approve(Operation::Query(query)),
+            Pending::Approve(Operation::Query(reads)),
             Prompt::Confirm,
-            query.confirmation(&o.package),
+            question,
         )
+    }
+
+    pub(super) fn return_reads(&mut self, reads: Vec<Read>) -> Effect {
+        let results: Vec<_> = reads.iter().map(|r| r.result(&self.observation)).collect();
+        if results.iter().all(|r| !r.ok) {
+            self.planner.invalidate();
+        }
+        for result in &results {
+            self.planner.seen(&self.observation.key, result);
+        }
+        self.planner.record_turn(results);
+        self.request(0)
     }
 
     fn finish(&mut self, a: &Action) -> Effect {

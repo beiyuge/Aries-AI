@@ -83,24 +83,22 @@ fn request(effect: Effect, image: bool) -> Vec<Message> {
     assert!(!tools.is_empty());
     assert_eq!(messages[0].role, "system");
     assert_eq!(messages[1].role, "user");
-    // Even a truncated transcript must contain complete call/result pairs.
-    assert_eq!(messages.len() % 2, 0);
-    for pair in messages[2..].as_chunks::<2>().0 {
-        assert_eq!(pair[0].role, "assistant");
-        assert_eq!(pair[0].tool_calls.len(), 1);
-        let call = &pair[0].tool_calls[0];
-        assert_eq!(call["type"], "function");
-        assert!(
-            tools
-                .iter()
-                .any(|t| t["function"]["name"] == call["function"]["name"]),
-            "history advertised a tool outside the current scope"
-        );
-        assert_eq!(pair[1].role, "tool");
-        assert_eq!(
-            pair[1].tool_call_id.as_deref().unwrap(),
-            call["id"].as_str().unwrap()
-        );
+    // Never truncate a batch between its assistant turn and any receipt.
+    let mut history = messages[2..].iter();
+    while let Some(turn) = history.next() {
+        assert_eq!(turn.role, "assistant");
+        assert!(!turn.tool_calls.is_empty());
+        for call in &turn.tool_calls {
+            assert_eq!(call["type"], "function");
+            assert!(
+                tools
+                    .iter()
+                    .any(|t| t["function"]["name"] == call["function"]["name"])
+            );
+            let reply = history.next().unwrap();
+            assert_eq!(reply.role, "tool");
+            assert_eq!(reply.tool_call_id.as_deref(), call["id"].as_str());
+        }
     }
     messages
 }
@@ -1269,7 +1267,7 @@ fn wait_does_not_claim_success_and_reobserves() {
 }
 
 #[test]
-fn invalid_envelopes_never_turn_into_format_repair_or_device_input() {
+fn invalid_envelopes_report_no_execution_and_replan_with_current_tools() {
     let f =
         json!({"type":"function","id":"first","function":{"name":"tap","arguments":"{\"id\":1}"}});
     for message in [
@@ -1281,7 +1279,7 @@ fn invalid_envelopes_never_turn_into_format_repair_or_device_input() {
         json!({"role":"user","tool_calls":[f]}),
     ] {
         let mut a = ready();
-        terminal(a.advance(Event::Model { message }), Terminal::Failed);
+        assert_retry(a.advance(Event::Model { message }));
         assert_eq!(a.steps, 0);
     }
 }
@@ -1300,7 +1298,7 @@ fn duplicate_call_ids_cannot_replay_inputs_even_after_history_eviction() {
     reobserve(a.advance(executed(Dispatch::Dispatched)));
     result(a.advance(observed(screen("B"))), true, "dispatched");
     read(&mut a, screen("B"));
-    terminal(a.advance(selected), Terminal::Failed);
+    assert_retry(a.advance(selected));
     assert_eq!(a.steps, 1);
 }
 
@@ -1498,4 +1496,141 @@ fn recovering_a_read_precondition_resets_only_the_consecutive_failure_budget() {
         result(effect, true, "screen");
     }
     panic!("read-only loops must remain bounded")
+}
+
+fn assert_retry(effect: Effect) {
+    let messages = request(effect, false);
+    let context: Value = serde_json::from_str(&messages[1].content).unwrap();
+    assert_eq!(context["previous_result"]["code"], "retry_tools");
+    assert!(
+        context["status"]
+            .as_str()
+            .unwrap()
+            .contains("未执行任何工具")
+    );
+    assert!(
+        context["available_tools"]
+            .as_array()
+            .is_some_and(|a| !a.is_empty())
+    );
+}
+
+fn group(events: impl IntoIterator<Item = Event>) -> Event {
+    let calls: Vec<_> = events
+        .into_iter()
+        .map(|event| {
+            let Event::Model { message } = event else {
+                unreachable!()
+            };
+            message["tool_calls"][0].clone()
+        })
+        .collect();
+    Event::Model {
+        message: json!({"role":"assistant","tool_calls":calls}),
+    }
+}
+
+#[test]
+fn simultaneous_reads_share_one_frame_and_keep_each_receipt_and_image() {
+    let mut a = requested(config(), screen("A"));
+    let batch = group([
+        image(),
+        call("find_element", json!({"query":"详情"})),
+        call("read_list", json!({"list":1})),
+        call("read_screen", json!({})),
+    ]);
+    assert_eq!(a.advance(batch), Effect::Observe { image: true });
+    let mut o = screen("B");
+    o.has_image = true;
+    let out = request(a.advance(observed(o)), true);
+    assert_eq!(out.len(), 7);
+    assert_eq!(out[2].tool_calls.len(), 4);
+    let results: Vec<Value> = out[3..]
+        .iter()
+        .map(|r| serde_json::from_str(&r.content).unwrap())
+        .collect();
+    assert_eq!(results[0]["code"], "image");
+    assert_eq!(results[1]["data"]["matches"][0]["id"], 1);
+    assert_eq!(results[2]["code"], "list_not_found");
+    assert_eq!(results[3]["data"]["elements"][1]["id"], 2);
+    assert_eq!(a.steps, 0);
+    prompt(a.advance(tap(2)), Prompt::Confirm);
+}
+
+#[test]
+fn mixed_or_multiple_actions_are_atomic_then_a_corrected_request_can_run() {
+    for events in [
+        vec![tap(1), tap(2)],
+        vec![call("read_screen", json!({})), tap(1)],
+        vec![tap(2), image()],
+        vec![call("note", json!({"text":"SECRET"})), finish()],
+        vec![
+            call("interact", json!({"message":"SECRET"})),
+            call("get_page_info", json!({})),
+        ],
+        vec![
+            call("wait", json!({"duration_ms":1})),
+            call("launch", json!({"app":"SECRET"})),
+        ],
+        vec![image(), call("find_element", json!({}))],
+    ] {
+        let mut a = ready();
+        let effect = a.advance(group(events));
+        assert!(!format!("{effect:?}").contains("SECRET"));
+        assert_retry(effect);
+        assert_eq!(a.steps, 0);
+        dispatched(a.advance(tap(1)), "tap");
+    }
+}
+
+#[test]
+fn metadata_gets_one_approval_and_cannot_escape_its_frame_in_batches() {
+    let mut a = requested(config(), screen("A"));
+    let batch = group([
+        call("get_current_package", json!({})),
+        call("read_screen", json!({})),
+        call("get_page_info", json!({})),
+    ]);
+    let question = prompt(a.advance(batch.clone()), Prompt::Confirm);
+    assert!(question.contains('3') && question.contains("尺寸"));
+    reobserve(a.advance(answer("")));
+    reobserve(a.advance(observed(screen("B"))));
+    let feedback = request(a.advance(observed(screen("B"))), false);
+    assert_eq!(feedback.len(), 6);
+    for row in &feedback[3..] {
+        assert!(row.content.contains("stale") && !row.content.contains("sample.reader"));
+    }
+    assert_retry(a.advance(batch));
+    prompt(
+        a.advance(group([
+            call("get_current_package", json!({})),
+            call("get_page_info", json!({})),
+        ])),
+        Prompt::Confirm,
+    );
+    reobserve(a.advance(answer("")));
+    let out = request(a.advance(observed(screen("B"))), false);
+    assert!(out.last().unwrap().content.contains("1080"));
+    rejected(a.advance(finish()), "not_verified");
+}
+
+#[test]
+fn text_arrays_work_empty_tools_recover_and_retries_stop_at_a_prompt() {
+    let mut a = requested(
+        Config {
+            max_model_retries: 0,
+            ..config()
+        },
+        screen("A"),
+    );
+    let empty = Event::Model {
+        message: json!({"tool_calls":[]}),
+    };
+    assert_retry(a.advance(empty.clone()));
+    reobserve(a.advance(Event::Model{message:json!({"content":r#"[{"name":"read_screen","arguments":{}},{"name":"find_element","arguments":{"query":"详情"}}]"#})}));
+    let out = request(a.advance(observed(screen("A"))), false);
+    assert_eq!(out[2].tool_calls.len(), 2);
+    assert_retry(a.advance(empty.clone()));
+    prompt(a.advance(empty), Prompt::TakeOver);
+    assert_eq!(a.steps, 0);
 }

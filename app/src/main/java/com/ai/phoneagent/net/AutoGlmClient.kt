@@ -17,604 +17,283 @@
  */
 package com.ai.phoneagent.net
 
-import com.ai.phoneagent.core.common.AppJson
+import com.ai.phoneagent.automation.ChatStep
+import com.ai.phoneagent.automation.ChatPort
+import com.ai.phoneagent.automation.NativeAgent
+import com.ai.phoneagent.automation.StreamEnd
 import com.ai.phoneagent.core.automation.AutomationRequestFailure
 import com.ai.phoneagent.core.automation.ReasoningEffort
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.encodeToJsonElement
-import okhttp3.HttpUrl.Companion.toHttpUrl
-import kotlin.coroutines.resume
-import kotlin.coroutines.resumeWithException
-import kotlinx.coroutines.suspendCancellableCoroutine
-import okhttp3.Call
-import okhttp3.Callback
-import okhttp3.ConnectionPool
-import okhttp3.EventListener
-import okhttp3.HttpUrl
-import okhttp3.Response
-import okhttp3.OkHttpClient
-import okhttp3.Protocol
-import okhttp3.Request
-import okhttp3.RequestBody
-import okio.BufferedSink
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.RequestBody.Companion.toRequestBody
-import okhttp3.logging.HttpLoggingInterceptor
-import com.ai.phoneagent.BuildConfig
+import com.ai.phoneagent.core.common.AppJson
 import java.io.IOException
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
-import com.ai.phoneagent.automation.NativeAgent
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.encodeToJsonElement
+import kotlinx.serialization.json.jsonArray
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.EventListener
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import okio.BufferedSink
 
-/**
- * 共享 OkHttpClient 工厂。
- * 通过连接池复用连接，提高网络请求性能。
- */
-private object SharedHttpClient {
-        val instance: OkHttpClient by lazy {
-                val logger =
-                        HttpLoggingInterceptor().apply {
-                                level =
-                                        if (BuildConfig.DEBUG)
-                                                HttpLoggingInterceptor.Level.BASIC
-                                        else
-                                                HttpLoggingInterceptor.Level.NONE
-                        }
-                OkHttpClient.Builder()
-                        .followRedirects(false)
-                        .followSslRedirects(false)
-                        .addInterceptor(logger)
-                        .retryOnConnectionFailure(true)
-                        // 增加连接超时，适配慢速网络
-                        .connectTimeout(60, TimeUnit.SECONDS)
-                        // 读取超时设置更长，支持长时模型响应
-                        .readTimeout(300, TimeUnit.SECONDS)
-                        .writeTimeout(120, TimeUnit.SECONDS)
-                        .callTimeout(360, TimeUnit.SECONDS)
-                        // 使用连接池复用连接，提高性能
-                        .connectionPool(ConnectionPool(10, 5, TimeUnit.MINUTES))
-                        // 支持 HTTP/2 协议
-                        .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
-                        .build()
-        }
-
-        /**
-         * 自动化场景专用：使用更短超时，避免请求长时间卡住。
-         * 注意：这不会让模型本身更快，但能让慢/异常连接更快失败并触发重试或降级。
-         */
-        val fastInstance: OkHttpClient by lazy {
-                val logger =
-                        HttpLoggingInterceptor().apply {
-                                level =
-                                        if (BuildConfig.DEBUG)
-                                                HttpLoggingInterceptor.Level.BASIC
-                                        else
-                                                HttpLoggingInterceptor.Level.NONE
-                        }
-                OkHttpClient.Builder()
-                        .followRedirects(false)
-                        .followSslRedirects(false)
-                        .addInterceptor(logger)
-                        .retryOnConnectionFailure(true)
-                        .connectTimeout(10, TimeUnit.SECONDS)
-                        .readTimeout(25, TimeUnit.SECONDS)
-                        .writeTimeout(25, TimeUnit.SECONDS)
-                        .callTimeout(30, TimeUnit.SECONDS)
-                        .connectionPool(ConnectionPool(10, 5, TimeUnit.MINUTES))
-                        .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
-                        .build()
-        }
-}
-
-/** 简化版大模型客户端：用于单轮对话与 API 健康检查。 */
+/** Android handles the socket, credentials and cancellation. Rust owns the
+ * provider options, stream decoder, delegation and result format. */
 object AutoGlmClient {
+    const val DEFAULT_BASE_URL = "https://open.bigmodel.cn/api/paas/v4/"
+    const val DEFAULT_MODEL = "glm-4.6v-flash"
+    const val PHONE_MODEL = "autoglm-phone"
 
-        /** 携带 HTTP 状态码与响应体的 API 异常。 */
-        class ApiException(
-                val code: Int,
-                val errorBody: String?,
-                cause: Throwable? = null,
-        ) : IOException(
-                        buildString {
-                            append("HTTP ")
-                            append(code)
-                            if (!errorBody.isNullOrBlank()) {
-                                append(": ")
-                                append(errorBody.take(400))
-                            }
-                        },
-                        cause
-                )
+    private val client by lazy {
+        OkHttpClient.Builder()
+            .followRedirects(false).followSslRedirects(false)
+            .connectTimeout(60, TimeUnit.SECONDS).readTimeout(300, TimeUnit.SECONDS)
+            .writeTimeout(120, TimeUnit.SECONDS).callTimeout(360, TimeUnit.SECONDS).build()
+    }
 
-        /** API 连通性检查结果。 */
-        data class ApiCheckResult(
-                val ok: Boolean,
-                val statusCode: Int? = null,
-                val message: String? = null,
-        )
+    private val probeClient by lazy {
+        client.newBuilder().connectTimeout(10, TimeUnit.SECONDS).readTimeout(25, TimeUnit.SECONDS)
+            .writeTimeout(25, TimeUnit.SECONDS).callTimeout(30, TimeUnit.SECONDS).build()
+    }
 
-        const val DEFAULT_BASE_URL = "https://open.bigmodel.cn/api/paas/v4/"
-        const val DEFAULT_MODEL = "glm-4.6v-flash"
+    class ApiException(val code: Int, internal val errorBody: String?) : IOException("HTTP $code")
+    data class ApiCheckResult(val ok: Boolean, val statusCode: Int? = null)
 
-        /** 兼容显式指定的旧版文本模型。默认自动化使用支持工具调用的 DEFAULT_MODEL。 */
-        const val PHONE_MODEL = "autoglm-phone"
+    internal fun normalizeBaseUrl(baseUrl: String): String {
+        val value = baseUrl.trim().ifBlank { DEFAULT_BASE_URL }
+        val url = if (value.startsWith("https://", true) || value.startsWith("http://", true)) value else "https://$value"
+        return requireNotNull(providerEndpoint(url)) { "Invalid service endpoint" }
+    }
 
-        private const val DEFAULT_TEMPERATURE = 0.0f
-        private const val DEFAULT_TOP_P = 0.85f
-        private const val DEFAULT_FREQUENCY_PENALTY = 0.2f
-        private const val DEFAULT_MAX_TOKENS = 4096
+    internal fun resolveModel(model: String?) = model?.trim().orEmpty().ifBlank { DEFAULT_MODEL }
+    internal fun normalizeApiKey(apiKey: String) = apiKey.trim().let {
+        if (it.startsWith("Bearer ", true)) it.drop(7).trim() else it
+    }
 
-        /** 规范化 baseUrl：补全协议、校验 scheme/host，并以 `/` 结尾。 */
-        internal fun normalizeBaseUrl(baseUrl: String): String {
-                val trimmed = baseUrl.trim().ifBlank { DEFAULT_BASE_URL }
-                val withScheme =
-                        if (
-                                trimmed.startsWith("http://", ignoreCase = true) ||
-                                        trimmed.startsWith("https://", ignoreCase = true)
-                        ) {
-                                trimmed
-                        } else {
-                                "https://$trimmed"
-                        }
+    private fun endpoint(baseUrl: String) = (normalizeBaseUrl(baseUrl) + "chat/completions").toHttpUrl()
 
-                return requireNotNull(providerEndpoint(withScheme)) { "Invalid service endpoint" }
-        }
+    private fun request(url: HttpUrl, apiKey: String, payload: String) = Request.Builder().url(url)
+        .apply { normalizeApiKey(apiKey).takeIf(String::isNotEmpty)?.let { header("Authorization", "Bearer $it") } }
+        .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType())).build()
 
-        /** 解析模型名，空白时回退到默认模型。 */
-        internal fun resolveModel(model: String?): String =
-                model?.trim()?.takeIf { it.isNotBlank() } ?: DEFAULT_MODEL
-
-        /** 去除 API Key 中可能存在的 `Bearer ` 前缀。 */
-        internal fun normalizeApiKey(apiKey: String): String {
-                val trimmed = apiKey.trim()
-                return if (trimmed.startsWith("Bearer ", ignoreCase = true)) {
-                        trimmed.substringAfter(" ", "").trim()
-                } else {
-                        trimmed
+    internal suspend fun sendChatStreamResult(
+        apiKey: String,
+        messages: List<ChatRequestMessage>,
+        baseUrl: String = DEFAULT_BASE_URL,
+        model: String = DEFAULT_MODEL,
+        temperature: Float? = null,
+        onReasoningDelta: (String) -> Unit,
+        onContentDelta: (String) -> Unit,
+        shouldStop: () -> Boolean = { false },
+        onActiveCall: (Call?) -> Unit = {},
+        effort: ReasoningEffort = ReasoningEffort.DEFAULT,
+        receipt: JsonArray? = null,
+        step: ChatStep = ChatStep(allowTools = receipt == null),
+        web: Boolean = false,
+        shizuku: Boolean = false,
+    ): Result<StreamEnd> = withContext(Dispatchers.IO) {
+        try {
+            val url = endpoint(baseUrl)
+            val profile = CompletionProfile(url.host, model, effort, stream = true,
+                4096, temperature, 0.85f, 0.2f, delegate = step.allowTools, web = web, shizuku = shizuku)
+            val history = AppJson.encodeToJsonElement(messages).jsonArray
+            val transcript = if (receipt == null) history else JsonArray(history + receipt)
+            var result: StreamEnd? = null
+            while (result == null) {
+                currentCoroutineContext().ensureActive()
+                val plan = profile.plan
+                val payload = buildJsonObject {
+                    plan.fields.forEach { (name, field) -> put(name, field) }
+                    put("messages", transcript)
                 }
-        }
-
-        /**
-         * 发送流式对话请求，逐片段回调思维链与正文内容。
-         *
-         * @param onReasoningDelta 思维链增量回调。
-         * @param onContentDelta 正文增量回调。
-         * @param shouldStop 返回 true 时主动中断流。
-         * @param useFastTimeouts 是否使用更短的超时客户端。
-         * @return 成功时返回 [Unit]；未收到任何增量或请求失败时返回失败。
-         */
-        suspend fun sendChatStreamResult(
-                apiKey: String,
-                messages: List<ChatRequestMessage>,
-                baseUrl: String = DEFAULT_BASE_URL,
-                model: String = DEFAULT_MODEL,
-                temperature: Float? = DEFAULT_TEMPERATURE,
-                maxTokens: Int? = DEFAULT_MAX_TOKENS,
-                topP: Float? = DEFAULT_TOP_P,
-                frequencyPenalty: Float? = DEFAULT_FREQUENCY_PENALTY,
-                onReasoningDelta: (String) -> Unit,
-                onContentDelta: (String) -> Unit,
-                shouldStop: (() -> Boolean)? = null,
-                useFastTimeouts: Boolean = false,
-                onActiveCall: (Call?) -> Unit = {},
-                effort: ReasoningEffort = ReasoningEffort.DEFAULT,
-        ): Result<Unit> = withContext(Dispatchers.IO) {
+                val call = client.newCall(request(url, apiKey, payload.toString()))
+                onActiveCall(call)
                 try {
-                        val url = (normalizeBaseUrl(baseUrl) + "chat/completions").toHttpUrl()
-                        val provider = CompletionProfile(
-                                url.host, model, effort, stream = true,
-                                maxTokens, temperature, topP, frequencyPenalty,
+                    call.execute().use { response ->
+                        if (!response.isSuccessful) {
+                            val body = response.peekBody(65_537).string()
+                            if (!shouldStop() && profile.rejected(response.code, body)) return@use
+                            throw ApiException(response.code, body)
+                        }
+                        val source = checkNotNull(response.body).source()
+                        val port = object : ChatPort {
+                            override fun line(): String? {
+                                if (shouldStop()) { call.cancel(); return null }
+                                return source.readUtf8Line()
+                            }
+                            override fun delta(reasoning: String, content: String) {
+                                if (reasoning.isNotEmpty()) onReasoningDelta(reasoning)
+                                if (content.isNotEmpty()) onContentDelta(content)
+                            }
+                        }
+                        val end = NativeAgent.readStream(port, plan.mainTools.toString(), step.progress.toString())
+                            ?: throw IOException("Invalid model stream")
+                        result = Json.decodeFromString<StreamEnd>(end).copy(preserveReasoning = plan.preserveReasoning).also {
+                            if (!it.received) throw IOException("Empty stream response")
+                        }
+                    }
+                } finally {
+                    onActiveCall(null)
+                }
+            }
+            Result.success(checkNotNull(result))
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    internal suspend fun checkApiDetailed(apiKey: String, baseUrl: String, model: String): ApiCheckResult =
+        withContext(Dispatchers.IO) {
+            try {
+                val url = endpoint(baseUrl)
+                val probe = ChatRequest(model, listOf(ChatRequestMessage("user", "Reply with OK.")), max_tokens = 32)
+                probeClient.newCall(request(url, apiKey, AppJson.encodeToString(probe))).execute().use {
+                    if (!it.isSuccessful) ApiCheckResult(false, it.code)
+                    else ApiCheckResult(NativeAgent.probeOk(it.peekBody(256 * 1024L).string()))
+                }
+            } catch (e: IOException) {
+                ApiCheckResult(false)
+            }
+        }
+
+    internal suspend fun sendChatResult(
+        apiKey: String, messages: List<ChatRequestMessage>, baseUrl: String, model: String, temperature: Float,
+    ): Result<String> = withContext(Dispatchers.IO) {
+        try {
+            val payload = AppJson.encodeToString(ChatRequest(model, messages, temperature = temperature, max_tokens = 4096))
+            client.newCall(request(endpoint(baseUrl), apiKey, payload)).execute().use {
+                if (!it.isSuccessful) throw ApiException(it.code, null)
+                val text = AppJson.decodeFromString<ChatResponse>(it.peekBody(1024 * 1024L).string())
+                    .choices?.firstOrNull()?.message?.content
+                if (text.isNullOrBlank()) throw IOException("Empty model response")
+                Result.success(text)
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    private class AutomationRequestEvents(private val onTransfer: (Boolean?, Long) -> Unit) : EventListener() {
+        @Volatile var sent = false
+        private var openedConnection = false
+        private var reusedConnection: Boolean? = null
+
+        override fun connectStart(call: Call, inetSocketAddress: java.net.InetSocketAddress, proxy: java.net.Proxy) {
+            openedConnection = true
+        }
+
+        override fun connectionAcquired(call: Call, connection: okhttp3.Connection) {
+            reusedConnection = !openedConnection
+        }
+
+        override fun requestHeadersStart(call: Call) { sent = true }
+
+        override fun requestBodyEnd(call: Call, byteCount: Long) {
+            onTransfer(reusedConnection, byteCount)
+        }
+    }
+
+    private val automationClient by lazy {
+        client.newBuilder()
+            .retryOnConnectionFailure(false)
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .eventListenerFactory { call ->
+                call.request().tag(AutomationRequestEvents::class.java) ?: EventListener.NONE
+            }
+            .build()
+    }
+
+    /** An opaque, short-lived response. Only the tool session interprets provider messages. */
+    internal class AutomationResponse(val code: Int, val body: String)
+
+    internal suspend fun postAutomationChat(
+        apiKey: String,
+        endpoint: HttpUrl,
+        payload: JsonObject,
+        onTransfer: (Boolean?, Long) -> Unit,
+    ): AutomationResponse = suspendCancellableCoroutine { continuation ->
+        val events = AutomationRequestEvents(onTransfer)
+        val body = payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
+        val oneShotBody = object : RequestBody() {
+            override fun contentType() = body.contentType()
+            override fun contentLength() = body.contentLength()
+            override fun isOneShot() = true
+            override fun writeTo(sink: BufferedSink) = body.writeTo(sink)
+        }
+        val request = Request.Builder().url(endpoint)
+            .tag(AutomationRequestEvents::class.java, events)
+            .header("Content-Type", "application/json")
+            .apply {
+                val key = normalizeApiKey(apiKey)
+                if (key.isNotBlank()) header("Authorization", "Bearer $key")
+            }
+            .post(oneShotBody)
+            .build()
+        val call = automationClient.newCall(request)
+        continuation.invokeOnCancellation { call.cancel() }
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                val transient = e is java.net.ConnectException || e is java.net.SocketTimeoutException ||
+                    e is java.net.UnknownHostException || e is java.net.NoRouteToHostException
+                continuation.resumeWithException(AutomationRequestFailure(
+                    retryable = !events.sent && transient,
+                    message = "模型连接失败", cause = e,
+                ))
+            }
+
+            override fun onResponse(call: Call, response: Response) {
+                try {
+                    val reply = response.use {
+                        if (it.code == 400 || it.code == 422) {
+                            return@use AutomationResponse(it.code, it.peekBody(64 * 1024L).string())
+                        }
+                        if (!it.isSuccessful) throw AutomationRequestFailure(
+                            retryable = it.code in setOf(429, 500, 502, 503, 504),
+                            retryAfterMs = parseAutomationRetryAfter(it.header("Retry-After")),
+                            message = "HTTP ${it.code}", httpStatus = it.code,
                         )
-                        val client = if (useFastTimeouts) SharedHttpClient.fastInstance else SharedHttpClient.instance
-                        val builder = Request.Builder().url(url)
-                        val key = normalizeApiKey(apiKey)
-                        if (key.isNotBlank()) builder.addHeader("Authorization", "Bearer $key")
-                        val history = AppJson.encodeToJsonElement(messages)
-                        var received = false
-                        while (true) {
-                                currentCoroutineContext().ensureActive()
-                                val payload = buildJsonObject {
-                                        provider.plan.fields.forEach { (name, field) -> put(name, field) }
-                                        put("messages", history)
-                                }
-                                val body = payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
-                                val call = client.newCall(builder.post(body).build())
-                                onActiveCall(call)
-                                val failure = try {
-                                        call.execute().use { response ->
-                                                if (!response.isSuccessful) {
-                                                        return@use ApiException(response.code, response.peekBody(65_537).string())
-                                                }
-                                                val source = checkNotNull(response.body).source()
-                                                while (!source.exhausted()) {
-                                                        if (shouldStop?.invoke() == true) {
-                                                                call.cancel()
-                                                                break
-                                                        }
-                                                        val line = source.readUtf8Line() ?: break
-                                                        val delta = NativeAgent.chatDelta(line) ?: continue
-                                                        if (delta.isEmpty()) break
-                                                        if (delta[0].isNotEmpty()) onReasoningDelta(delta[0])
-                                                        if (delta[1].isNotEmpty()) onContentDelta(delta[1])
-                                                        received = true
-                                                }
-                                                null
-                                        }
-                                } finally {
-                                        onActiveCall(null)
-                                }
-                                if (failure == null) break
-                                if (shouldStop?.invoke() == true || !provider.rejected(failure.code, failure.errorBody)) {
-                                        return@withContext Result.failure(failure)
-                                }
-                        }
-                        if (received) Result.success(Unit)
-                        else Result.failure(IOException("Empty stream response"))
-                } catch (cancelled: CancellationException) {
-                        throw cancelled
+                        val source = it.body?.source() ?: throw IOException("模型无回复")
+                        if (source.request(1024 * 1024L + 1)) throw IOException("模型回复过长")
+                        AutomationResponse(it.code, source.readUtf8())
+                    }
+                    continuation.resume(reply)
                 } catch (e: Exception) {
-                        Result.failure(e)
+                    continuation.resumeWithException(if (e is IOException) e else IOException("模型响应格式无效", e))
                 }
-        }
+            }
+        })
+    }
 
-        /** 发送最小请求验证 API 可用性，返回状态码与可读错误信息。 */
-        suspend fun checkApiDetailed(
-                apiKey: String,
-                baseUrl: String = DEFAULT_BASE_URL,
-                model: String = DEFAULT_MODEL,
-        ): ApiCheckResult =
-                withContext(Dispatchers.IO) {
-                        runCatching {
-                                        val normalizedApiKey = normalizeApiKey(apiKey)
-                                        val requestBodyJson =
-                                                AppJson.encodeToString(
-                                                        ChatRequest(
-                                                                model = resolveModel(model),
-                                                                messages =
-                                                                        listOf(
-                                                                                ChatRequestMessage(
-                                                                                        role = "user",
-                                                                                        content = "Reply with OK."
-                                                                                )
-                                                                        ),
-                                                                stream = false,
-                                                                max_tokens = 32,
-                                                        )
-                                                )
-                                        val requestBuilder =
-                                                Request.Builder()
-                                                        .url(normalizeBaseUrl(baseUrl) + "chat/completions")
-                                                        .addHeader("Content-Type", "application/json")
-                                        if (normalizedApiKey.isNotBlank()) {
-                                                requestBuilder.addHeader(
-                                                        "Authorization",
-                                                        "Bearer $normalizedApiKey"
-                                                )
-                                        }
-                                        val request =
-                                                requestBuilder
-                                                        .post(
-                                                                requestBodyJson.toRequestBody(
-                                                                        "application/json; charset=utf-8"
-                                                                                .toMediaType()
-                                                                )
-                                                        )
-                                                        .build()
-
-                                        SharedHttpClient.fastInstance.newCall(request).execute().use { response ->
-                                                val code = response.code
-                                                val body = response.body?.string().orEmpty()
-
-                                                if (!response.isSuccessful) {
-                                                        val reason =
-                                                                extractApiErrorMessage(body)
-                                                                        .ifBlank { "HTTP $code" }
-                                                        return@use ApiCheckResult(
-                                                                ok = false,
-                                                                statusCode = code,
-                                                                message = reason
-                                                        )
-                                                }
-
-                                                if (body.isBlank()) {
-                                                        return@use ApiCheckResult(
-                                                                ok = false,
-                                                                statusCode = code,
-                                                                message = "API response body is empty"
-                                                        )
-                                                }
-
-                                                val parsed = parseApiCheckSuccessResponse(body)
-                                                if (parsed != null) {
-                                                        return@use parsed.copy(statusCode = code)
-                                                }
-
-                                                ApiCheckResult(
-                                                        ok = false,
-                                                        statusCode = code,
-                                                        message = "Unexpected API response format"
-                                                )
-                                        }
-                                }
-                                .getOrElse { e ->
-                                        ApiCheckResult(
-                                                ok = false,
-                                                message =
-                                                        e.message
-                                                                ?.replace('\n', ' ')
-                                                                ?.trim()
-                                                                ?.take(180)
-                                                                .orEmpty()
-                                                                .ifBlank { "Network request failed" }
-                                        )
-                                }
-                }
-
-        /** 判断健康检查响应是否为合法的成功结构；无法识别时返回 null。 */
-        private fun parseApiCheckSuccessResponse(body: String): ApiCheckResult? {
-                val obj = runCatching { AppJson.parseToJsonElement(body).jsonObject }.getOrNull() ?: return null
-                if (obj["error"] !is JsonNull && obj.containsKey("error")) {
-                        val reason = extractApiErrorMessage(body)
-                        return ApiCheckResult(ok = false, message = reason.ifBlank { "API returned an error" })
-                }
-
-                val choices = obj["choices"]?.asJsonArrayOrNull() ?: return null
-                if (choices.isEmpty()) return null
-                val choice0 = choices.firstOrNull()?.asJsonObjectOrNull() ?: return null
-                val messageObj = choice0["message"]?.asJsonObjectOrNull() ?: return ApiCheckResult(ok = true)
-                val contentEl = messageObj["content"] ?: return ApiCheckResult(ok = true)
-
-                // 健康检查只验证连通性与响应结构合法，不校验正文内容。
-                if (contentEl is JsonNull) return ApiCheckResult(ok = true)
-                extractMessageContentText(contentEl)
-                return ApiCheckResult(ok = true)
-        }
-
-        /** 从响应体中提取错误信息，依次尝试 `error.message`、`message`，最后回退原文。 */
-        private fun extractApiErrorMessage(body: String): String {
-                val fallback = body.replace('\n', ' ').replace('\r', ' ').trim().take(220)
-                val obj = runCatching { AppJson.parseToJsonElement(body).jsonObject }.getOrNull() ?: return fallback
-                val errorObj = obj["error"]?.asJsonObjectOrNull()
-                val fromError =
-                        errorObj?.get("message")
-                                ?.asStringOrNull()
-                                ?.trim()
-                                .orEmpty()
-                if (fromError.isNotBlank()) return fromError.take(220)
-
-                val fromMessage =
-                        obj["message"]
-                                ?.asStringOrNull()
-                                ?.trim()
-                                .orEmpty()
-                return if (fromMessage.isNotBlank()) fromMessage.take(220) else fallback
-        }
-
-        /** 将消息 content 字段（字符串或分段数组）归一为纯文本。 */
-        private fun extractMessageContentText(contentEl: JsonElement): String? {
-                if (contentEl is JsonNull) return null
-                if (contentEl is JsonPrimitive) {
-                        return contentEl.contentOrNull
-                }
-                if (contentEl is JsonArray) {
-                        val parts =
-                                contentEl.mapNotNull { part ->
-                                        when {
-                                                part is JsonNull -> null
-                                                part is JsonPrimitive -> part.contentOrNull
-                                                part is JsonObject -> {
-                                                        part["text"]?.asStringOrNull()
-                                                }
-                                                else -> null
-                                        }
-                                }
-                        return if (parts.isEmpty()) null else parts.joinToString("\n")
-                }
-                return null
-        }
-
-        /** 安全转换为 [JsonObject]，类型不符时返回 null。 */
-        private fun JsonElement.asJsonObjectOrNull(): JsonObject? =
-                this as? JsonObject
-
-        /** 安全转换为 [JsonArray]，类型不符时返回 null。 */
-        private fun JsonElement.asJsonArrayOrNull(): JsonArray? =
-                this as? JsonArray
-
-        /** 安全提取字符串原始值，非字符串返回 null。 */
-        private fun JsonElement.asStringOrNull(): String? =
-                (this as? JsonPrimitive)?.contentOrNull
-
-        private class AutomationRequestEvents(private val onTransfer: (Boolean?, Long) -> Unit) : EventListener() {
-                @Volatile var sent = false
-                private var openedConnection = false
-                private var reusedConnection: Boolean? = null
-
-                override fun connectStart(call: Call, inetSocketAddress: java.net.InetSocketAddress, proxy: java.net.Proxy) {
-                        openedConnection = true
-                }
-
-                override fun connectionAcquired(call: Call, connection: okhttp3.Connection) {
-                        reusedConnection = !openedConnection
-                }
-
-                override fun requestHeadersStart(call: Call) { sent = true }
-
-                override fun requestBodyEnd(call: Call, byteCount: Long) {
-                        onTransfer(reusedConnection, byteCount)
-                }
-        }
-
-        private val automationClient by lazy {
-                SharedHttpClient.instance.newBuilder()
-                        .apply { interceptors().removeAll { it is HttpLoggingInterceptor } } // Never log automation traffic, including on debug builds.
-                        .retryOnConnectionFailure(false)
-                        .followRedirects(false)
-                        .followSslRedirects(false)
-                        .connectTimeout(10, TimeUnit.SECONDS)
-                        .eventListenerFactory { call ->
-                                call.request().tag(AutomationRequestEvents::class.java) ?: EventListener.NONE
-                        }
-                        .build()
-        }
-
-        /** An opaque, short-lived response. Only the tool session interprets provider messages. */
-        internal class AutomationResponse(val code: Int, val body: String)
-
-        internal suspend fun postAutomationChat(
-                apiKey: String,
-                endpoint: HttpUrl,
-                payload: JsonObject,
-                onTransfer: (Boolean?, Long) -> Unit,
-        ): AutomationResponse = suspendCancellableCoroutine { continuation ->
-                val events = AutomationRequestEvents(onTransfer)
-                val body = payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
-                val oneShotBody = object : RequestBody() {
-                        override fun contentType() = body.contentType()
-                        override fun contentLength() = body.contentLength()
-                        override fun isOneShot() = true
-                        override fun writeTo(sink: BufferedSink) = body.writeTo(sink)
-                }
-                val request = Request.Builder().url(endpoint)
-                        .tag(AutomationRequestEvents::class.java, events)
-                        .header("Content-Type", "application/json")
-                        .apply {
-                                val key = normalizeApiKey(apiKey)
-                                if (key.isNotBlank()) header("Authorization", "Bearer $key")
-                        }
-                        .post(oneShotBody)
-                        .build()
-                val call = automationClient.newCall(request)
-                continuation.invokeOnCancellation { call.cancel() }
-                call.enqueue(object : Callback {
-                        override fun onFailure(call: Call, e: IOException) {
-                                val transient = e is java.net.ConnectException || e is java.net.SocketTimeoutException ||
-                                        e is java.net.UnknownHostException || e is java.net.NoRouteToHostException
-                                continuation.resumeWithException(AutomationRequestFailure(
-                                        retryable = !events.sent && transient,
-                                        message = "模型连接失败", cause = e,
-                                ))
-                        }
-
-                        override fun onResponse(call: Call, response: Response) {
-                                try {
-                                        val reply = response.use {
-                                                if (it.code == 400 || it.code == 422) {
-                                                        return@use AutomationResponse(it.code, it.peekBody(64 * 1024L).string())
-                                                }
-                                                if (!it.isSuccessful) throw AutomationRequestFailure(
-                                                        retryable = it.code in setOf(429, 500, 502, 503, 504),
-                                                        retryAfterMs = parseAutomationRetryAfter(it.header("Retry-After")),
-                                                        message = "HTTP ${it.code}", httpStatus = it.code,
-                                                )
-                                                val source = it.body?.source() ?: throw IOException("模型无回复")
-                                                if (source.request(1024 * 1024L + 1)) throw IOException("模型回复过长")
-                                                AutomationResponse(it.code, source.readUtf8())
-                                        }
-                                        continuation.resume(reply)
-                                } catch (e: Exception) {
-                                        continuation.resumeWithException(if (e is IOException) e else IOException("模型响应格式无效", e))
-                                }
-                        }
-                })
-        }
-
-        private fun parseAutomationRetryAfter(value: String?): Long? {
-                if (value == null) return null
-                value.trim().toLongOrNull()?.let { return it.coerceIn(0, Long.MAX_VALUE / 1000) * 1000 }
-                return runCatching {
-                        val deadline = java.time.ZonedDateTime.parse(value, java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME)
-                                .toInstant().toEpochMilli()
-                        (deadline - System.currentTimeMillis()).coerceAtLeast(0L)
-                }.getOrNull()
-        }
-
-        /** 发送非流式对话并以 [Result] 返回正文或错误。 */
-        suspend fun sendChatResult(
-                apiKey: String,
-                messages: List<ChatRequestMessage>,
-                baseUrl: String = DEFAULT_BASE_URL,
-                model: String = DEFAULT_MODEL,
-                temperature: Float? = DEFAULT_TEMPERATURE,
-                maxTokens: Int? = DEFAULT_MAX_TOKENS,
-                topP: Float? = DEFAULT_TOP_P,
-                frequencyPenalty: Float? = DEFAULT_FREQUENCY_PENALTY,
-                /** 自动化场景可启用更短超时，避免长时间卡住 */
-                useFastTimeouts: Boolean = false,
-        ): Result<String> {
-                return withContext(Dispatchers.IO) {
-                        try {
-                                val normalizedApiKey = normalizeApiKey(apiKey)
-                                val reqObj =
-                                        ChatRequest(
-                                                model = resolveModel(model),
-                                                messages = messages,
-                                                stream = false,
-                                                temperature = temperature,
-                                                max_tokens = maxTokens,
-                                                top_p = topP,
-                                                frequency_penalty = frequencyPenalty,
-                                        )
-                                val bodyJson = AppJson.encodeToString(reqObj)
-                                val requestBuilder =
-                                        Request.Builder()
-                                                .url(normalizeBaseUrl(baseUrl) + "chat/completions")
-                                                .addHeader("Content-Type", "application/json")
-                                if (normalizedApiKey.isNotBlank()) {
-                                        requestBuilder.addHeader(
-                                                "Authorization",
-                                                "Bearer $normalizedApiKey"
-                                        )
-                                }
-                                val request =
-                                        requestBuilder
-                                                .post(
-                                                        bodyJson.toRequestBody(
-                                                                "application/json; charset=utf-8".toMediaType()
-                                                        )
-                                                )
-                                                .build()
-                                val client =
-                                        if (useFastTimeouts) SharedHttpClient.fastInstance
-                                        else SharedHttpClient.instance
-                                client.newCall(request).execute().use { response ->
-                                        if (!response.isSuccessful) {
-                                                val errBody =
-                                                        runCatching { response.body?.string() }.getOrNull()
-                                                return@withContext Result.failure(
-                                                        ApiException(response.code, errBody, null)
-                                                )
-                                        }
-                                        val body = response.body?.string()
-                                        if (body.isNullOrBlank()) {
-                                                return@withContext Result.failure(
-                                                        IOException("Empty response body")
-                                                )
-                                        }
-                                        val res = AppJson.decodeFromString<ChatResponse>(body)
-                                        val content = res.choices?.firstOrNull()?.message?.content
-                                        if (content.isNullOrBlank()) {
-                                                Result.failure(IOException("Empty model response"))
-                                        } else {
-                                                Result.success(content)
-                                        }
-                                }
-                        } catch (e: Exception) {
-                                Result.failure(e)
-                        }
-                }
-        }
+    private fun parseAutomationRetryAfter(value: String?): Long? {
+        if (value == null) return null
+        value.trim().toLongOrNull()?.let { return it.coerceIn(0, Long.MAX_VALUE / 1000) * 1000 }
+        return runCatching {
+            val deadline = java.time.ZonedDateTime.parse(value, java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME)
+                .toInstant().toEpochMilli()
+            (deadline - System.currentTimeMillis()).coerceAtLeast(0L)
+        }.getOrNull()
+    }
 }

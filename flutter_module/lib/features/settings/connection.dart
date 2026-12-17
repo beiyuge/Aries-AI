@@ -27,13 +27,23 @@ class _ConnectionState extends State<_Connection> {
       edit = page;
       target = key;
     });
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) Scrollable.maybeOf(context)?.position.jumpTo(0);
-    });
   }
 
   @override
   Widget build(BuildContext context) {
+    return MotionPages(
+      index: edit == null ? 0 : edit!.index + 1,
+      keep: const {0},
+      child: SingleChildScrollView(
+        key: PageStorageKey((widget.frame.connection?.activeProvider, edit)),
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+        padding: EdgeInsets.all(widget.frame.palette.padding),
+        child: content(context),
+      ),
+    );
+  }
+
+  Widget content(BuildContext context) {
     final frame = widget.frame;
     final submit = widget.submit;
     final provider = frame.provider;
@@ -130,14 +140,9 @@ class _ConnectionState extends State<_Connection> {
                 ],
               ),
             _Status(frame),
-          ],
-        ),
-        if (service != null) ...[
-          AriesSection(
-            title: 'API 密钥',
-            icon: Icons.key_rounded,
-            palette: frame.palette,
-            children: [
+            if (service != null) ...[
+              Divider(color: colors.outlineVariant, height: 1),
+              Text('API 密钥', style: theme.textTheme.titleMedium),
               if (connection.keys.isEmpty)
                 const Text('密钥加密保存在本机，仅用于这个提供商。添加后会自动获取模型列表。')
               else ...[
@@ -182,7 +187,9 @@ class _ConnectionState extends State<_Connection> {
                 ],
               ),
             ],
-          ),
+          ],
+        ),
+        if (service != null) ...[
           AriesSection(
             title: '当前模型',
             icon: Icons.auto_awesome_rounded,
@@ -200,7 +207,7 @@ class _ConnectionState extends State<_Connection> {
               ] else if (connection.discoveryHint case final hint?)
                 Text(hint, style: TextStyle(color: colors.onSurfaceVariant))
               else if (connection.modelCount case final count?)
-                Text('发现 $count 个模型。目录可见性与实际调用权限可能不同。'),
+                Text('发现 $count 个模型'),
               if (service.endpoint.startsWith('http://'))
                 Text(
                   '此服务使用 HTTP，密钥和消息可能被读取。',
@@ -233,7 +240,9 @@ class _ConnectionState extends State<_Connection> {
               OutlinedButton.icon(
                 onPressed:
                     !hasKey ||
-                        selected.isEmpty ||
+                        (selected.isEmpty &&
+                            (connection.modelCount ?? 0) == 0) ||
+                        connection.loadingModels ||
                         frame.checking ||
                         service.endpoint.isEmpty
                     ? null
@@ -241,6 +250,34 @@ class _ConnectionState extends State<_Connection> {
                 icon: const Icon(Icons.network_check_rounded),
                 label: Text(frame.checking ? '正在测试…' : '测试连接'),
               ),
+              if (connection.testModel case final target?)
+                Semantics(
+                  liveRegion: true,
+                  child: Row(
+                    children: [
+                      Icon(
+                        frame.checking
+                            ? Icons.sync_rounded
+                            : connection.testPassed == true
+                            ? Icons.check_circle_rounded
+                            : Icons.error_outline,
+                        color: connection.testPassed == false
+                            ? colors.error
+                            : colors.primary,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          '$target · ${frame.checking
+                              ? "正在测试"
+                              : connection.testPassed == true
+                              ? "连接成功"
+                              : "连接失败"}',
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
               Text(
                 '测试连接会发送一次简短的模型请求，可能产生费用。',
                 style: theme.textTheme.bodySmall,

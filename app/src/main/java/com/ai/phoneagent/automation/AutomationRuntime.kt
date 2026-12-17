@@ -97,7 +97,7 @@ class AutomationRuntime(
         synchronized(this) {
             if (busy || expected == null || preferences.value != expected) return false
             if (AutomationLevel.entries.none { it.name == next.level }) return false
-            if (ReasoningEffort.entries.none { it.wire == next.reasoningEffort }) return false
+            if (ReasoningEffort.selected(next.reasoningEffort).wire != next.reasoningEffort) return false
             if (expected == next) return true
             saving = true
         }

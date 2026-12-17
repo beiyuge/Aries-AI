@@ -23,6 +23,18 @@ class MessageWindowTest {
         assertEquals((6L downTo 0L).toList(), window.page(9L, version, page.last().index)!!.map { it.index })
     }
 
+    @Test fun stableCursorSurvivesAppendButNotEditOrTruncation() {
+        val windows = MessageWindows()
+        val prompt = line("问题")
+        val original = windows.next(row(listOf(prompt)))
+        val appended = windows.next(row(listOf(prompt, line("回答", false))))
+        assertEquals(original.version, appended.version)
+        assertEquals("回答", appended.page(9L, original.version, 2L)!!.first().body)
+        val shortened = windows.next(row(listOf(prompt)))
+        assertNotEquals(original.version, shortened.version)
+        assertNotEquals(shortened.version, windows.next(row(listOf(line("不同问题")))).version)
+    }
+
     @Test fun largeMessagesStillMakeProgressAndNeverTruncateCopyText() {
         val long = "文".repeat(80_000)
         val window = MessageWindow(row(listOf(line("欢迎", false), line(long), line("新消息", false))))

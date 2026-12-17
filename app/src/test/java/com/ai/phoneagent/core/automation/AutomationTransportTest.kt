@@ -88,7 +88,7 @@ class AutomationTransportTest {
             assertEquals(input.tools, body["tools"])
             assertEquals(input.messages, body["messages"])
             assertEquals(JsonPrimitive("required"), body["tool_choice"])
-            assertEquals(JsonPrimitive(false), body["parallel_tool_calls"])
+            assertEquals(JsonPrimitive(true), body["parallel_tool_calls"])
             assertEquals(JsonPrimitive("high"), body["reasoning_effort"])
             assertEquals(JsonPrimitive(4096), body["max_completion_tokens"])
             assertFalse("max_tokens" in body || "temperature" in body)
@@ -255,8 +255,14 @@ class AutomationTransportTest {
             val client = client(url, ReasoningEffort.MEDIUM)
             val enabled = client.payload(input)
             assertEquals(JsonPrimitive("enabled"), enabled.getValue("thinking").jsonObject["type"])
-            assertTrue(client.reasoningToggleOnly)
-            assertFalse("reasoning_effort" in enabled)
+            if (url == "https://api.deepseek.com") {
+                assertFalse(client.reasoningToggleOnly)
+                assertEquals(JsonPrimitive("medium"), enabled["reasoning_effort"])
+                assertEquals(JsonPrimitive("ultra"), client(url, ReasoningEffort.ULTRA).payload(input)["reasoning_effort"])
+            } else {
+                assertTrue(client.reasoningToggleOnly)
+                assertFalse("reasoning_effort" in enabled)
+            }
             val disabled = client(url, ReasoningEffort.NONE).payload(input)
             assertEquals(JsonPrimitive("disabled"), disabled.getValue("thinking").jsonObject["type"])
             assertFalse("thinking" in client(url).payload(input))
@@ -281,6 +287,23 @@ class AutomationTransportTest {
         assertEquals(input.messages, unrelated.payload(input)["messages"])
         client.payload(input.copy(messages = JsonArray(emptyList())))
         assertEquals(input.messages, client.payload(input)["messages"])
+    }
+
+    @Test fun groupedDeepSeekContinuationRequiresTheExactOrderedIdsAndCannotBeOverwritten() {
+        val client = client("https://api.deepseek.com", ReasoningEffort.ULTRA)
+        val first = call.replace("next", "one")
+        val second = call.replace("next", "two")
+        val raw = native.body.replace(call, "$first,$second").replace("private", "  abc\\n完整 ")
+        val group = client.readMessage(raw)
+        assertFalse("reasoning_content" in group)
+        client.readMessage(raw.replace("abc", "wrong"))
+        val same = input.copy(messages = JsonArray(listOf(group)))
+        val expected = JsonPrimitive("  abc\n完整 ")
+        assertEquals(expected, client.payload(same).getValue("messages").jsonArray[0].jsonObject["reasoning_content"])
+        val backwards = JsonObject(group + ("tool_calls" to JsonArray(group.getValue("tool_calls").jsonArray.reversed())))
+        val other = input.copy(messages = JsonArray(listOf(backwards)))
+        assertEquals(other.messages, client.payload(other)["messages"])
+        assertEquals(same.messages, client.payload(same)["messages"])
     }
 
     @Test fun authenticationFailuresCarryOnlyTheStatusAndNeverRetryOrDisableTools() = runBlocking {

@@ -1,5 +1,9 @@
 package com.ai.phoneagent.home
 
+import com.ai.phoneagent.automation.SettingsCommand
+import com.ai.phoneagent.automation.SettingsHost
+import com.ai.phoneagent.ui.settings.SettingsAction
+import com.ai.phoneagent.ui.settings.SettingsProjection
 import com.ai.phoneagent.automation.HomeCommand
 import com.ai.phoneagent.automation.HomeFrame
 import com.ai.phoneagent.automation.HomeHost
@@ -10,18 +14,22 @@ import io.flutter.plugin.common.BinaryMessenger
 
 internal sealed interface HomeAction {
     data class Submit(val command: HomeCommand, val token: Long, val value: String) : HomeAction
+    class Settings(val action: SettingsAction) : HomeAction
     class Save(val extension: String, val bytes: ByteArray) : HomeAction
 }
 
-/** History and conversation have separate engines. Neither holds a copy of the archive. */
+/** A single Pigeon revision across home, history and settings prevents a stale tap from reaching another tab. */
 internal class HomeFlutterFragment : VersionedFlutterFragment<HomeFrame, HomeAction>(
-    "homeMain", { frame, revision -> frame.copy(revision = revision) },
-), HomeHost {
+    "homeMain", { frame, revision ->
+        frame.copy(revision = revision, settings = frame.settings?.copy(revision = revision))
+    },
+), HomeHost, SettingsHost {
     private var listener: HomeListener? = null
     private var messages: MessageWindow? = null
 
     override fun connect(messenger: BinaryMessenger, enabled: Boolean) {
         HomeHost.setUp(messenger, if (enabled) this else null)
+        SettingsHost.setUp(messenger, if (enabled) this else null)
         listener = if (enabled) HomeListener(messenger) else null
         if (!enabled) messages = null
     }
@@ -30,21 +38,37 @@ internal class HomeFlutterFragment : VersionedFlutterFragment<HomeFrame, HomeAct
         listener?.changed(frame) {}
     }
 
+    internal fun stream(turn: LiveTurn) {
+        val frame = currentFrame ?: return
+        if (frame.visible && frame.activeId == turn.conversationId && frame.transcript?.live?.id == turn.reply.id) {
+            listener?.updateLive(turn.conversationId, turn.reply) {}
+        }
+    }
+
+    internal fun level(value: Double) {
+        val frame = currentFrame ?: return
+        val input = frame.composer ?: return
+        if (frame.visible) listener?.voiceLevel(frame.activeId, input.version, value) {}
+    }
+
     internal fun project(
         state: HomeFrame, window: MessageWindow?,
+        settings: SettingsProjection?,
         action: suspend (HomeCommand, Long, String) -> Boolean,
     ) {
         messages = window
         bind(state) { event ->
             when (event) {
-                is HomeAction.Submit -> action(event.command, event.token, event.value)
+                is HomeAction.Settings -> settings?.perform?.invoke(event.action) == true
+                is HomeAction.Submit -> state.settings == null && action(event.command, event.token, event.value)
                 is HomeAction.Save -> state.alarm == null && state.transcript != null &&
                     saveExport(requireContext().contentResolver, event.extension, event.bytes)
             }
         }
     }
 
-    override fun accepts(frame: HomeFrame, action: HomeAction) = frame.visible
+    override fun accepts(frame: HomeFrame, action: HomeAction) =
+        frame.visible && (frame.settings != null) == (action is HomeAction.Settings)
 
     override fun readMessages(conversationId: Long, version: Long, before: Long): List<TranscriptLine>? {
         val current = currentFrame ?: return null
@@ -68,4 +92,22 @@ internal class HomeFlutterFragment : VersionedFlutterFragment<HomeFrame, HomeAct
         dispatch(revision, HomeAction.Submit(command, token, value), callback,
             allowStale = tokenBound, exclusive = !tokenBound)
     }
+
+    override fun submit(
+        revision: Long,
+        command: SettingsCommand,
+        value: String,
+        callback: (Result<Boolean>) -> Unit,
+    ) = dispatch(
+        revision, HomeAction.Settings(SettingsAction.Command(command, value)), callback,
+    )
+
+    override fun saveProvider(
+        revision: Long, id: String?, name: String, endpoint: String, model: String, label: String?,
+        credential: String?, callback: (Result<Boolean>) -> Unit,
+    ) = dispatch(revision, HomeAction.Settings(SettingsAction.Service(id, name, endpoint, model, label, credential)), callback)
+
+    override fun saveKey(
+        revision: Long, id: String?, label: String, credential: String?, callback: (Result<Boolean>) -> Unit,
+    ) = dispatch(revision, HomeAction.Settings(SettingsAction.Key(id, label, credential)), callback)
 }

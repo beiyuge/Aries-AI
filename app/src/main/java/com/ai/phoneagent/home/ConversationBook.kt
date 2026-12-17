@@ -118,7 +118,7 @@ internal fun ConversationRecord.turn(messages: List<StoredMessageRecord>, now: L
 }
 
 internal fun ChatReply.messages(author: String, duration: Long, fallback: String): List<StoredMessageRecord> = buildList {
-    val body = text.ifBlank { if (invalidHandoff) fallback else "" }
+    val body = if (invalidHandoff) listOf(text, fallback).filter(String::isNotBlank).joinToString("\n\n") else text
     if (body.isNotBlank() || !thinking.isNullOrBlank()) {
         add(StoredMessageRecord(author, body, false, thinkingDurationMs = duration, thinking = thinking, structured = true))
     }

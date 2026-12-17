@@ -8,7 +8,6 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.ai.phoneagent.BuildConfig
 import com.ai.phoneagent.core.common.VersionComparator
-import com.ai.phoneagent.core.prompt.MainChatPromptRepository
 import com.ai.phoneagent.data.preferences.AppPreferencesRepository
 import com.ai.phoneagent.R
 import com.ai.phoneagent.updates.ReleaseEntry
@@ -25,7 +24,7 @@ import kotlinx.coroutines.withContext
 
 data class AboutUiState(
     val version: String,
-    val promptVersion: String = "",
+    val promptVersion: String = "Aries Tools 1",
     val checking: Boolean = false,
     val current: Boolean = false,
     val available: ReleaseEntry? = null,
@@ -56,13 +55,6 @@ class AboutViewModel(
     val uiState = state.asStateFlow()
     private val developer = TapCounter(5)
     private val alias = TapCounter(20)
-
-    init {
-        viewModelScope.launch(Dispatchers.IO) {
-            val prompt = MainChatPromptRepository.getMainChatSystemPromptVersion(application)
-            state.update { it.copy(promptVersion = prompt) }
-        }
-    }
 
     fun handleDeveloperTap() {
         val context = getApplication<Application>()

@@ -5,7 +5,7 @@ use aries_core::Event;
 use jni::{
     JNIEnv,
     objects::{JObject, JString, JValue},
-    sys::{jboolean, jobjectArray, jstring},
+    sys::{jboolean, jstring},
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -217,41 +217,156 @@ pub extern "system" fn Java_com_ai_phoneagent_automation_NativeAgent_discoverMod
     json_reply(&mut env, listing, aries_model::registry::discover)
 }
 
-/// No JSON round-trip per token. Null skips an event, an empty array ends
-/// the stream and a pair is the two independent display channels.
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_ai_phoneagent_automation_NativeAgent_chatDelta(
+pub extern "system" fn Java_com_ai_phoneagent_automation_NativeAgent_webData(
     mut env: JNIEnv,
     _object: JObject,
-    line: JString,
-) -> jobjectArray {
-    use aries_model::stream::{self, Event};
-    catch_unwind(AssertUnwindSafe(|| {
-        let raw: String = env.get_string(&line).ok()?.into();
-        let pair = match stream::decode(&raw) {
-            Event::Skip => return None,
-            Event::Done => None,
-            Event::Delta { reasoning, content } => Some([reasoning, content]),
-        };
-        let values = env
-            .new_object_array(
-                if pair.is_some() { 2 } else { 0 },
-                "java/lang/String",
-                JObject::null(),
-            )
-            .ok()?;
-        if let Some(items) = pair {
-            for (i, item) in items.iter().enumerate() {
-                let value = env.new_string(item).ok()?;
-                env.set_object_array_element(&values, i as i32, value)
-                    .ok()?;
-            }
+    raw: JString,
+    search: jboolean,
+    html: jboolean,
+) -> jstring {
+    json_reply(&mut env, raw, |s| {
+        if search != 0 {
+            aries_model::web::search(s)
+        } else {
+            aries_model::web::page(s, html != 0)
         }
-        Some(values.into_raw())
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_ai_phoneagent_automation_NativeAgent_textMessages(
+    mut env: JNIEnv,
+    _object: JObject,
+    raw: JString,
+) -> jstring {
+    json_reply(&mut env, raw, |s| {
+        serde_json::from_str::<aries_model::adapter::Projection>(s)
+            .ok()?
+            .text()
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_ai_phoneagent_automation_NativeAgent_localDelta(
+    mut env: JNIEnv,
+    _object: JObject,
+    state: JString,
+    chunk: JString,
+    elapsed: jni::sys::jlong,
+    finish: jboolean,
+) -> jstring {
+    catch_unwind(AssertUnwindSafe(|| {
+        let previous: String = env.get_string(&state).ok()?.into();
+        let raw: String = env.get_string(&chunk).ok()?.into();
+        let delta = aries_model::local::Decoder::restore(&previous)?.push(
+            &raw,
+            elapsed.try_into().ok()?,
+            finish != 0,
+        )?;
+        Some(
+            env.new_string(serde_json::to_string(&delta).ok()?)
+                .ok()?
+                .into_raw(),
+        )
     }))
     .ok()
     .flatten()
     .unwrap_or(ptr::null_mut())
+}
+
+/// One stack-owned decoder per request. Kotlin owns OkHttp and cancellation;
+/// no stream handle, JVM reference or fragment can escape into another turn.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_ai_phoneagent_automation_NativeAgent_readStream<'local>(
+    mut env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    port: JObject<'local>,
+    catalog: JString,
+    progress: JString,
+) -> jstring {
+    use aries_model::stream::{Decoder, Event};
+    catch_unwind(AssertUnwindSafe(|| {
+        let cursor: String = env.get_string(&progress).ok()?.into();
+        let turn: aries_model::main_turn::Progress = serde_json::from_str(&cursor).ok()?;
+        let tools: String = env.get_string(&catalog).ok()?.into();
+        let catalog: Option<aries_model::main_tools::Catalog> =
+            serde_json::from_str(&tools).ok()?;
+        let mut stream = Decoder::default();
+        loop {
+            let more = env
+                .with_local_frame(8, |env| -> jni::errors::Result<bool> {
+                    let line = env
+                        .call_method(&port, "line", "()Ljava/lang/String;", &[])?
+                        .l()?;
+                    if line.is_null() {
+                        return Ok(false);
+                    }
+                    let raw: String = env.get_string(&JString::from(line))?.into();
+                    match stream.push(&raw) {
+                        Event::Skip => (),
+                        Event::Done => return Ok(false),
+                        Event::Delta { reasoning, content } => {
+                            let a = env.new_string(reasoning)?;
+                            let b = env.new_string(content)?;
+                            env.call_method(
+                                &port,
+                                "delta",
+                                "(Ljava/lang/String;Ljava/lang/String;)V",
+                                &[JValue::Object(&a), JValue::Object(&b)],
+                            )?;
+                        }
+                    }
+                    Ok(true)
+                })
+                .ok()?;
+            if !more {
+                break;
+            }
+        }
+        let result = serde_json::to_string(&turn.advance(stream, catalog.as_ref())).ok()?;
+        Some(env.new_string(result).ok()?.into_raw())
+    }))
+    .ok()
+    .flatten()
+    .unwrap_or(ptr::null_mut())
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_ai_phoneagent_automation_NativeAgent_toolReceipt(
+    mut env: JNIEnv,
+    _object: JObject,
+    input: JString,
+) -> jstring {
+    json_reply(&mut env, input, |raw| {
+        serde_json::from_str::<aries_model::delegation::Receipt>(raw)
+            .ok()?
+            .messages()
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_ai_phoneagent_automation_NativeAgent_chatPrompt(
+    env: JNIEnv,
+    _object: JObject,
+) -> jstring {
+    env.new_string(aries_model::delegation::PROMPT)
+        .map_or(ptr::null_mut(), JString::into_raw)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_ai_phoneagent_automation_NativeAgent_probeOk(
+    mut env: JNIEnv,
+    _object: JObject,
+    raw: JString,
+) -> jboolean {
+    catch_unwind(AssertUnwindSafe(|| {
+        let reply: String = env.get_string(&raw).ok()?.into();
+        Some(aries_model::provider::probe_ok(&reply))
+    }))
+    .ok()
+    .flatten()
+    .unwrap_or(false) as jboolean
 }
 
 #[cfg(test)]

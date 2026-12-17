@@ -5,7 +5,9 @@ use aries_core::{Action, Observation};
 use aries_model::Receipt;
 use serde_json::{Value, json};
 
+#[derive(Clone)]
 pub(super) enum Read {
+    Query(Query),
     Screen(usize),
     Find(String),
     List(usize),
@@ -82,6 +84,8 @@ fn limited(s: &str, n: usize) -> String {
 impl Read {
     pub fn parse(a: &Action, o: &Observation) -> Option<Self> {
         match a.name.as_str() {
+            "get_current_package" => Some(Self::Query(Query::CurrentPackage)),
+            "get_page_info" => Some(Self::Query(Query::PageInfo)),
             "read_screen" => Some(Self::Screen(a.field("offset").parse().unwrap_or(0))),
             "find_element" => Some(Self::Find(a.field("query").trim().to_lowercase())),
             "read_list" => Some(Self::List(a.field("list").parse().ok()?)),
@@ -91,11 +95,25 @@ impl Read {
         }
     }
 
+    pub fn metadata(reads: &[Self]) -> Option<Query> {
+        reads
+            .iter()
+            .filter_map(|r| {
+                if let Self::Query(q) = r {
+                    Some(*q)
+                } else {
+                    None
+                }
+            })
+            .max_by_key(|q| matches!(q, Query::PageInfo))
+    }
+
     pub fn result(&self, o: &Observation) -> Receipt {
         if o.host || o.protected || o.package.is_empty() {
             return Receipt::error("no_surface", "没有可读取的目标应用");
         }
         match self {
+            Self::Query(query) => query.result(o),
             Self::Screen(offset) => {
                 const PAGE: usize = 48;
                 let targets = targets(o);
@@ -162,12 +180,16 @@ pub(super) enum Query {
 }
 
 impl Query {
-    pub fn confirmation(self, package: &str) -> String {
+    pub fn confirmation(self, package: &str, count: usize) -> String {
         let scope = match self {
             Self::CurrentPackage => "当前应用的包名",
             Self::PageInfo => "当前页面的包名、尺寸和可见元素数量",
         };
-        format!("允许本次工具查询 {package} 的{scope}并返回给模型？")
+        if count > 1 {
+            format!("允许本次对 {package} 的 {count} 项读取，包括{scope}，并将结果返回给模型？")
+        } else {
+            format!("允许本次工具查询 {package} 的{scope}并返回给模型？")
+        }
     }
 
     pub fn result(self, o: &Observation) -> Receipt {

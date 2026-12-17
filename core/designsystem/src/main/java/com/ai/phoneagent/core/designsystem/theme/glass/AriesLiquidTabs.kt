@@ -19,12 +19,10 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -45,7 +43,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.fastCoerceIn
-import androidx.compose.ui.util.fastRoundToInt
 import androidx.compose.ui.util.lerp
 import com.ai.phoneagent.core.designsystem.R
 import com.ai.phoneagent.core.designsystem.theme.LocalAriesBackdrop
@@ -61,32 +58,18 @@ import com.kyant.backdrop.highlight.Highlight
 import com.kyant.backdrop.shadow.InnerShadow
 import com.kyant.backdrop.shadow.Shadow
 import com.kyant.shapes.Capsule
-import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.sign
 
-/**
- * 顶部滑动胶囊导航（液态玻璃版）。
- *
- * 结构与参考实现 `LiquidBottomTabs` 完全一致：
- * 1. 胶囊容器：vibrancy + blur(8dp) + lens(24dp, 24dp) + 表面色；
- * 2. 透明副本层：把同样的图标/文字以强调色渲染进 `tabsBackdrop`，供滑块折射；
- * 3. 滑块：跟随 pager 位置，按压缩放 + 速度挤压 + 色散折射 + 内阴影；
- * 4. 按压高光点跟随手指，松手回弹。
- *
- * @param progress 当前页位置（支持小数，来自 pager 的 `currentPage + currentPageOffsetFraction`）。
- * @param pagerScrolling pager 是否正在滚动（含用户拖动与程序 tween）。
- */
+/** 仅顶栏接收横向拖动。页面由宿主选定，玻璃层和滑块共用同一个弹簧位置。 */
 @Composable
 fun AriesLiquidTabs(
     selectedIndex: Int,
-    onSelect: (index: Int) -> Unit,
-    progress: () -> Float,
+    onSelect: (index: Int) -> Boolean,
     backdrop: Backdrop,
     modifier: Modifier = Modifier,
     tabCount: Int = 3,
-    pagerScrolling: () -> Boolean = { false },
     onEdgeHaptic: () -> Unit = {},
     content: @Composable (index: Int) -> Unit,
 ) {
@@ -119,7 +102,7 @@ fun AriesLiquidTabs(
         val insetPx = with(density) { inset.toPx() }
         val scope = rememberCoroutineScope()
         val offsetAnimation = remember { Animatable(0f) }
-        val panelOffset by remember(density) {
+        val panelOffset by remember(density, constraints.maxWidth) {
             derivedStateOf {
                 val fraction = (offsetAnimation.value / constraints.maxWidth).fastCoerceIn(-1f, 1f)
                 with(density) { 4.dp.toPx() * fraction.sign * EaseOut.transform(abs(fraction)) }
@@ -128,12 +111,9 @@ fun AriesLiquidTabs(
 
         val currentOnSelect by rememberUpdatedState(onSelect)
         val currentSettledIndex by rememberUpdatedState(selectedIndex)
-        val currentPagerScrolling by rememberUpdatedState(pagerScrolling)
-        val currentProgress by rememberUpdatedState(progress)
-        // 松手后与 pager tween 同步追赶的短暂窗口：期间仍由 drag.value 驱动滑块。
-        var catchUp by remember { mutableStateOf(false) }
+        val currentHaptic by rememberUpdatedState(onEdgeHaptic)
         var edgeHit by remember { mutableIntStateOf(0) }
-        val drag = remember(scope) {
+        val drag = remember(scope, tabCount, tabWidthPx) {
             AriesTabDragAnimation(
                 animationScope = scope,
                 initialValue = selectedIndex.toFloat(),
@@ -142,20 +122,10 @@ fun AriesLiquidTabs(
                 initialScale = 1f,
                 pressedScale = 78f / 56f,
                 onDragStopped = { settled ->
-                    // 松手吸附：目标已在抬起事件的同步点被捕获（手指此刻看到的档位），
-                    // 拖拽打断点选弹簧时从当前显示位置吸附并取消旧目标。
                     edgeHit = 0
-                    // 整条页签带拖动时的 4dp 惯性偏移，松手必须回弹归零。
                     scope.launch { offsetAnimation.animateTo(0f, spring(1f, 300f, 0.5f)) }
-                    if (settled != currentSettledIndex) currentOnSelect(settled)
-                    // 松手后让滑块从手指位置平滑追到目标页中心：commitTo 同步记录目标并
-                    // 启动参考弹簧 spring(1f,1000f)（DampedDragAnimation.valueAnimationSpec），
-                    // 与拖拽跟手同源，含按压→到位→松开的形变编排。catchUp 的解除不在这里
-                    // 立刻发生：弹簧通常比 pager 的 360ms tween 先到，若此刻交还 pager 进度，
-                    // 滑块会被半程进度拉回去再追一次，表现为松手后“回弹一下”。
-                    // 解除时机由下方 snapshotFlow 统一裁决（以 committedTarget 为准）。
-                    catchUp = true
-                    commitTo(settled)
+                    val target = settled?.takeIf { it != currentSettledIndex && currentOnSelect(it) }
+                    commitTo(target ?: currentSettledIndex)
                 },
                 onDrag = { _, dragAmount ->
                     dragBy(dragAmount.x / tabWidthPx)
@@ -165,63 +135,14 @@ fun AriesLiquidTabs(
                         targetValue >= tabCount - 1 -> 1
                         else -> 0
                     }
-                    if (dragAmount.x != 0f && edge != 0 && edge != edgeHit) onEdgeHaptic()
+                    if (dragAmount.x != 0f && edge != 0 && edge != edgeHit) currentHaptic()
                     edgeHit = edge
                 },
             )
         }
 
-        // 仲裁收集器：决定滑块位置何时由本地弹簧驱动、何时交还 pager 进度。
-        // 优先级（高→低）：pager 用户滚动 > 手指按压/追赶弹簧 > pager 进度贴附。
-        // 页签弹簧可能早于页面落定。两者都要触发检查，否则从历史对话返回时滑块会停在旧页。
-        LaunchedEffect(drag) {
-            val catchUpThreshold = (tabCount - 1).toFloat() * 0.025f
-            var pagerWasScrolling = false
-            snapshotFlow {
-                PagerDriveState(
-                    settledIndex = currentSettledIndex,
-                    pagerScrolling = currentPagerScrolling(),
-                    catchUp = catchUp,
-                    animating = drag.isAnimating,
-                    pressed = drag.isPressed,
-                )
-            }
-                .collectLatest { state ->
-                    val progress = currentProgress().fastCoerceIn(0f, (tabCount - 1).toFloat())
-                    if (state.pagerScrolling) {
-                        // pager 正被用户拖动/惯性滚动：最高优先级。立即取消未完成的
-                        // 点选弹簧并贴附 pager 进度，否则松手吸附会把滑块从手指
-                        // 下的页面拉走——用户滑动永远拥有滑块。
-                        pagerWasScrolling = true
-                        if (catchUp || drag.value != progress) {
-                            catchUp = false
-                            drag.snapToValue(progress)
-                        }
-                        return@collectLatest
-                    }
-                    if (pagerWasScrolling) {
-                        // pager 刚停：把本地值对齐到落定位置，避免下一次按住胶囊时
-                        // 从上一次停留的旧位置起跳。
-                        pagerWasScrolling = false
-                        catchUp = false
-                        drag.snapToValue(progress)
-                    }
-                    if (state.pressed) return@collectLatest
-                    if (state.catchUp) {
-                        // 追赶中：弹簧已结束、滑块已实际抵达最近提交的目标
-                        // （committedTarget——同步更新，不受弹簧协程排队延迟影响）、
-                        // 且 pager 已落定在同一目标页时，才把位置交还 pager 进度。
-                        // 三个条件缺一不可，消除快速连点/松手吸附后
-                        // “弹簧尚未起飞就被判空闲，先 snap 回旧页再重新起飞”的竞态。
-                        val arrived = abs(drag.value - drag.committedTargetIndex) < catchUpThreshold
-                        if (!state.animating && arrived && state.settledIndex == drag.committedTargetIndex) {
-                            catchUp = false
-                            drag.snapToValue(progress)
-                        }
-                    } else {
-                        drag.snapToValue(progress)
-                    }
-                }
+        LaunchedEffect(drag, selectedIndex) {
+            if (drag.committedTargetIndex != selectedIndex) drag.commitTo(selectedIndex)
         }
 
         val press = rememberAriesPressState(
@@ -232,24 +153,13 @@ fun AriesLiquidTabs(
                 )
             }
         )
-        // 滑块位置仲裁：pager 用户滚动时无条件贴 pager 进度；手指按住或松手追赶
-        // 弹簧时由本地值驱动；其余时间直接贴 pager 分数。位置在 graphicsLayer 内
-        // 逐帧读取，不经过 recompose，保证左右滑动逐帧跟手。
-        val sliderPosition: () -> Float = {
-            when {
-                currentPagerScrolling() -> currentProgress().fastCoerceIn(0f, (tabCount - 1).toFloat())
-                drag.isPressed || catchUp -> drag.value
-                else -> currentProgress().fastCoerceIn(0f, (tabCount - 1).toFloat())
-            }
-        }
-
         // UI 测试钩子：每帧把滑块状态写给读取器（仅测试提供 Local 时存在）。
         val tabsStateReader = LocalAriesLiquidTabsStateReader.current
         if (tabsStateReader != null) {
             LaunchedEffect(drag, tabsStateReader) {
                 while (true) {
                     withFrameNanos { }
-                    tabsStateReader.sliderPosition = sliderPosition()
+                    tabsStateReader.sliderPosition = drag.value
                     tabsStateReader.retargetVelocity = drag.lastRetargetVelocity
                 }
             }
@@ -291,15 +201,9 @@ fun AriesLiquidTabs(
                 repeat(tabCount) { index ->
                     TabSlot(
                         onClick = {
-                            // 对齐参考 LiquidBottomTabs:139-146 的点击动效：点按页签时
-                            // 滑块以参考弹簧 spring(1f,1000f) 直达目标页（commitTo 内含
-                            // 按压→到位→松开的形变编排），领先于 pager 的 360ms tween。
-                            // 每次点击都提交（同目标连点只延续进度不重启弹簧），
-                            // commitTo 同步记录目标，仲裁方读 committedTarget 不受
-                            // 弹簧协程排队延迟影响；最新点击总是获胜。
-                            catchUp = true
-                            drag.commitTo(index)
-                            currentOnSelect(index)
+                            if (currentOnSelect(index) && index != drag.committedTargetIndex) {
+                                drag.commitTo(index)
+                            }
                         },
                         modifier = Modifier.weight(1f).fillMaxHeight(),
                     ) {
@@ -350,7 +254,7 @@ fun AriesLiquidTabs(
         Box(
             Modifier
                 .padding(horizontal = inset)
-                .graphicsLayer { translationX = sliderPosition() * tabWidthPx + panelOffset }
+                .graphicsLayer { translationX = drag.value * tabWidthPx + panelOffset }
                 .testTag(AriesLiquidTabSliderTestTag)
                 // 手势直接挂在滑块层上，与参考 LiquidBottomTabs:239-240 一致。
                 .then(press.gestureModifier)
@@ -452,12 +356,3 @@ class AriesLiquidTabsStateReader internal constructor() {
 
 /** UI 测试钩子：提供 [AriesLiquidTabsStateReader] 以逐帧收集滑块状态。 */
 val LocalAriesLiquidTabsStateReader = staticCompositionLocalOf<AriesLiquidTabsStateReader?> { null }
-
-/** 仲裁收集器的输入快照：pager 滚动、追赶窗口、弹簧与按压状态。 */
-private data class PagerDriveState(
-    val settledIndex: Int,
-    val pagerScrolling: Boolean,
-    val catchUp: Boolean,
-    val animating: Boolean,
-    val pressed: Boolean,
-)

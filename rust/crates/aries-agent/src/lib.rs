@@ -8,7 +8,6 @@ mod clock;
 mod device;
 mod frame;
 mod guard;
-pub mod handoff;
 mod intent;
 mod navigation;
 pub mod picker;
@@ -60,13 +59,13 @@ impl Await {
     }
 }
 
-/// A single outstanding tool can own several asynchronous host operations.
+/// One action or one group of reads can own several asynchronous host operations.
 /// Continuations are mutually exclusive and never inferred from model text.
 #[derive(Default)]
 enum Workflow {
     #[default]
     Idle,
-    Read(Read),
+    Read(Vec<Read>),
     List(Navigation),
     Clock(clock::Edit),
     SingleSwipe {

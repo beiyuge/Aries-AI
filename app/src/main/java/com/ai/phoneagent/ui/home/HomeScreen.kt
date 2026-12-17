@@ -6,220 +6,111 @@ import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import androidx.activity.compose.BackHandler
-import com.ai.phoneagent.core.designsystem.theme.glass.AriesLiquidTabs
-import com.ai.phoneagent.core.designsystem.theme.glass.LocalAriesGlassBackdrop
-
-import com.kyant.backdrop.backdrops.layerBackdrop
-import com.kyant.backdrop.backdrops.rememberCombinedBackdrop
-import com.kyant.backdrop.backdrops.rememberLayerBackdrop
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.gestures.Orientation
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.statusBars
-import androidx.compose.ui.unit.dp
-import androidx.compose.foundation.pager.HorizontalPager
-
-import androidx.compose.foundation.pager.PagerDefaults
-import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
-import androidx.compose.material3.Icon
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.ui.graphics.Brush
-import com.ai.phoneagent.core.designsystem.theme.LocalAriesBackdrop
-import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.res.integerResource
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.selected
-import com.composables.icons.lucide.Lucide
-import com.composables.icons.lucide.History
-import com.composables.icons.lucide.House
-import com.composables.icons.lucide.Settings
-import com.ai.phoneagent.core.designsystem.R as DesignR
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.snapshotFlow
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.dimensionResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import com.ai.phoneagent.R
-import kotlinx.coroutines.flow.distinctUntilChanged
+import com.ai.phoneagent.core.designsystem.R as DesignR
+import com.ai.phoneagent.core.designsystem.theme.LocalAriesBackdrop
+import com.ai.phoneagent.core.designsystem.theme.glass.AriesLiquidTabs
+import com.ai.phoneagent.core.designsystem.theme.glass.LocalAriesGlassBackdrop
+import com.ai.phoneagent.navigation.HomeBackAction
+import com.ai.phoneagent.navigation.homeBackAction
+import com.composables.icons.lucide.History
+import com.composables.icons.lucide.House
+import com.composables.icons.lucide.Lucide
+import com.composables.icons.lucide.Settings
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberCombinedBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 
+/** Only the native tab strip handles horizontal gestures. The body remains
+ * one full-size Flutter view, including while the keyboard or a subpage opens. */
 @Composable
 fun HomeScreen(
-    gesturesEnabled: Boolean,
-    historyContent: @Composable () -> Unit,
-    conversationContent: @Composable () -> Unit,
-    composerModal: Boolean = false,
     selectedPage: Int = 1,
-    onPageSelected: (Int) -> Unit = {},
+    onPageSelected: (Int) -> Boolean,
     settingsAtRoot: Boolean = true,
-    settingsContent: @Composable (Boolean) -> Unit = {},
+    composerModal: Boolean = false,
+    content: @Composable (topInset: Double) -> Unit,
 ) {
-    val spacingSm = dimensionResource(DesignR.dimen.m3t_spacing_sm)
+    val spacing = dimensionResource(DesignR.dimen.m3t_spacing_sm)
     val navWidth = dimensionResource(DesignR.dimen.aries_nav_width)
     val navHeight = dimensionResource(DesignR.dimen.aries_nav_height)
-    val motionMs = integerResource(DesignR.integer.aries_page_motion_ms)
     val hapticContext = LocalContext.current
-    val pager = rememberPagerState(initialPage = selectedPage) { 3 }
-    val defaultPageConnection = PagerDefaults.pageNestedScrollConnection(pager, Orientation.Horizontal)
-    val horizontalPageConnection = remember(defaultPageConnection) {
-        HorizontalPagerScrollConnection(defaultPageConnection)
-    }
-    val scope = rememberCoroutineScope()
-    var navigationJob by remember { mutableStateOf<Job?>(null) }
-
-    // 飞行中的程序导航目的页：tween 过程中 pager.currentPage 会先穿过中间页签
-    // （foundation 1.12：currentPage 表示“最接近对齐位的页”），它只是去重凭据；
-    // pager 本身是唯一事实源，tween 结束后清空。
-    var navigationTarget by remember { mutableIntStateOf(-1) }
-    val navigate: (Int) -> Unit = { page ->
-        if (navigationTarget != page) {
-            navigationTarget = page
-            navigationJob?.cancel()
-            navigationJob = scope.launch {
-                try {
-                    pager.animateScrollToPage(page, animationSpec = tween(motionMs, easing = FastOutSlowInEasing))
-                } finally {
-                    if (navigationTarget == page) navigationTarget = -1
-                }
-            }
-        }
-    }
-    LaunchedEffect(pager) {
-        // 本页签保存期间，外层路由可能请求切换到其他页签。
-        // 在把恢复的页码上报给 Activity 之前，先应用该选择。
-        if (pager.currentPage != selectedPage) pager.scrollToPage(selectedPage)
-        // 上报“已落定”页：tween 过程中 currentPage 会穿过主页，不能把中间值
-        // 上报给 Activity（会污染持久化的页签，甚至拉起错误的恢复页）。
-        snapshotFlow { pager.settledPage }.distinctUntilChanged().collect { onPageSelected(it) }
-    }
-    LaunchedEffect(selectedPage) {
-        // 外层路由请求切页：仅当 pager 未在向该页飞行（含已抵达）时才导航，防止回声。
-        if (pager.settledPage != selectedPage && navigationTarget != selectedPage) navigate(selectedPage)
-    }
-    // The pager keeps its neighbours composed for gestures. Only start an
-    // adjacent screen (and its ViewModel) when it is actually requested.
-    var historyRequested by remember { mutableStateOf(selectedPage == 0) }
-    var settingsRequested by remember { mutableStateOf(selectedPage == 2) }
-    LaunchedEffect(pager.targetPage) {
-        when (pager.targetPage) {
-            0 -> historyRequested = true
-            2 -> settingsRequested = true
-        }
-    }
-    BackHandler(enabled = com.ai.phoneagent.navigation.homeBackAction(pager.settledPage, settingsAtRoot) == com.ai.phoneagent.navigation.HomeBackAction.HOME) {
-        navigate(1)
-    }
-    val navRegion =
-        WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + spacingSm * 2 + navHeight
-    val navVisible = !composerModal && (pager.currentPage != 2 || settingsAtRoot)
-    // 内容层 backdrop：让悬浮胶囊真正折射其下方滚动的对话内容。
+    val status = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val navRegion = status + spacing * 2 + navHeight
+    val navVisible = !composerModal && (selectedPage != 2 || settingsAtRoot)
     val contentBackdrop = rememberLayerBackdrop()
     val navBackdrop = rememberCombinedBackdrop(LocalAriesGlassBackdrop.current, contentBackdrop)
-    // 页签高亮跟随导航意图（tween 进行中即高亮目标页签）；胶囊位置则贴 pager 进度。
-    val navHighlight = if (navigationTarget >= 0) navigationTarget else pager.settledPage
-
+    BackHandler(enabled = homeBackAction(selectedPage, settingsAtRoot) == HomeBackAction.HOME) {
+        onPageSelected(1)
+    }
     Box(Modifier.fillMaxSize()) {
-        HorizontalPager(
-            state = pager,
-            modifier = Modifier.fillMaxSize().layerBackdrop(contentBackdrop),
-            beyondViewportPageCount = 1,
-            pageNestedScrollConnection = horizontalPageConnection,
-            userScrollEnabled = gesturesEnabled && settingsAtRoot,
-            flingBehavior = PagerDefaults.flingBehavior(
-                pager,
-                // 对齐参考 DampedDragAnimation 的 spring(1f, 1000f)：临界阻尼、无回弹，
-                // 与胶囊吸附同源，避免松手后页面和滑块两套手感。
-                snapAnimationSpec = spring(
-                    dampingRatio = 1f,
-                    stiffness = 1000f,
-                )
-            ),
-        ) { page ->
-            when (page) {
-                0 -> Box(Modifier.fillMaxSize().navigationBarsPadding().imePadding().padding(top = navRegion)) {
-                    if (historyRequested) historyContent()
-                }
-                1 -> Box(Modifier.fillMaxSize().navigationBarsPadding().imePadding()) {
-                    val bottomFadeHeight = dimensionResource(R.dimen.m3t_home_bottom_fade_height)
-                    val colors = MaterialTheme.colorScheme
-                    val fadeColor = LocalAriesBackdrop.current.composerScrim(colors)
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .fillMaxWidth()
-                            .height(bottomFadeHeight * 2)
-                            .background(
-                                Brush.verticalGradient(
-                                    colorStops = arrayOf(
-                                        0f to fadeColor.copy(alpha = 0f),
-                                        0.22f to fadeColor.copy(alpha = 0.32f),
-                                        0.45f to fadeColor.copy(alpha = 0.72f),
-                                        0.68f to fadeColor.copy(alpha = 0.93f),
-                                        1f to colors.background,
-                                    ),
-                                ),
-                            ),
-                    )
-                    // Dart lays out the entire chat and keyboard toolbar in a single frame.
-                    val top = if (composerModal) WindowInsets.statusBars.asPaddingValues().calculateTopPadding() else navRegion
-                    Box(Modifier.fillMaxSize().padding(top = top)) { conversationContent() }
-                }
-                2 -> Box(Modifier.fillMaxSize().padding(top = if (settingsAtRoot) navRegion else 0.dp)) {
-                    if (settingsRequested || selectedPage == 2) settingsContent(pager.currentPage == 2)
-                }
-            }
+        Box(Modifier.fillMaxSize().layerBackdrop(contentBackdrop)) {
+            val colors = MaterialTheme.colorScheme
+            val fade = LocalAriesBackdrop.current.composerScrim(colors)
+            Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                .height(dimensionResource(R.dimen.m3t_home_bottom_fade_height) * 2)
+                .background(Brush.verticalGradient(colorStops = arrayOf(
+                    0f to fade.copy(alpha = 0f), 0.22f to fade.copy(alpha = 0.32f),
+                    0.45f to fade.copy(alpha = 0.72f), 0.68f to fade.copy(alpha = 0.93f),
+                    1f to colors.background,
+                ))))
+            content(navRegion.value.toDouble())
         }
-        if (navVisible) {
+        AnimatedVisibility(
+            visible = navVisible,
+            enter = fadeIn() + slideInVertically { -it / 2 },
+            exit = fadeOut() + slideOutVertically { -it / 2 },
+        ) {
             BoxWithConstraints(
-                Modifier.fillMaxWidth().statusBarsPadding().padding(vertical = spacingSm),
+                Modifier.fillMaxWidth().statusBarsPadding().padding(vertical = spacing),
                 contentAlignment = Alignment.Center,
             ) {
-                val effectiveNavWidth = minOf(navWidth, maxWidth - dimensionResource(DesignR.dimen.aries_touch_target) * 2)
+                val width = minOf(navWidth, maxWidth - dimensionResource(DesignR.dimen.aries_touch_target) * 2)
                 AriesLiquidTabs(
-                    selectedIndex = pager.settledPage,
-                    onSelect = { page -> hapticTick(hapticContext); navigate(page) },
-                    progress = { pager.currentPage + pager.currentPageOffsetFraction },
-                    // 仅用户拖动/惯性滚动才算“pager 正在滚动”：程序 tween（点选触发的
-                    // navigate）期间胶囊滑块必须由自己的弹簧驱动、领先于页面；
-                    // 若把程序 tween 也报给 pagerScrolling，仲裁收集器会立刻取消
-                    // 点选弹簧并把滑块贴回 pager 进度，胶囊就只能跟着页面慢慢挪。
-                    pagerScrolling = { pager.isScrollInProgress && navigationTarget < 0 },
+                    selectedIndex = selectedPage,
+                    onSelect = { page ->
+                        val accepted = navVisible && page != selectedPage && onPageSelected(page)
+                        if (accepted) hapticTick(hapticContext)
+                        accepted
+                    },
                     backdrop = navBackdrop,
-                    modifier = Modifier.width(effectiveNavWidth),
-                    tabCount = 3,
+                    modifier = Modifier.width(width),
                     onEdgeHaptic = { hapticTick(hapticContext) },
-                ) { index ->
-                    HomeNavTab(index = index, selected = navHighlight == index)
-                }
+                ) { index -> HomeNavTab(index, selectedPage == index) }
             }
         }
     }

@@ -64,7 +64,8 @@ enum TaskState {
   bool get done => command == TaskCommand.next;
   bool get waiting => command == TaskCommand.answer;
   static final _fromWire = {for (final value in values) value.wire: value};
-  static TaskState from(TaskFrame frame) => _fromWire[frame.status] ?? unknown;
+  static TaskState from(TaskFrame frame) => fromWire(frame.status);
+  static TaskState fromWire(String status) => _fromWire[status] ?? unknown;
 
   (Color, Color) tones(ColorScheme colors) {
     if (error) return (colors.errorContainer, colors.onErrorContainer);

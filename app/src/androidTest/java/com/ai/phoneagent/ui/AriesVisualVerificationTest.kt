@@ -95,11 +95,7 @@ class AriesVisualVerificationTest {
         compose.setContent {
             AriesMaterialTheme(themeMode = ThemeMode.LIGHT, themeColorStyle = theme) {
                 androidx.compose.foundation.layout.Box(Modifier.fillMaxSize()) {
-                    HomeScreen(
-                        gesturesEnabled = false,
-                        historyContent = {},
-                        conversationContent = {},
-                    )
+                    HomeScreen(onPageSelected = { false }) { }
                 }
             }
         }

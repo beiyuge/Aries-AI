@@ -17,6 +17,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -38,7 +39,8 @@ import com.ai.phoneagent.core.automation.alarm.title
 import com.ai.phoneagent.ui.flutter.flutterPalette
 import com.ai.phoneagent.data.preferences.VirtualDisplayConfigRepository.AutomationSettings
 import com.ai.phoneagent.ui.home.HomeScreen
-import com.ai.phoneagent.ui.settings.SettingsRoute
+import com.ai.phoneagent.ui.settings.projectSettings
+import com.ai.phoneagent.ui.settings.SettingsProjection
 import com.ai.phoneagent.viewmodel.SettingsViewModel
 import kotlinx.coroutines.CompletableDeferred
 import org.koin.androidx.compose.koinViewModel
@@ -47,7 +49,6 @@ import org.koin.androidx.compose.koinViewModel
 internal fun HomeRoute(
     nav: NavHostController, router: HomeRouter, voice: HomeVoice, alarm: AlarmPrompt?, style: MessageStyle,
 ) {
-    var settingsAtRoot by remember { mutableStateOf(true) }
     val chat = router.chat
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     var resumed by remember { mutableStateOf(false) }
@@ -83,38 +84,33 @@ internal fun HomeRoute(
     }
     Column(Modifier.fillMaxSize()) {
         Box(Modifier.weight(1f)) {
+            val settings = if (router.page == 2) koinViewModel<SettingsViewModel>() else null
+            val atRoot = settings == null || settings.currentPage == SettingsViewModel.SettingsPage.Home
             HomeScreen(
-                gesturesEnabled = !voice.active && !router.pickerVisible && alarm == null,
-                composerModal = alarm != null,
-                selectedPage = router.page,
-                onPageSelected = {
-                    router.page = it
-                    if (it != 1) {
-                        router.pickerVisible = false
-                        chat.homeVisible(false)
-                        voice.keyboard()
-                    }
+                selectedPage = router.page, settingsAtRoot = atRoot, composerModal = alarm != null,
+                onPageSelected = { page ->
+                    if (!voice.active && alarm == null) {
+                        if (page != 1) {
+                            router.pickerVisible = false
+                            chat.homeVisible(false)
+                            voice.keyboard()
+                        }
+                        router.page = page
+                        true
+                    } else false
                 },
-                historyContent = { HistoryTab(router, book, resumed && router.page == 0) },
-                conversationContent = {
-                    val transcript = rememberTranscript(router, reading, style)
-                    Conversation(router, voice, book, visible, alarm, transcript)
-                },
-                settingsAtRoot = settingsAtRoot,
-                settingsContent = { active ->
-                    val settings: SettingsViewModel = koinViewModel()
-                    val root = settings.currentPage == SettingsViewModel.SettingsPage.Home
-                    SideEffect { settingsAtRoot = root }
+            ) { top ->
+                val projection = settings?.let {
                     LaunchedEffect(router.showModels) {
                         if (router.showModels) {
-                            settings.openModelApiPage()
+                            it.openModelApiPage()
                             router.showModels = false
                         }
                     }
-                    SettingsRoute(navController = nav, viewModel = settings, isActive = active,
-                        embedded = true)
-                },
-            )
+                    projectSettings(nav, it, embedded = true)
+                }
+                HomeBody(router, voice, book, resumed, alarm, style, reading, top, projection)
+            }
         }
         if (failed) StorageError(R.string.home_storage_write_error, chat::retrySave)
     }
@@ -128,60 +124,57 @@ private fun StorageError(message: Int, retry: () -> Unit) {
     }
 }
 
-@Composable
-private fun HistoryTab(router: HomeRouter, book: ConversationBook, visible: Boolean) {
-    val rows = remember(book.rows) {
-        book.rows.filter { it.messages.isNotEmpty() }.sortedByDescending { it.updatedAt }.map { row ->
-            val last = row.messages.last()
-            fun summary(text: String) = text.substringBefore("<attachment ").trim().preview(96)
-            HistoryPreview(row.id, summary(row.title), summary(last.content), row.updatedAt)
-        }
-    }
-    val frame = HomeFrame(0, flutterPalette(), book.activeId, visible, history = rows)
-    HomeSurface(frame) { command, id, _ ->
-        if (router.page != 0 || book !== router.chat.book) return@HomeSurface false
-        when (command) {
-            HomeCommand.SELECT, HomeCommand.DELETE -> {
-                if (rows.none { it.id == id }) return@HomeSurface false
-                if (command == HomeCommand.SELECT) {
-                    router.chat.select(id)
-                    router.page = 1
-                } else router.chat.delete(id)
-            }
-            HomeCommand.NEW_CHAT -> { router.chat.newChat(); router.page = 1 }
-            else -> return@HomeSurface false
-        }
-        true
-    }
-}
+private fun ConversationBook.historyRows() =
+    rows.asSequence().filter { it.messages.isNotEmpty() }.sortedByDescending { it.updatedAt }.map { row ->
+        fun summary(text: String) = text.substringBefore("<attachment ").trim().preview(96)
+        HistoryPreview(row.id, summary(row.title), summary(row.messages.last().content), row.updatedAt)
+    }.toList()
 
 @Composable
-private fun Conversation(
-    router: HomeRouter, voice: HomeVoice, book: ConversationBook, visible: Boolean, alarm: AlarmPrompt?,
-    transcript: HomeTranscript?,
+private fun HomeBody(
+    router: HomeRouter, voice: HomeVoice, book: ConversationBook, resumed: Boolean, alarm: AlarmPrompt?,
+    style: MessageStyle, reading: Boolean, top: Double, settings: SettingsProjection?,
 ) {
+    val page = router.page
+    val history = if (page == 0) remember(book.rows) { book.historyRows() } else null
+    val windows = remember(book.activeId) { MessageWindows() }
+    val window = remember(book.active) { windows.next(book.active) }
+    val transcript = if (page == 1) rememberTranscript(router, reading, style, window) else null
     val chat = router.chat
-    val files by chat.attachments.attachments.collectAsState()
-    val profile by chat.profile.collectAsState()
-    val options by router.automation.runtime.options.collectAsState()
-    val running by router.automation.runtime.taskActive.collectAsState()
-    // Native replacements increment version. Echoing each keystroke back to the IME
-    // would reset selection and interrupt composition, especially on Chinese keyboards.
-    val draft = remember(chat.draftVersion) { chat.draft }
-    val input = ComposerFrame(
-        empty = book.active.messages.isEmpty(), draft = draft, version = chat.draftVersion,
-        model = profile?.displayModel(files.any { it.imageMime != null }).orEmpty(),
-        agent = chat.agent, files = remember(files) { files.map { it.displayFile() } },
-        picking = router.pickerVisible, importing = chat.importing, generating = chat.generating,
-        voice = voice.phase, amplitude = voice.amplitude, local = profile?.local == true,
-        editable = profile != null && options != null && !running && !chat.generating && !chat.importing && !voice.active,
-        reasoning = options?.reasoningEffort,
-    )
-    val frame = HomeFrame(0, flutterPalette(), book.activeId, visible,
-        composer = input, transcript = transcript?.state)
-    ConversationSurface(alarm, frame, transcript?.window, current = {
-        router.page == 1 && chat.book?.activeId == frame.activeId && alarm === router.automation.prompt
+    val options = if (page == 1) router.automation.runtime.options.collectAsState().value else null
+    val input = if (page == 1) {
+        val files by chat.attachments.attachments.collectAsState()
+        val profile by chat.profile.collectAsState()
+        val running by router.automation.runtime.taskActive.collectAsState()
+        // Native replacements increment version. Echoing each keystroke back to the IME
+        // would reset selection and interrupt composition, especially on Chinese keyboards.
+        val draft = remember(chat.draftVersion) { chat.draft }
+        ComposerFrame(
+            empty = book.active.messages.isEmpty(), draft = draft, version = chat.draftVersion,
+            model = profile?.displayModel(files.any { it.imageMime != null }).orEmpty(),
+            files = remember(files) { files.map { it.displayFile() } },
+            picking = router.pickerVisible, importing = chat.importing, generating = chat.generating,
+            voice = voice.phase, amplitude = 0.0, local = profile?.local == true,
+            editable = profile != null && options != null && !running && !chat.generating && !chat.importing && !voice.active,
+            reasoning = options?.reasoningEffort,
+        )
+    } else null
+    val frame = HomeFrame(0, flutterPalette(), book.activeId, resumed, history = history,
+        composer = input, transcript = transcript?.state, settings = settings?.frame, topInset = top)
+    ConversationSurface(alarm, frame, transcript?.window, settings,
+        live = if (page == 1) chat.stream?.display else null, voice = voice.takeIf { it.active }, current = {
+        page == router.page && chat.book?.activeId == frame.activeId && (page != 1 || alarm === router.automation.prompt)
     }) { command, token, value ->
+        if (history != null && book === chat.book) {
+            return@ConversationSurface when {
+                command == HomeCommand.NEW_CHAT -> { chat.newChat(); router.page = 1; true }
+                history.none { it.id == token } -> false
+                command == HomeCommand.SELECT -> { chat.select(token); router.page = 1; true }
+                command == HomeCommand.DELETE -> { chat.delete(token); true }
+                else -> false
+            }
+        }
+        if (input == null) return@ConversationSurface false
         when (command) {
             HomeCommand.EDIT_MESSAGE, HomeCommand.RETRY_MESSAGE, HomeCommand.TASK_ACTION,
             HomeCommand.TASK_DETAILS, HomeCommand.OPEN_LINK -> transcript?.act?.invoke(command, token, value) == true
@@ -224,12 +217,11 @@ private suspend fun HomeRouter.composeAction(
             if (!saved) toast(R.string.automation_options_not_saved)
             return saved
         }
-        HomeCommand.AGENT -> { chat.disarm(); chat.agent = value.toBooleanStrictOrNull() ?: return false }
         HomeCommand.MICROPHONE -> { chat.disarm(); voice.microphone() }
         HomeCommand.KEYBOARD -> voice.keyboard()
         HomeCommand.RECORD -> return voice.record(token)
         HomeCommand.SEND -> {
-            if (chat.agent != frame.agent || voice.phase != VoicePhase.KEYBOARD ||
+            if (voice.phase != VoicePhase.KEYBOARD ||
                 chat.generating || !chat.editDraft(value, token)) return false
             return submit()
         }
@@ -245,6 +237,9 @@ internal fun ConversationSurface(
     alarm: AlarmPrompt?,
     frame: HomeFrame? = null,
     window: MessageWindow? = null,
+    settings: SettingsProjection? = null,
+    live: LiveTurn? = null,
+    voice: HomeVoice? = null,
     current: () -> Boolean = { true },
     action: suspend (HomeCommand, Long, String) -> Boolean = { _, _, _ -> false },
 ) {
@@ -262,7 +257,7 @@ internal fun ConversationSurface(
         review.description(LocalContext.current), review.invalid, review.valid,
     ) else null
     val base = frame ?: HomeFrame(0, flutterPalette(), 0L, true)
-    HomeSurface(base.copy(alarm = editor), receipt, window) { command, token, value ->
+    HomeSurface(base.copy(alarm = editor), receipt, window, settings, live, voice) { command, token, value ->
         if (!current()) return@HomeSurface false
         if (alarm == null || review == null) return@HomeSurface action(command, token, value)
         if (token != alarm.id) return@HomeSurface false
@@ -279,24 +274,41 @@ internal fun ConversationSurface(
 }
 
 @Composable
-private fun HomeSurface(
+internal fun HomeSurface(
     frame: HomeFrame,
     closing: CompletableDeferred<Boolean>? = null,
     window: MessageWindow? = null,
-    action: suspend (HomeCommand, Long, String) -> Boolean,
+    settings: SettingsProjection? = null,
+    live: LiveTurn? = null,
+    voice: HomeVoice? = null,
+    action: suspend (HomeCommand, Long, String) -> Boolean = { _, _, _ -> false },
 ) {
     var host by remember { mutableStateOf<HomeFlutterFragment?>(null) }
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        if (host?.rendered == null) CircularProgressIndicator()
+        if (host?.ready != true) CircularProgressIndicator()
         AndroidFragment<HomeFlutterFragment>(modifier = Modifier.fillMaxSize()) { host = it }
     }
-    SideEffect { host?.project(frame, window, action) }
+    SideEffect { host?.project(frame, window, settings, action) }
+    host?.let { Signals(it, live, voice) }
     // Only Flutter's post-frame acknowledgement proves the editor is gone.
     // A Compose traversal alone can finish while Dart still draws the old frame.
-    val painted = host?.rendered
+    val painted = if (closing == null) null else host?.rendered
     if (closing != null && !closing.isCompleted && painted != null && painted.alarm == null) {
         LaunchedEffect(closing, painted.revision) {
             closing.complete(painted.activeId == frame.activeId && painted.visible && frame.visible)
         }
+    }
+}
+
+/** High-frequency data has no commands. Start only once Flutter has mounted the row. */
+@Composable
+private fun Signals(host: HomeFlutterFragment, live: LiveTurn?, voice: HomeVoice?) {
+    val painted = host.rendered ?: return
+    if (!painted.visible) return
+    if (live != null && painted.transcript?.live?.id == live.id) {
+        LaunchedEffect(host, live) { snapshotFlow { live.reply }.collect { host.stream(live) } }
+    }
+    if (voice != null && painted.composer?.voice == voice.phase) {
+        LaunchedEffect(host, voice, voice.phase) { snapshotFlow { voice.amplitude }.collect(host::level) }
     }
 }

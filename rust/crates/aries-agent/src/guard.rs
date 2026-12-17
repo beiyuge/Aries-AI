@@ -1,5 +1,5 @@
 //! Permissions, preconditions and input equivalence. Approval is single-use.
-use super::{Action, Agent, Observation, Time, tools::Query};
+use super::{Action, Agent, Observation, Time, tools::Read};
 use aries_core::gesture::{Swipe, point};
 use aries_policy::Decision;
 use std::collections::HashSet;
@@ -26,7 +26,7 @@ impl Agent {
 #[derive(Clone)]
 pub(super) enum Operation {
     Device(Action),
-    Query(Query),
+    Query(Vec<Read>),
 }
 
 impl Operation {

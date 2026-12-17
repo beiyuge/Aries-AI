@@ -97,7 +97,6 @@ enum HomeCommand {
   insertAttachment,
   removeAttachment,
   model,
-  agent,
   reasoning,
   microphone,
   keyboard,
@@ -157,7 +156,6 @@ class ComposerFrame {
     required this.draft,
     required this.version,
     required this.model,
-    required this.agent,
     required this.files,
     required this.picking,
     required this.importing,
@@ -172,7 +170,6 @@ class ComposerFrame {
   String draft;
   int version;
   String model;
-  bool agent;
   List<FilePreview> files;
   bool picking;
   bool importing;
@@ -301,6 +298,8 @@ class HomeFrame {
     this.composer,
     this.alarm,
     this.transcript,
+    this.settings,
+    this.topInset,
   });
   int revision;
   TaskPalette palette;
@@ -310,6 +309,8 @@ class HomeFrame {
   ComposerFrame? composer;
   AlarmFrame? alarm;
   TranscriptFrame? transcript;
+  SettingsFrame? settings;
+  double? topInset;
 }
 
 @HostApi()
@@ -331,14 +332,21 @@ abstract class HomeHost {
 @FlutterApi()
 abstract class HomeListener {
   void changed(HomeFrame frame);
+
+  /// Volatile observations never invalidate the user's current command revision.
+  void updateLive(int conversationId, LiveReply reply);
+  void voiceLevel(int conversationId, int version, double level);
 }
 
 enum SettingsDestination { home, model, appearance, membership, automation }
 
 enum SettingsProvider { official, custom, local, aries }
 
+enum SettingsLoading { pending, failed }
+
 enum SettingsCommand {
   back,
+  retryLoad,
   openModel,
   openAppearance,
   openMembership,
@@ -347,6 +355,8 @@ enum SettingsCommand {
   confirmFull,
   reasoning,
   countdown,
+  webTools,
+  shizukuTools,
   openPermissions,
   openAbout,
   provider,
@@ -446,6 +456,9 @@ class SettingsConnection {
     required this.loadingModels,
     this.modelCount,
     this.discoveryHint,
+    this.testing,
+    this.testModel,
+    this.testPassed,
   });
   bool unlocked;
   String activeProvider;
@@ -460,6 +473,9 @@ class SettingsConnection {
   bool loadingModels;
   int? modelCount;
   String? discoveryHint;
+  bool? testing;
+  String? testModel;
+  bool? testPassed;
 }
 
 /// This page only receives editable preferences. Task data belongs to TaskFrame.
@@ -469,11 +485,15 @@ class SettingsAutomation {
     required this.reasoning,
     required this.countdown,
     required this.editable,
+    required this.webTools,
+    required this.shizukuTools,
   });
   String level;
   String reasoning;
   bool countdown;
   bool editable;
+  bool webTools;
+  bool shizukuTools;
 }
 
 class SettingsFrame {
@@ -489,6 +509,7 @@ class SettingsFrame {
     required this.status,
     required this.positive,
     required this.checking,
+    this.loading,
     this.accessibility,
     this.countdown,
     this.connection,
@@ -506,6 +527,7 @@ class SettingsFrame {
   String status;
   bool positive;
   bool checking;
+  SettingsLoading? loading;
   String? accessibility;
   bool? countdown;
   SettingsConnection? connection;
@@ -515,9 +537,6 @@ class SettingsFrame {
 
 @HostApi()
 abstract class SettingsHost {
-  @async
-  SettingsFrame attach();
-  void displayed(int revision);
   @async
   bool submit(int revision, SettingsCommand command, String value);
 
@@ -534,11 +553,6 @@ abstract class SettingsHost {
   );
   @async
   bool saveKey(int revision, String? id, String label, String? credential);
-}
-
-@FlutterApi()
-abstract class SettingsListener {
-  void changed(SettingsFrame frame);
 }
 
 /// Only the current page crosses this channel. Downloads use an index into the

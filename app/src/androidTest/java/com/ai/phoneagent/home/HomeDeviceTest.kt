@@ -71,7 +71,7 @@ class HomeDeviceTest {
             if (originalProfile.chat.local) {
                 prefs.providers.change(originalProfile.book, "select") { put("id", "official") }
             }
-            assertTrue(runtime.changeOptions(settings.copy(reasoningEffort = "default")))
+            assertTrue(runtime.changeOptions(settings.copy(reasoningEffort = "medium")))
             archive.save(original.copy(rows = listOf(seeded) + original.rows))
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 suspend fun painted(matches: (HomeFrame) -> Boolean): HomeFrame = withTimeout(300_000) {
@@ -250,7 +250,7 @@ class HomeDeviceTest {
             assertEquals(TaskStatus.SUBMITTED, runtime.task.value?.status)
             val result = painted { frame ->
                 frame.alarm == null && frame.transcript?.cards?.singleOrNull()?.let { card ->
-                    card.command == question && card.details && card.status == context.getString(R.string.alarm_submitted)
+                    card.command == question && card.details && card.status == TaskStatus.SUBMITTED.name
                 } == true
             }
             assertEquals(3L, result.transcript!!.length)

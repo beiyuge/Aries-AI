@@ -3,18 +3,10 @@ package com.ai.phoneagent.core.designsystem.theme.glass
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.PagerState
-import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.animation.core.tween
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -29,8 +21,6 @@ import androidx.compose.ui.test.up
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.unit.dp
 import com.kyant.backdrop.backdrops.emptyBackdrop
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.launch
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -87,7 +77,7 @@ class AriesLiquidTabsRetargetTest {
     }
 
     @Test
-    fun `latest of several rapid taps wins and pager progress resumes control`() {
+    fun `latest of several rapid taps wins`() {
         val harness = setTabs()
 
         tap(2, 50)
@@ -98,131 +88,74 @@ class AriesLiquidTabsRetargetTest {
 
         assertEquals(0f, sliderPosition(), 0.01f)
         assertEquals(listOf(2, 1, 0), harness.requests)
-
-        harness.progress = 0.625f
-        composeRule.mainClock.advanceTimeByFrame()
-        composeRule.waitForIdle()
-        assertEquals(0.625f, sliderPosition(), 0.01f)
     }
 
     @Test
     @Config(sdk = [30])
     fun `selecting a conversation returns the highlight home after a slower history transition`() {
         val harness = setTabs()
-        harness.progress = 1f
         harness.selected = 1
-        composeRule.mainClock.advanceTimeBy(100)
-
-        // On a cold history page, the spring may finish before Flutter paints the first list.
+        composeRule.mainClock.advanceTimeBy(1_000)
         tap(0, 2_000)
-        harness.progress = 0f
-        harness.selected = 0
-        composeRule.mainClock.advanceTimeBy(100)
         assertEquals(0f, sliderPosition(), 0.01f)
 
-        // Choosing a conversation switches pages programmatically without tapping a tab.
-        harness.progress = 1f
         harness.selected = 1
-        composeRule.mainClock.advanceTimeBy(100)
-        composeRule.waitForIdle()
+        composeRule.mainClock.advanceTimeBy(80)
+        assertTrue(sliderPosition() > 0f && sliderPosition() < 1f)
+        composeRule.mainClock.advanceTimeBy(1_000)
         assertEquals(listOf(0), harness.requests)
         assertEquals(1f, sliderPosition(), 0.01f)
     }
 
     @Test
     @Config(sdk = [30])
-    fun `API 30 static fallback routes taps and follows pager progress`() {
+    fun `API 30 fallback accepts a new destination without a second request`() {
         val harness = setTabs()
-
         tap(2, 50)
-        assertEquals(listOf(2), harness.requests)
-
-        harness.progress = 1.25f
-        harness.scrolling = true
-        composeRule.mainClock.advanceTimeByFrame()
-        composeRule.waitForIdle()
-        assertEquals(1.25f, sliderPosition(), 0.01f)
-    }
-
-    @Test
-    fun `user pager swipe interrupts stale tab animation and owns slider position`() {
-        val harness = setTabs()
-
-        tap(2, 50)
-        harness.progress = 0.4f
-        harness.scrolling = true
-        composeRule.mainClock.advanceTimeByFrame()
-        composeRule.waitForIdle()
-        assertEquals(0.4f, sliderPosition(), 0.01f)
-
+        harness.selected = 1
         composeRule.mainClock.advanceTimeBy(2_000)
-        composeRule.waitForIdle()
-        assertEquals(0.4f, sliderPosition(), 0.01f)
+        assertEquals(listOf(2), harness.requests)
+        assertEquals(1f, sliderPosition(), 0.01f)
     }
 
     @Test
-    fun `drag starts from currently displayed pager progress and cancels stale tap owner`() {
+    fun `blocked navigation cannot change the selected tab while recording`() {
         val harness = setTabs()
+        harness.accept = false
+        tap(2, 1_000)
+        assertEquals(listOf(2), harness.requests)
+        assertEquals(0f, sliderPosition(), 0.01f)
+        harness.accept = true
+        tap(1, 1_000)
+        assertEquals(1f, sliderPosition(), 0.01f)
+    }
 
+    @Test
+    fun `drag takes over the currently displayed spring and settles at the new selection`() {
+        val harness = setTabs()
         tap(2, 50)
-        val visibleBeforeDrag = sliderPosition()
-        harness.progress = 0.35f
+        val before = sliderPosition()
         composeRule.onNodeWithTag(AriesLiquidTabSliderTestTag).performTouchInput { down(center) }
         composeRule.mainClock.advanceTimeByFrame()
-        val positionAtDragStart = sliderPosition()
-        assertTrue(positionAtDragStart >= visibleBeforeDrag)
-        assertTrue(kotlin.math.abs(positionAtDragStart - harness.progress) > 0.2f)
-
+        val atStart = sliderPosition()
+        assertTrue(atStart >= before && atStart < 2f)
         composeRule.onNodeWithTag(AriesLiquidTabSliderTestTag).performTouchInput {
             moveBy(Offset(24f, 0f))
         }
         composeRule.mainClock.advanceTimeBy(48)
-        val draggedPosition = sliderPosition()
-        assertTrue(draggedPosition > positionAtDragStart)
-
+        assertTrue(sliderPosition() > atStart)
         composeRule.onNodeWithTag(AriesLiquidTabSliderTestTag).performTouchInput { up() }
         composeRule.mainClock.advanceTimeBy(2_000)
-        assertTrue(sliderPosition() < 1.5f)
+        assertEquals(harness.selected.toFloat(), sliderPosition(), 0.01f)
     }
 
     @Test
-    fun `rapid taps stay aligned with a real pager after its tween settles`() {
-        composeRule.mainClock.autoAdvance = false
-        lateinit var pager: PagerState
-        composeRule.setContent {
-            MaterialTheme {
-                pager = rememberPagerState(initialPage = 0) { 3 }
-                val scope = rememberCoroutineScope()
-                var navigationJob by remember { mutableStateOf<Job?>(null) }
-                Box(Modifier.size(width = 300.dp, height = 200.dp)) {
-                    HorizontalPager(state = pager, modifier = Modifier.fillMaxSize()) { }
-                    CompositionLocalProvider(LocalAriesLiquidTabsStateReader provides reader) {
-                        AriesLiquidTabs(
-                            selectedIndex = pager.settledPage,
-                            onSelect = { page ->
-                                navigationJob?.cancel()
-                                navigationJob = scope.launch {
-                                    pager.animateScrollToPage(page, animationSpec = tween(360))
-                                }
-                            },
-                            progress = { pager.currentPage + pager.currentPageOffsetFraction },
-                            pagerScrolling = { false },
-                            backdrop = emptyBackdrop(),
-                            modifier = Modifier.size(width = 300.dp, height = 64.dp),
-                        ) { index -> Box(Modifier.fillMaxSize().testTag("tab-$index")) }
-                    }
-                }
-            }
-        }
-        composeRule.mainClock.advanceTimeByFrame()
-
-        tap(2, 50)
-        tap(1, 80)
-        tap(0, 120)
+    fun `an external back while the pill is moving reaches the new destination`() {
+        val harness = setTabs()
+        tap(2, 80)
+        harness.selected = 0
         composeRule.mainClock.advanceTimeBy(2_000)
-        composeRule.waitForIdle()
-
-        assertEquals(0, pager.settledPage)
+        assertEquals(listOf(2), harness.requests)
         assertEquals(0f, sliderPosition(), 0.01f)
     }
 
@@ -234,9 +167,11 @@ class AriesLiquidTabsRetargetTest {
                 CompositionLocalProvider(LocalAriesLiquidTabsStateReader provides reader) {
                     AriesLiquidTabs(
                         selectedIndex = harness.selected,
-                        onSelect = { harness.requests += it },
-                        progress = { harness.progress },
-                        pagerScrolling = { harness.scrolling },
+                        onSelect = { index ->
+                            harness.requests += index
+                            if (harness.accept) harness.selected = index
+                            harness.accept
+                        },
                         backdrop = emptyBackdrop(),
                         modifier = Modifier.size(width = 300.dp, height = 64.dp),
                     ) { index ->
@@ -263,8 +198,7 @@ class AriesLiquidTabsRetargetTest {
 
     private class TabsHarness {
         var selected by mutableIntStateOf(0)
-        var progress by mutableFloatStateOf(0f)
-        var scrolling by mutableStateOf(false)
+        var accept = true
         val requests = mutableListOf<Int>()
     }
 }

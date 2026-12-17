@@ -43,7 +43,7 @@ internal class AutomationToolClient(
 
     // DeepSeek requires its original reasoning_content with the assistant tool turn.
     // This never crosses the JNI boundary and is scoped to this provider and call ID.
-    private val continuations = mutableMapOf<String, String>()
+    private val continuations = mutableMapOf<List<String>, String>()
 
     suspend fun request(request: AutomationRequest): JsonObject {
         val url = endpoint ?: throw IOException("Invalid model endpoint")
@@ -79,10 +79,10 @@ internal class AutomationToolClient(
 
     private fun withContinuations(messages: JsonArray): JsonArray {
         if (continuations.isEmpty()) return messages
-        val active = mutableSetOf<String>()
+        val active = mutableSetOf<List<String>>()
         val result = messages.map { raw ->
             val message = raw as? JsonObject ?: return@map raw
-            val id = message.callId()?.takeIf { message.string("role") == "assistant" } ?: return@map raw
+            val id = message.callIds()?.takeIf { message.string("role") == "assistant" } ?: return@map raw
             val saved = continuations[id] ?: return@map raw
             active += id
             JsonObject(message + ("reasoning_content" to JsonPrimitive(saved)))
@@ -110,23 +110,24 @@ internal class AutomationToolClient(
                 if (calls != null && calls != JsonNull && (calls !is JsonArray || calls.isNotEmpty())) {
                     throw IOException("Unexpected native calls in JSON mode")
                 }
-                val text = message.string("content")?.trim()?.takeIf { it.isNotBlank() }
-                    ?: throw IOException("Missing JSON response")
-                put("content", text)
+                put("content", message.string("content")?.trim().orEmpty())
             } else {
                 // Always distinguish native replies from text compatibility mode.
-                // Rust diagnoses zero, multiple, malformed or unauthorized calls.
-                val id = message.callId()?.takeIf(String::isNotBlank)
+                // Rust validates the entire turn and replans empty or conflicting calls.
+                val id = message.callIds()
                 if (plan.preserveReasoning && id != null) {
-                    message.string("reasoning_content")?.let { continuations[id] = it }
+                    message.string("reasoning_content")?.let { continuations.putIfAbsent(id, it) }
                 }
                 put("tool_calls", message["tool_calls"] as? JsonArray ?: JsonArray(emptyList()))
             }
         }
     }
 
-    private fun JsonObject.callId() =
-        ((get("tool_calls") as? JsonArray)?.singleOrNull() as? JsonObject)?.string("id")
+    private fun JsonObject.callIds(): List<String>? {
+        val calls = get("tool_calls") as? JsonArray ?: return null
+        val ids = calls.map { (it as? JsonObject)?.string("id")?.takeIf(String::isNotBlank) ?: return null }
+        return ids.takeIf { it.isNotEmpty() && it.distinct().size == it.size }
+    }
 
     private fun JsonObject.string(key: String) = (get(key) as? JsonPrimitive)?.takeIf { it.isString }?.content
 }

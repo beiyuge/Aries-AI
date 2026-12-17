@@ -5,8 +5,23 @@ import com.ai.phoneagent.data.local.ConversationRecord
 import java.util.concurrent.atomic.AtomicLong
 
 /** Immutable paging cursor. The live task and token stream never invalidate older messages. */
-internal class MessageWindow(private val row: ConversationRecord) {
-    val version = serial.incrementAndGet()
+internal class MessageWindow(private val row: ConversationRecord, previous: MessageWindow? = null) {
+    // A cursor is valid for the entire immutable prefix. Card state is sent
+    // separately. Only an edit, truncation or conversation switch invalidates it.
+    val version: Long = previous?.takeIf { it.prefixOf(row) }?.version ?: serial.incrementAndGet()
+
+    private fun prefixOf(next: ConversationRecord): Boolean {
+        if (next.id != row.id || next.messages.size < row.messages.size) return false
+        return row.messages.indices.all { i ->
+            val old = row.messages[i]
+            val new = next.messages[i]
+            old === new || old.card != null && new.card != null &&
+                old.author == new.author && old.content == new.content &&
+                old.isUser == new.isUser && old.thinking == new.thinking &&
+                old.thinkingDurationMs == new.thinkingDurationMs && old.attachments == new.attachments
+        }
+    }
+
     private val firstPrompt = row.messages.indexOfFirst { it.isUser }
     val cardIndexes = row.messages.indices.filter { row.messages[it].card != null }
 
@@ -31,4 +46,10 @@ internal class MessageWindow(private val row: ConversationRecord) {
     }
 
     private companion object { val serial = AtomicLong() }
+}
+
+internal class MessageWindows {
+    private var last: MessageWindow? = null
+
+    fun next(row: ConversationRecord) = MessageWindow(row, last).also { last = it }
 }

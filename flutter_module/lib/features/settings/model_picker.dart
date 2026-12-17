@@ -17,6 +17,7 @@ class _ModelPickerState extends State<_ModelPicker> {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final connection = widget.connection;
+    final testing = connection.testing == true;
     final items = widget.models
         .where((id) => id.toLowerCase().contains(query))
         .toList();
@@ -32,7 +33,12 @@ class _ModelPickerState extends State<_ModelPicker> {
             spacing: 12,
             children: [
               if (MediaQuery.viewInsetsOf(context).bottom == 0)
-                Text('选择模型', style: Theme.of(context).textTheme.headlineSmall),
+                Text(
+                  testing ? '选择要测试的模型' : '选择模型',
+                  style: Theme.of(context).textTheme.headlineSmall,
+                ),
+              if (testing && MediaQuery.viewInsetsOf(context).bottom == 0)
+                const Text('只测试所选模型，保留当前聊天模型。'),
               if (widget.models.isNotEmpty)
                 TextField(
                   onChanged: (text) =>
@@ -81,8 +87,12 @@ class _ModelPickerState extends State<_ModelPicker> {
                           color: selected
                               ? colors.primaryContainer
                               : colors.surfaceContainerLow,
-                          onTap: () =>
-                              widget.submit(SettingsCommand.selectModel, model),
+                          onTap: () => widget.submit(
+                            testing
+                                ? SettingsCommand.verifyConnection
+                                : SettingsCommand.selectModel,
+                            model,
+                          ),
                           child: Padding(
                             padding: const EdgeInsets.all(12),
                             child: Row(

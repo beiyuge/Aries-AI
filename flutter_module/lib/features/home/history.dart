@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../design_system/expressive.dart';
+import '../../design_system/motion.dart';
 import '../../core/task_api.g.dart';
 import 'home_actions.dart';
 import 'home_copy.dart';
@@ -15,12 +16,20 @@ class HistoryPage extends StatefulWidget {
 
 class _HistoryPageState extends State<HistoryPage> {
   final search = TextEditingController();
+  final scroll = ScrollController();
+  late Map<int, String> terms = _searchIndex();
+  Map<int, String> _searchIndex() => {
+    for (final row in widget.frame.history ?? const <HistoryPreview>[])
+      row.id: '${row.title} ${excerpt(row.preview)}'.toLowerCase(),
+  };
+
   int? confirming;
   bool busy = false;
 
   @override
   void didUpdateWidget(HistoryPage oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.frame.history != widget.frame.history) terms = _searchIndex();
     if (!widget.frame.visible ||
         oldWidget.frame.revision != widget.frame.revision) {
       confirming = null;
@@ -29,6 +38,7 @@ class _HistoryPageState extends State<HistoryPage> {
 
   @override
   void dispose() {
+    scroll.dispose();
     search.dispose();
     super.dispose();
   }
@@ -93,145 +103,155 @@ class _HistoryPageState extends State<HistoryPage> {
       setState(() => confirming = row.id);
     }
 
-    return GroupItem(
-      key: ValueKey(row.id),
-      index: index,
-      count: count,
-      color: deleting
-          ? colors.errorContainer
-          : selected
-          ? colors.primaryContainer
-          : colors.surfaceContainer,
-      onTap: busy || deleting ? null : () => submit(HomeCommand.select, row.id),
-      onLongPress: busy || deleting ? null : confirm,
-      child: Padding(
-        padding: EdgeInsetsDirectional.only(
-          start: p.padding,
-          end: p.gap / 2,
-          top: p.gap,
-          bottom: p.gap,
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                if (selected && !deleting) ...[
-                  Icon(
-                    Icons.chat_bubble_outline_rounded,
-                    color: colors.onPrimaryContainer,
-                    size: 18,
-                  ),
-                  SizedBox(width: p.gap / 2),
-                ],
-                Expanded(
-                  child: Text(
-                    row.title.isEmpty ? HomeCopy.untitled : row.title,
-                    style: theme.textTheme.titleMedium?.copyWith(
-                      fontWeight: FontWeight.w600,
-                      color: deleting
-                          ? colors.onErrorContainer
-                          : selected
-                          ? colors.onPrimaryContainer
-                          : colors.onSurface,
+    return AnimatedSize(
+      duration: AriesMotion.time(context, AriesMotion.reveal),
+      alignment: Alignment.topCenter,
+      curve: AriesMotion.enter,
+      child: GroupItem(
+        index: index,
+        count: count,
+        color: deleting
+            ? colors.errorContainer
+            : selected
+            ? colors.primaryContainer
+            : colors.surfaceContainer,
+        onTap: busy || deleting
+            ? null
+            : () => submit(HomeCommand.select, row.id),
+        onLongPress: busy || deleting ? null : confirm,
+        child: Padding(
+          padding: EdgeInsetsDirectional.only(
+            start: p.padding,
+            end: p.gap / 2,
+            top: p.gap,
+            bottom: p.gap,
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  if (selected && !deleting) ...[
+                    Icon(
+                      Icons.chat_bubble_outline_rounded,
+                      color: colors.onPrimaryContainer,
+                      size: 18,
                     ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-                if (!deleting) ...[
-                  SizedBox(width: p.gap / 2),
-                  if (!large)
-                    ConstrainedBox(
-                      constraints: BoxConstraints(
-                        maxWidth: MediaQuery.sizeOf(context).width * .36,
+                    SizedBox(width: p.gap / 2),
+                  ],
+                  Expanded(
+                    child: Text(
+                      row.title.isEmpty ? HomeCopy.untitled : row.title,
+                      style: theme.textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w600,
+                        color: deleting
+                            ? colors.onErrorContainer
+                            : selected
+                            ? colors.onPrimaryContainer
+                            : colors.onSurface,
                       ),
-                      child: date,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                     ),
-                  IconButton(
-                    tooltip: HomeCopy.delete,
-                    onPressed: busy ? null : confirm,
-                    icon: const Icon(Icons.delete_outline_rounded, size: 20),
                   ),
-                ],
-              ],
-            ),
-            if (!deleting && large) date,
-            if (deleting) ...[
-              SizedBox(height: p.gap),
-              Text(
-                HomeCopy.deleteNote,
-                style: TextStyle(color: colors.onErrorContainer),
-              ),
-              Align(
-                alignment: Alignment.centerRight,
-                child: Wrap(
-                  children: [
-                    TextButton(
-                      onPressed: busy
-                          ? null
-                          : () => setState(() => confirming = null),
-                      child: const Text(HomeCopy.cancel),
-                    ),
-                    TextButton(
-                      onPressed: busy
-                          ? null
-                          : () => submit(HomeCommand.delete, row.id),
-                      style: TextButton.styleFrom(
-                        foregroundColor: colors.error,
+                  if (!deleting) ...[
+                    SizedBox(width: p.gap / 2),
+                    if (!large)
+                      ConstrainedBox(
+                        constraints: BoxConstraints(
+                          maxWidth: MediaQuery.sizeOf(context).width * .36,
+                        ),
+                        child: date,
                       ),
-                      child: const Text(HomeCopy.confirmDelete),
+                    IconButton(
+                      tooltip: HomeCopy.delete,
+                      onPressed: busy ? null : confirm,
+                      icon: const Icon(Icons.delete_outline_rounded, size: 20),
                     ),
                   ],
-                ),
+                ],
               ),
-            ] else if (preview.isNotEmpty && preview != row.title)
-              Padding(
-                padding: EdgeInsets.only(right: p.gap, bottom: p.gap / 2),
-                child: Text(
-                  preview,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    color: selected
-                        ? colors.onPrimaryContainer
-                        : colors.onSurfaceVariant,
+              if (!deleting && large) date,
+              if (deleting) ...[
+                SizedBox(height: p.gap),
+                Text(
+                  HomeCopy.deleteNote,
+                  style: TextStyle(color: colors.onErrorContainer),
+                ),
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: Wrap(
+                    children: [
+                      TextButton(
+                        onPressed: busy
+                            ? null
+                            : () => setState(() => confirming = null),
+                        child: const Text(HomeCopy.cancel),
+                      ),
+                      TextButton(
+                        onPressed: busy
+                            ? null
+                            : () => submit(HomeCommand.delete, row.id),
+                        style: TextButton.styleFrom(
+                          foregroundColor: colors.error,
+                        ),
+                        child: const Text(HomeCopy.confirmDelete),
+                      ),
+                    ],
                   ),
                 ),
-              ),
-          ],
+              ] else if (preview.isNotEmpty && preview != row.title)
+                Padding(
+                  padding: EdgeInsets.only(right: p.gap, bottom: p.gap / 2),
+                  child: Text(
+                    preview,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: selected
+                          ? colors.onPrimaryContainer
+                          : colors.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+            ],
+          ),
         ),
       ),
     );
+  }
+
+  void filter() {
+    if (scroll.hasClients && scroll.offset != 0) scroll.jumpTo(0);
+    setState(() => confirming = null);
   }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final p = widget.frame.palette;
-    final filter = search.text.trim().toLowerCase();
-    final rows = (widget.frame.history ?? const <HistoryPreview>[])
-        .where(
-          (row) =>
-              filter.isEmpty ||
-              row.title.toLowerCase().contains(filter) ||
-              excerpt(row.preview).toLowerCase().contains(filter),
-        )
-        .toList();
-    return ListView.builder(
-      padding: EdgeInsets.all(p.padding),
-      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-      itemCount: 2 + (rows.isEmpty ? 1 : rows.length),
-      itemBuilder: (context, index) {
-        if (index == 0) {
-          return Wrap(
-            alignment: WrapAlignment.spaceBetween,
-            crossAxisAlignment: WrapCrossAlignment.center,
+    final query = search.text.trim().toLowerCase();
+    final items = widget.frame.history ?? const <HistoryPreview>[];
+    final rows = query.isEmpty
+        ? items
+        : items
+              .where((row) => terms[row.id]?.contains(query) ?? false)
+              .toList();
+    return Padding(
+      padding: EdgeInsets.fromLTRB(p.padding, p.gap, p.padding, 0),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
             children: [
-              Text(
-                HomeCopy.history,
-                style: theme.textTheme.headlineSmall?.copyWith(
-                  fontWeight: FontWeight.bold,
+              Expanded(
+                child: Text(
+                  HomeCopy.history,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.headlineSmall?.copyWith(
+                    fontWeight: FontWeight.bold,
+                  ),
                 ),
               ),
               FilledButton.tonalIcon(
@@ -240,17 +260,17 @@ class _HistoryPageState extends State<HistoryPage> {
                 label: const Text(HomeCopy.newChat),
               ),
             ],
-          );
-        }
-        if (index == 1) {
-          return Padding(
+          ),
+          Padding(
             padding: EdgeInsets.symmetric(vertical: p.gap),
             child: TextField(
               controller: search,
-              onChanged: (_) => setState(() => confirming = null),
+              onChanged: (_) => filter(),
+              textInputAction: TextInputAction.search,
               decoration: InputDecoration(
-                prefixIcon: const Icon(Icons.search),
+                prefixIcon: const Icon(Icons.search_rounded),
                 hintText: HomeCopy.search,
+                hintMaxLines: 1,
                 filled: true,
                 fillColor: theme.colorScheme.surfaceContainer,
                 border: OutlineInputBorder(
@@ -262,28 +282,48 @@ class _HistoryPageState extends State<HistoryPage> {
                     : IconButton(
                         tooltip: HomeCopy.clear,
                         icon: const Icon(Icons.close),
-                        onPressed: () => setState(() {
+                        onPressed: () {
                           search.clear();
-                          confirming = null;
-                        }),
+                          filter();
+                        },
                       ),
               ),
             ),
-          );
-        }
-        if (rows.isEmpty) {
-          return Padding(
-            padding: EdgeInsets.all(p.padding),
-            child: Center(
-              child: Text(filter.isEmpty ? HomeCopy.empty : HomeCopy.noMatch),
+          ),
+          Expanded(
+            child: RepaintBoundary(
+              child: ListView.builder(
+                controller: scroll,
+                // Reserve trailing scroll range only. No keyboard padding on
+                // the header, viewport, or rows above the visible anchor.
+                padding: EdgeInsets.only(
+                  bottom: p.padding + MediaQuery.viewInsetsOf(context).bottom,
+                ),
+                keyboardDismissBehavior:
+                    ScrollViewKeyboardDismissBehavior.onDrag,
+                itemCount: rows.isEmpty ? 1 : rows.length,
+                itemBuilder: (context, index) {
+                  if (rows.isEmpty) {
+                    return Padding(
+                      padding: EdgeInsets.all(p.padding),
+                      child: Center(
+                        child: Text(
+                          query.isEmpty ? HomeCopy.empty : HomeCopy.noMatch,
+                        ),
+                      ),
+                    );
+                  }
+                  return Padding(
+                    key: ValueKey(rows[index].id),
+                    padding: const EdgeInsets.only(bottom: Expressive.gap),
+                    child: tile(rows[index], index, rows.length),
+                  );
+                },
+              ),
             ),
-          );
-        }
-        return Padding(
-          padding: const EdgeInsets.only(bottom: Expressive.gap),
-          child: tile(rows[index - 2], index - 2, rows.length),
-        );
-      },
+          ),
+        ],
+      ),
     );
   }
 }
