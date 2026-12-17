@@ -180,8 +180,12 @@ GitHub 首页按默认分支统计语言。核对预览分支时，可以用 [Gi
 | `c8faf9e` 首页输入、历史、闹钟确认与对话解析 | 63.58% | 11.25% | 5.04% |
 | `5bb78fc` 对话、设置、引导、提供商与模型目录 | 51.41% | 12.97% | 14.35% |
 | `0d69b11` 任务直达和设置页整合 | 51.44% | 13.06% | 14.08% |
+| `28de715` 闹钟编辑器焦点恢复 | 51.57% | 13.03% | 14.03% |
+| `61095df` 统一对话入口、子助手与多工具调用 | 49.42% | 14.96% | 14.95% |
 
-从 `19aae13` 到 `0d69b11`，[MainActivity.kt](./app/src/main/java/com/ai/phoneagent/MainActivity.kt) 从 4,339 行减到 98 行。排除 Pigeon 生成接口后，Android 主源码中的 Kotlin 净减 19,016 行。Flutter 接管对话、设置、任务和引导页面，Rust 负责工具调用、对话协议、提供商编辑规则和目录解析。Android 继续管理系统授权、原生顶栏、设备输入、文件、密钥和悬浮窗。
+从 `19aae13` 到 `61095df`，[MainActivity.kt](./app/src/main/java/com/ai/phoneagent/MainActivity.kt) 从 4,339 行减到 91 行。排除 Pigeon 生成接口后，Android 主源码中的 Kotlin 净减 19,753 行。Flutter 接管对话、设置、任务和引导页面，Rust 负责工具调用、对话协议、提供商编辑规则和目录解析。Android 继续管理系统授权、原生顶栏、设备输入、文件、密钥和悬浮窗。
+
+单独比较 `28de715` 和 `61095df` 的三端主源码，Kotlin 净减 39,653 字节，Dart 增加 27,244 字节，Rust 增加 66,756 字节。在这三部分中，Kotlin 占 62.48%，Dart 占 17.58%，Rust 占 19.94%。下方脚本可以复核这组数据。
 
 ```bash
 github-linguist . --rev 34079eb
@@ -192,6 +196,7 @@ github-linguist . --rev HEAD
 
 ```bash
 python3 scripts/migration_stats.py 988748b HEAD
+python3 scripts/migration_stats.py 28de715 61095df
 ```
 
 可将 `988748b` 换成任一基准提交。前三行按 Android 主源码、Flutter 的 `lib/` 和 Rust 各 crate 的 `src/` 统计字节数，排除 Pigeon 生成的接口。Rust 内联测试随源码统计。后三行列出包含测试与生成文件的全仓库扩展名总量。GitHub Linguist 另有分类规则。移植逻辑和清理废弃实现都会改变代码量，功能覆盖请结合测试结果判断。
