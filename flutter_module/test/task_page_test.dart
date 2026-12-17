@@ -250,6 +250,15 @@ void main() {
     expect(find.text('开始新任务'), findsOneWidget);
     expect(host.events, isEmpty);
   });
+  testWidgets('a restored reading has one status label', (tester) async {
+    final host = FakeHost(frame('OBSERVED', message: '已读取页面文字'));
+    await tester.pumpWidget(AriesTasks(host: host));
+    await tester.pumpAndSettle();
+    expect(find.text('已读取页面文字'), findsOneWidget);
+    expect(find.text('开始新任务'), findsOneWidget);
+    expect(host.events, isEmpty);
+  });
+
   testWidgets('screen excerpts show a reading, never a verified operation', (
     tester,
   ) async {

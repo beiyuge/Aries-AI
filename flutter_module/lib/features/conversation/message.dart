@@ -465,7 +465,7 @@ class _TaskCard extends StatelessWidget {
                   style: theme.textTheme.labelLarge,
                 ),
               ),
-            if (card.summary?.isNotEmpty == true)
+            if (card.summary?.isNotEmpty == true && card.summary != label)
               Padding(
                 padding: const EdgeInsets.only(top: 8),
                 child: Text(

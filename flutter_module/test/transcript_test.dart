@@ -199,6 +199,34 @@ void main() {
   });
 
   testWidgets(
+    'restored cards omit duplicate status but keep distinct excerpts',
+    (t) async {
+      HomeFrame reading(int revision, String summary) => view(
+        revision: revision,
+        messages: feed(
+          cards: [
+            TranscriptCard(
+              index: 1,
+              command: '查看首页',
+              status: 'OBSERVED',
+              summary: summary,
+              enabled: true,
+              details: true,
+              action: CardAction.retry,
+            ),
+          ],
+        ),
+      );
+      final host = _Host(reading(1, '已读取页面文字'));
+      await show(t, host);
+      expect(find.text('已读取页面文字'), findsOneWidget);
+      await update(t, host, reading(2, '本次画面可见\n· 城南面包店'));
+      expect(find.text('已读取页面文字'), findsOneWidget);
+      expect(find.textContaining('城南面包店'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
     'only verified success shows a check on a conversation task card',
     (t) async {
       HomeFrame task(int revision, String status) => view(

@@ -91,7 +91,7 @@ class TaskProgress extends StatelessWidget {
                 ),
               ),
             ],
-            if (frame.message.isNotEmpty) ...[
+            if (frame.message.isNotEmpty && frame.message != state.title) ...[
               SizedBox(height: pad),
               Text(
                 frame.message,
