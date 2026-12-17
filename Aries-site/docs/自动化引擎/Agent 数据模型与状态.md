@@ -38,6 +38,7 @@ Flutter 通过 `flutter_module/pigeons/task_api.dart` 定义的接口同步快�
 ## 终态与历史
 
 - `SUCCEEDED` 表示引擎已确认成功。`MODEL_REPORTED_COMPLETE` 表示模型发出 `finish`，界面单独标明结果来自模型。
+- `OBSERVED` 表示设备按 `report_visible` 提供的编号返回本次画面的文字摘录，回执的 `verified` 为 `false`。摘录不写入执行日志，主助手在对话里引用的内容会随普通回复保存。
 - `SUBMITTED` 表示请求已交给 Android 时钟。系统没有提供保存回执，请在时钟应用核实。
 - `CANCELLED`、`STOP`、`FAILED` 分别表示用户取消、停止和失败。只有 `TIMEOUT` 显示已超时。`INTERRUPTED` 表示进程退出前没有保存最终结果。
 

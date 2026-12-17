@@ -27,6 +27,13 @@ internal data class ScreenObservation(
 ) {
     private val hasControls = snapshot?.actionIdentity != null && snapshot.elements.any { it.actionAnchor }
 
+    // A real accessibility window can supply text without a matching video
+    // frame. The driver instance is pinned to one display and generation.
+    val windowKey: String by lazy {
+        if (target == null || target.window < 0 || snapshot?.actionIdentity.isNullOrBlank() ||
+            snapshot.protectedContent) "" else digest("$target/${width}x$height")
+    }
+
     val contentKey: String by lazy {
         if (target == null) "" else digest("$target/${width}x$height/${snapshot?.actionIdentity}/${snapshot?.protectedContent}")
     }
@@ -96,6 +103,12 @@ internal data class ScreenObservation(
         ) return false
         if (action.name == "adjust_time" || action.name == "save_alarm") return true
         if (canBindScroll(action)) return fresh.canBindScroll(action)
+        // Virtual input must have a fresh image at injection. A strictly
+        // semantic control can acquire that image lazily, after the read.
+        if (image == null && fresh.image != null) {
+            return target.taskId != null && windowKey.isNotEmpty() && windowKey == fresh.windowKey &&
+                contentKey == fresh.contentKey && hasActionAnchor(action) && fresh.hasActionAnchor(action)
+        }
         if (bindingKey != fresh.bindingKey) return false
         return (hasActionAnchor(action) && fresh.hasActionAnchor(action)) || image == fresh.image
     }

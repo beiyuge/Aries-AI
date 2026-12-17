@@ -160,6 +160,8 @@ internal class AndroidTaskHost(
         "read" -> R.string.automation_engine_log_read
         "retry" -> R.string.automation_engine_log_retry
         "model" -> R.string.automation_engine_log_model
+        "inspect" -> R.string.automation_engine_log_inspect
+        "report" -> R.string.automation_engine_log_report
         "resolve" -> R.string.automation_engine_log_resolve
         "dispatch" -> R.string.automation_engine_log_dispatch
         "paused" -> R.string.automation_engine_log_paused

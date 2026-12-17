@@ -64,6 +64,32 @@ class ChatProtocolTest {
         assertNull(ChatProtocol.restore(ai.copy(content = "[[AUTO_EXECUTE:删除文件]]")).card)
     }
 
+    @Test fun anInspectionKeepsItsScopeThroughStorageAndReturnsTextOnlyOnTheLiveToolTurn() {
+        val instruction = "打开美团看看首页推荐"
+        val call = ToolRequest("lookup", "run_automation",
+            Json.decodeFromString("""{"instruction":"$instruction","background":true,"inspect_app":"美团"}"""))
+        val reply = ChatProtocol.answer("").copy(calls = listOf(call))
+        val proposal = reply.messages("Aries", 0, "invalid").last()
+        assertEquals("美团", proposal.card?.inspectApp)
+        assertEquals(true, proposal.automationBackground)
+        val bound = proposal.copy(runId = "run-a")
+        val restored = Json.decodeFromString<StoredMessageRecord>(Json.encodeToString(bound))
+        assertEquals("美团", restored.card?.inspectApp)
+        val observed = result.copy(goal = instruction, status = TaskStatus.OBSERVED,
+            message = "com.sankuai.meituan 的本次画面可见\n· 城南面包店")
+        val saved = ConversationBook(listOf(row(1, user, restored)), 1).receipt(observed)
+        val task = checkNotNull(saved.active.messages.last().card)
+        assertEquals("OBSERVED", task.outcome)
+        assertEquals(listOf("第一步"), task.logs)
+        assertFalse(Json.encodeToString(saved.active).contains("面包店"))
+        val wire = ChatProtocol.receipt(reply, mapOf("lookup" to observed))
+        assertEquals("lookup", wire[1].jsonObject.getValue("tool_call_id").jsonPrimitive.content)
+        val data = Json.parseToJsonElement(wire[1].jsonObject.getValue("content").jsonPrimitive.content).jsonObject
+        assertEquals(observed.message, data.getValue("summary").jsonPrimitive.content)
+        assertEquals("false", data.getValue("verified").jsonPrimitive.content)
+        assertFalse(wire.toString().contains("第一步"))
+    }
+
     @Test fun sameTurnReasoningContinuationStaysVerbatimOnItsAssistantToolMessageOnly() {
         val raw = "   核对时间\n  下一步\t"
         val call = ToolRequest("device-1", "run_automation",

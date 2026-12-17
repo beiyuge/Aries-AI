@@ -34,13 +34,21 @@ impl Operation {
     /// (where required) the visual evidence. Never authorize from progress_key.
     pub(super) fn still_applies(&self, before: &Observation, now: &Observation) -> bool {
         if now.key.is_empty()
-            || now.key != before.key
+            || before.key.is_empty()
             || now.host
             || now.package.is_empty()
-            || now.package != before.package
-            || now.has_image != before.has_image
-            || (now.width, now.height) != (before.width, before.height)
+            || !before.same_window(now)
         {
+            return false;
+        }
+        // Metadata-only consent is about this window, not its changing content.
+        // It never authorizes text, screenshots, a mixed batch, or an input.
+        if matches!(self,Self::Query(reads) if reads.iter().all(|r| matches!(r,Read::Query(_))))
+            && !before.window_key.is_empty()
+        {
+            return true;
+        }
+        if now.key != before.key || now.has_image != before.has_image {
             return false;
         }
         match self {

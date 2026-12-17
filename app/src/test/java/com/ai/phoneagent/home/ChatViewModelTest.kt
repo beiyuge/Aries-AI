@@ -399,6 +399,8 @@ class ChatViewModelTest {
 
     @Test fun submittedIsNotProofToRunAnotherDeviceAction() = unverifiedQueue(TaskStatus.SUBMITTED)
 
+    @Test fun readingTextDoesNotAuthorizeAnotherDeviceAction() = unverifiedQueue(TaskStatus.OBSERVED)
+
     @Test fun modelReportIsNotProofToRunAnotherDeviceAction() = unverifiedQueue(TaskStatus.MODEL_REPORTED_COMPLETE)
 
     @Test fun cancellationAbortsRemainingDeviceQueueButClosesEveryToolId() = delegation(true) { requests, _ ->

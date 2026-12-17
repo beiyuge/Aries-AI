@@ -59,10 +59,11 @@ internal sealed interface ExecutionPlan {
             goal: String,
             background: Boolean? = null,
             now: LocalDateTime = LocalDateTime.now(),
+            inspectApp: String? = null,
             capabilities: () -> DeviceCapabilities,
         ): ExecutionPlan {
-            if (background != true) AlarmRequest.parse(goal, now.toLocalDate())?.let { return Alarm(it) }
-            val editor = AlarmRequest.forEditor(goal, now.toLocalDate())
+            if (inspectApp == null && background != true) AlarmRequest.parse(goal, now.toLocalDate())?.let { return Alarm(it) }
+            val editor = if (inspectApp != null) null else AlarmRequest.forEditor(goal, now.toLocalDate())
             if (editor?.initialTime != null && editor.nextOccurrence(editor.initialTime, now) == null) {
                 return Unavailable(R.string.alarm_wrong_occurrence)
             }

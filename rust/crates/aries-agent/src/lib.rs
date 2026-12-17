@@ -13,6 +13,7 @@ mod navigation;
 pub mod picker;
 mod planner;
 mod procedures;
+mod reading;
 mod recovery;
 pub mod runtime;
 mod tools;
@@ -135,7 +136,11 @@ fn failed(message: impl Into<String>) -> Effect {
 impl Agent {
     pub fn new(config: Config) -> Self {
         Self {
-            intent: Intent::parse(&config.goal),
+            intent: if config.inspect_app.is_some() {
+                Intent::General
+            } else {
+                Intent::parse(&config.goal)
+            },
             config,
             steps: 0,
             awaiting: Await::Start,
@@ -200,6 +205,16 @@ impl Agent {
             (Await::Start, Event::Start) => {
                 if self.config.goal.trim().is_empty() {
                     return failed("请输入任务");
+                }
+                if let Some(app) = &self.config.inspect_app
+                    && (!aries_core::apps::LaunchTarget::from(app.as_str())
+                        .accepts(&self.config.launch)
+                        || !aries_core::apps::inspection_target(&self.config.goal, app)
+                        || self.config.reviewed_alarm.is_some()
+                        || self.config.clock_goal.is_some()
+                        || self.config.verify_alarm_list)
+                {
+                    return failed("无法绑定指定应用，未执行查看任务");
                 }
                 if self.config.launch.is_empty() {
                     self.observe(false)

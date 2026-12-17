@@ -54,6 +54,8 @@ fn frame(image: bool) -> Event {
         observation: Box::new(Observation {
             package: "example.reader".into(),
             key: "target".into(),
+            // A lookup can only finish after the tool exposes actual content.
+            targets: [("1".into(), "文章列表".into())].into(),
             has_image: image,
             width: 1080,
             height: 2400,
@@ -604,4 +606,110 @@ fn model_access_failures_are_distinct_from_device_permissions_and_never_retried(
         serde_json::from_value::<Event>(json!({"type":"blocked","cause":"arbitrary-content"}))
             .is_err()
     );
+}
+
+#[test]
+fn chat_inspects_a_pinned_app_in_place_on_both_displays() {
+    for background in [false, true] {
+        let task = serde_json::from_value(json!({
+            "goal":"打开美团查看推荐", "runId":"r","inspectApp":"美团",
+            "background":background, "backgroundAvailable":true,"level":"FULL"
+        }))
+        .unwrap();
+        let pkg = "com.sankuai.meituan";
+        let page = |key: &str| Event::Observed {
+            observation: Box::new(Observation {
+                package: pkg.into(),
+                key: key.into(),
+                window_key: "fixture window".into(),
+                targets: [("1".into(), "早餐".into()), ("2".into(), "美食".into())].into(),
+                width: 1080,
+                height: 2400,
+                ..Default::default()
+            }),
+        };
+        let (turns, end) = script(
+            task,
+            vec![
+                ready(),
+                Event::Resolved {
+                    package: pkg.into(),
+                },
+                Event::Executed {
+                    result: Dispatch::Dispatched,
+                },
+                page("loading"),
+                read(),
+                page("visible"),
+                call("report_visible", json!({"ids":[2]})),
+            ],
+        );
+        assert_eq!(
+            turns[0]["effect"],
+            json!({"type":"prepare","background":background})
+        );
+        assert_eq!(
+            turns[1]["effect"],
+            json!({"type":"resolve","app":"美团","kind":"label","pin":pkg})
+        );
+        assert_eq!(turns[2]["effect"]["action"]["name"], "launch");
+        assert_eq!(turns[4]["progress"], "inspect");
+        assert_eq!(turns[6]["progress"], "inspect");
+        assert_eq!(
+            turns
+                .iter()
+                .filter(|t| t["effect"]["type"] == "dispatch")
+                .count(),
+            1
+        );
+        assert!(
+            turns
+                .iter()
+                .all(|t| t["background"] == background && t["effect"]["image"] != true)
+        );
+        assert_eq!(serde_json::to_value(&end).unwrap()["status"], "OBSERVED");
+        assert!(
+            matches!(end.effect,Effect::Done{message,..} if message.ends_with("· 美食")&&!message.contains("早餐"))
+        );
+    }
+}
+
+#[test]
+fn inspection_never_falls_back_to_an_unrelated_app_or_display() {
+    for package in ["", "com.sankuai.meituan.takeoutnew", "other.app"] {
+        let mut task = request(Some(true), true);
+        task.config.goal = "打开美团看看".into();
+        task.config.inspect_app = Some("美团".into());
+        let (turns, end) = script(
+            task,
+            vec![
+                ready(),
+                Event::Resolved {
+                    package: package.into(),
+                },
+            ],
+        );
+        assert_eq!(turns.len(), 2);
+        assert!(matches!(
+            end.effect,
+            Effect::Done {
+                status: Terminal::Failed,
+                ..
+            }
+        ));
+    }
+    for (bg, available) in [(None, true), (Some(true), false)] {
+        let mut task = request(bg, available);
+        task.config.goal = "打开美团看看".into();
+        task.config.inspect_app = Some("美团".into());
+        let (turns, end) = script(task, vec![]);
+        assert!(turns.is_empty());
+        assert!(matches!(
+            end.effect,
+            Effect::Done {
+                status: Terminal::Failed,
+                ..
+            }
+        ));
+    }
 }

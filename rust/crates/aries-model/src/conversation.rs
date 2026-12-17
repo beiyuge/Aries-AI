@@ -1,13 +1,22 @@
 //! Each accepted call has exactly one matching result before another request.
 //! Keep IDs for the run, retain only a bounded suffix of complete exchanges,
 //! and never retain earlier page bodies, user answers or screenshots in it.
-use crate::{Call, MAX_CALLS, Scope};
+use crate::{Call, MAX_CALLS, Report, Scope};
 use aries_core::{Config, Message, Observation};
 use serde_json::{Value, json};
 use std::collections::{HashSet, VecDeque};
 
 fn instructions(scope: Scope, lists: bool) -> String {
     let context = match scope {
+        Scope::Inspect => {
+            "已打开并核对指定应用，无需重复启动。本轮只能查看。先 read_screen。已有相关文字就立即用 report_visible 返回对应 ID，不要反复读首页。需要更多可见控件时按 next_offset 续读；无有用文字才用 observe_image。若只看到启动页，短暂 wait 后再看。无法核实的内容用 finish 如实说明。"
+        }
+        Scope::Describe => {
+            "本次观察已经结束。请根据最后一次请求的截图或 visible_list_labels 用 finish 简述可见内容。缺少的信息如实说明，不要猜测，不得声称独立验证或已完成操作。"
+        }
+        Scope::Report => {
+            "本次观察已经结束。只用提供的可见元素 ID 调用 report_visible 汇报与问题相关的原文。若没有所求内容，用 finish 说明看到了什么、哪些信息不足。不能猜测或声称做过其他操作。"
+        }
         Scope::Start => {
             "尚未进入可操作的目标应用。已知应用名就调用 launch 打开。应用名不明确时用 interact 询问。若刚切换应用，可用 wait 等待刷新。"
         }
@@ -21,7 +30,7 @@ fn instructions(scope: Scope, lists: bool) -> String {
         Scope::Route => unreachable!("routing has its own conversation"),
     };
     let screen = if matches!(scope, Scope::Surface | Scope::Picker) {
-        "先用 read_screen 或 find_element 读取界面，操作后重新定位。元素 ID 仅本次画面有效。坐标操作前先调用 observe_image，坐标按屏幕左上至右下 0 到 1000 计，禁止猜测。只有最新证据表明目标已完成才调用 finish。"
+        "先用 read_screen 或 find_element 读取界面，操作后重新定位。元素 ID 仅本次画面有效。坐标操作前先调用 observe_image，坐标按屏幕左上至右下 0 到 1000 计，禁止猜测。仅查看页面时，读到所需文字就用 report_visible 返回可见元素 ID，不重复启动或整页读取。只有最新证据表明目标已完成才调用 finish。"
     } else {
         ""
     };
@@ -163,7 +172,17 @@ impl Conversation {
     }
 
     pub fn messages(&mut self, c: &Config, o: &Observation, status: &str) -> Vec<Message> {
-        let scope = Scope::for_screen(o);
+        self.turn_messages(c, o, status, None)
+    }
+
+    pub fn turn_messages(
+        &mut self,
+        c: &Config,
+        o: &Observation,
+        status: &str,
+        report: Option<&Report>,
+    ) -> Vec<Message> {
+        let scope = Scope::for_task(o, c.inspect_app.is_some(), report);
         let mut current = json!({
             "available_tools": scope.names().collect::<Vec<_>>(),
             "goal": c.goal, "background": c.isolated, "status":status, "notes": self.notes,
@@ -173,6 +192,11 @@ impl Conversation {
                     "clock_editor":o.picker.is_some() || o.alarm.as_ref().is_some_and(|s|s.editor)})
             }
         });
+        match report {
+            Some(Report::Excerpts(labels)) => current["visible_elements"] = json!(labels),
+            Some(Report::List(labels)) => current["visible_list_labels"] = json!(labels),
+            Some(Report::Image) | None => {}
+        }
         // Providers may validate historical calls against today's schema. Keep the
         // outcome of a retired or invented tool, never its name/arguments or an
         // orphan role=tool. The internal replay ledger still owns every call ID.

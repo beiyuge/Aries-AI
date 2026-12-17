@@ -11,12 +11,26 @@ pub struct ToolError {
     pub reason: &'static str,
 }
 
+/// A closing turn cannot cause another observation or input. No image bytes
+/// enter this enum. Android retains only the explicitly requested current frame.
+pub enum Report {
+    Excerpts(Vec<Value>),
+    List(Vec<String>),
+    Image,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Scope {
     Route,
     Start,
     Surface,
     Picker,
+    /// Only a literal, host-resolved application and no UI inputs.
+    Inspect,
+    /// A bounded last turn using the already returned labels.
+    Report,
+    /// Evidence without selectable IDs permits only an unverified description.
+    Describe,
 }
 
 impl Scope {
@@ -30,7 +44,28 @@ impl Scope {
         }
     }
 
-    fn permits(self, group: Group) -> bool {
+    pub fn for_task(o: &Observation, inspect: bool, report: Option<&Report>) -> Self {
+        match report {
+            Some(Report::Excerpts(_)) => Self::Report,
+            Some(Report::List(_) | Report::Image) => Self::Describe,
+            None if inspect => Self::Inspect,
+            None => Self::for_screen(o),
+        }
+    }
+
+    fn permits(self, tool: &Tool) -> bool {
+        if self == Self::Describe {
+            return tool.name == "finish";
+        }
+        if matches!(self, Self::Inspect | Self::Report) {
+            return matches!(tool.name, "report_visible" | "finish")
+                || (self == Self::Inspect
+                    && matches!(
+                        tool.name,
+                        "read_screen" | "find_element" | "read_list" | "observe_image" | "wait"
+                    ));
+        }
+        let group = tool.group;
         match group {
             Route => self == Self::Route,
             Always => self != Self::Route,
@@ -44,7 +79,7 @@ impl Scope {
         CATALOG
             .iter()
             .copied()
-            .filter(move |tool| self.permits(tool.group))
+            .filter(move |tool| self.permits(tool))
     }
 
     pub fn names(self) -> impl Iterator<Item = &'static str> {
@@ -59,6 +94,18 @@ impl Scope {
     // Never echo a model-supplied name or argument into a notice.
     fn unavailable(self, known: Option<Tool>) -> ToolError {
         let (code, reason) = match self {
+            Self::Inspect => (
+                "inspection_only",
+                "本次仅查看指定应用。只使用声明的读取和汇报工具，不点击、切换应用或提交内容",
+            ),
+            Self::Describe => (
+                "report_required",
+                "请用 finish 说明本次看到的内容和限制，不能推断未见内容或声称已完成操作",
+            ),
+            Self::Report => (
+                "report_required",
+                "已结束读取。请用 report_visible 引用本轮可见元素，或用 finish 说明无法确定的内容",
+            ),
             Self::Route => ("route_required", "本轮只允许用 select_display 选择执行屏幕"),
             _ if known.is_none() => (
                 "unknown_tool",
@@ -91,7 +138,7 @@ impl Scope {
     pub fn action(self, call: &Call) -> Result<Action, ToolError> {
         let known = CATALOG.iter().copied().find(|s| s.name == call.name);
         let spec = known
-            .filter(|s| self.permits(s.group))
+            .filter(|s| self.permits(s))
             .ok_or_else(|| self.unavailable(known))?;
         spec.parse(call).map_err(|reason| ToolError {
             code: "invalid_arguments",
@@ -117,6 +164,7 @@ enum Kind {
     Choice(&'static [&'static str]),
     Flag,
     Point,
+    VisibleIds,
 }
 use Kind::*;
 
@@ -127,6 +175,8 @@ impl Kind {
             Integer(min, max) => json!({"type":"integer","minimum":min,"maximum":max}),
             Choice(v) => json!({"type":"string","enum":v}),
             Flag => json!({"type":"boolean"}),
+            VisibleIds => json!({"type":"array","minItems":1,"maxItems":10,
+                "items":{"type":"integer","minimum":1,"maximum":1000000}}),
             Point => {
                 json!({"type":"array","items":{"type":"number","minimum":0,"maximum":1000},"minItems":2,"maxItems":2})
             }
@@ -154,6 +204,21 @@ impl Kind {
                 .as_bool()
                 .map(|v| v.to_string())
                 .ok_or("前后台选择必须为布尔值"),
+            VisibleIds => {
+                let ids = value
+                    .as_array()
+                    .filter(|ids| (1..=10).contains(&ids.len()))
+                    .ok_or("请引用 1 到 10 个可见元素 ID")?;
+                let mut unique = Vec::new();
+                for id in ids {
+                    let number = INDEX.read(id)?;
+                    if unique.contains(&number) {
+                        return Err("请不要重复引用同一个 ID");
+                    }
+                    unique.push(number);
+                }
+                Ok(unique.join(","))
+            }
             Point => {
                 let pair = value
                     .as_array()
@@ -277,5 +342,6 @@ const CATALOG: &[Tool] = &[
     tool!(Always,"note","仅在本次任务内保存简短笔记。","text": Text(512) => true),
     tool!(Always,"interact","向用户询问完成任务所缺的信息。","message": Text(512) => true),
     tool!(Always,"take_over","仅在需要人工处理时请求接管。","message": Text(512) => true),
+    tool!(Screen,"report_visible","只需回答看到了什么时，选取本次观察中与用户问题相关的可见文字 ID（1 到 10 项）。设备会直接引用原文返回主助手，结束本次任务。禁止用于证明操作成功。","ids": VisibleIds => true),
     tool!(Screen,"finish","在观察证据确认目标已达成后汇报结果。","message": Text(1024) => true),
 ];

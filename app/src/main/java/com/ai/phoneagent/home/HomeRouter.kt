@@ -140,14 +140,14 @@ internal class HomeRouter(
 
     fun confirm(rowId: Long, index: Int, message: StoredMessageRecord) {
         val instruction = message.card?.instruction ?: return
-        val plan = ExecutionPlan.resolve(instruction, message.automationBackground) { DeviceCapabilities.read(context) }
+        val plan = ExecutionPlan.resolve(instruction, message.automationBackground, inspectApp = message.card.inspectApp) { DeviceCapabilities.read(context) }
         if (plan is ExecutionPlan.Unavailable) return toast(plan.reason)
         if (automation.busy) return toast(R.string.automation_engine_busy)
         val id = UUID.randomUUID().toString()
         if (!chat.bindRun(rowId, index, message, id)) return
         val accepted = open(LaunchArgs(
             runId = id, automationTask = instruction, background = message.automationBackground,
-            expectedProfile = chat.profile.value,
+            expectedProfile = chat.profile.value, inspectApp = message.card.inspectApp,
             automationAutoStart = true,
         ))
         if (!accepted) chat.launchFailed(id)

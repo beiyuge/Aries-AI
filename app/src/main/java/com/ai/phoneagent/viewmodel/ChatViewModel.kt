@@ -327,7 +327,7 @@ internal class ChatViewModel(
         val next = parent.next
         if (next != null && task.status == TaskStatus.SUCCEEDED && profile.value == parent.profile) {
             val proposal = StoredMessageRecord(app.getString(R.string.app_name), next.instruction, false,
-                automationBackground = next.background, card = StoredTaskCard(next.instruction), structured = true)
+                automationBackground = next.background, card = StoredTaskCard(next.instruction, inspectApp = next.inspectApp), structured = true)
             parent.runId = null
             parent.card = proposal
             change(updated.update(parent.conversation) {
@@ -414,7 +414,8 @@ internal class ChatViewModel(
             card.rejected || (expected.runId != null && card.outcome == null)) return false
         val pending = parents[rowId]
         if (pending != null) {
-            if (pending.card !== expected || pending.runId != null || pending.next?.instruction != card.instruction) return false
+            if (pending.card !== expected || pending.runId != null || pending.next?.instruction != card.instruction ||
+                pending.next?.inspectApp != card.inspectApp) return false
             if (profile.value != pending.profile) {
                 events.trySend(Notice(R.string.home_profile_changed))
                 return false

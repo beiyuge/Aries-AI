@@ -57,7 +57,7 @@ internal fun rememberTranscript(
         val message = candidate ?: return@LaunchedEffect
         val goal = message.card?.instruction ?: return@LaunchedEffect
         if (!eligible || row.messages.lastOrNull() !== message) return@LaunchedEffect
-        if (options?.level == "FULL" && ExecutionPlan.resolve(goal, message.automationBackground) {
+        if (options?.level == "FULL" && ExecutionPlan.resolve(goal, message.automationBackground, inspectApp = message.card.inspectApp) {
                 DeviceCapabilities.read(context)
             } !is ExecutionPlan.Unavailable) {
             if (chat.countdownCandidate === message && router.page == 1 && !router.pickerVisible &&
@@ -65,7 +65,7 @@ internal fun rememberTranscript(
             return@LaunchedEffect
         }
         if (!canUseCountdown(goal) ||
-            AlarmRequest.parse(goal) != null || ExecutionPlan.resolve(goal, message.automationBackground) {
+            AlarmRequest.parse(goal) != null || ExecutionPlan.resolve(goal, message.automationBackground, inspectApp = message.card.inspectApp) {
                 DeviceCapabilities.read(context)
             } !is ExecutionPlan.Screen) return@LaunchedEffect
         try {
@@ -155,7 +155,7 @@ private fun Context.taskCard(
     val finished = card.outcome != null || result?.isTerminal == true
     val pending = !card.rejected && msg.runId == null && !finished
     val unavailable = if (pending && device != null)
-        ExecutionPlan.resolve(card.instruction, msg.automationBackground) { device } as? ExecutionPlan.Unavailable else null
+        ExecutionPlan.resolve(card.instruction, msg.automationBackground, inspectApp = card.inspectApp) { device } as? ExecutionPlan.Unavailable else null
     val action = when {
         card.rejected -> null
         finished -> CardAction.RETRY
@@ -182,7 +182,8 @@ private fun Context.taskCard(
         else -> current?.message
     }
     return TranscriptCard(
-        index = index.toLong(), command = card.instruction, status = status, summary = summary,
+        index = index.toLong(), command = card.instruction, status = status,
+        summary = summary ?: card.inspectApp?.takeIf { pending }?.let { getString(R.string.automation_inspect_app, it) },
         background = msg.automationBackground, details = current != null, action = action,
         enabled = if (action == CardAction.CANCEL) !stopping else !busy && action != null,
         countdown = seconds?.toLong(),

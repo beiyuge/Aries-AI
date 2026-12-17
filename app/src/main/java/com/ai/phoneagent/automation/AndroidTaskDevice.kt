@@ -98,6 +98,7 @@ internal class AndroidTaskDevice(
             put("type", "observed")
             put("observation", buildJsonObject {
                 put("key", o.bindingKey.ifEmpty { noTarget })
+                if (!host && !sensitive && o.windowKey.isNotEmpty()) put("windowKey", o.windowKey)
                 // The next observation starts text-only, even after an image-based decision.
                 put("contentKey", o.contentKey.ifEmpty { noTarget })
                 put("package", o.target?.packageName.orEmpty())

@@ -14,7 +14,7 @@ pub mod stream;
 mod swipe;
 pub mod web;
 
-pub use catalog::{Scope, ToolError};
+pub use catalog::{Report, Scope, ToolError};
 pub use conversation::{Conversation, Receipt};
 pub use swipe::unbound_scroll;
 

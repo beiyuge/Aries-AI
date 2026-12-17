@@ -42,6 +42,7 @@ enum TaskState {
   ),
   submitted.result('SUBMITTED', '已提交给系统时钟', Icons.alarm_rounded),
   success.result('SUCCEEDED', '任务已完成', Icons.check_circle_outline),
+  observed.result('OBSERVED', '已读取页面文字', Icons.text_snippet_outlined),
   reported.result('MODEL_REPORTED_COMPLETE', '模型报告已完成', Icons.info_outline),
   cancelled.result('CANCELLED', '已停止', Icons.stop_circle_outlined),
   stopped.result('STOP', '已停止', Icons.stop_circle_outlined),

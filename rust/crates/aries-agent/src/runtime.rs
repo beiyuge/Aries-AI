@@ -101,7 +101,13 @@ fn progress(effect: &Effect, trigger: Trigger, session: &Session) -> &'static st
     match effect {
         Effect::Request { .. } if matches!(trigger, Trigger::Retry) => "retry",
         Effect::Request { .. } if matches!(session.phase, Phase::Select) => "route",
-        Effect::Request { .. } => session.agent.planner.notice().unwrap_or("model"),
+        Effect::Request { .. } => session.agent.planner.notice().unwrap_or(
+            if session.agent.config.inspect_app.is_some() {
+                "inspect"
+            } else {
+                "model"
+            },
+        ),
         Effect::Prepare { background: true } => "background",
         Effect::Prepare { background: false } => "foreground",
         Effect::Observe { .. } | Effect::Wait { .. }
@@ -267,6 +273,15 @@ impl Session {
                 if config.goal.trim().is_empty() || config.run_id.is_empty() {
                     return failed("任务或任务标识为空");
                 }
+                if let Some(app) = &config.inspect_app
+                    && (self.route.is_none()
+                        || !aries_core::apps::inspection_target(&config.goal, app)
+                        || config.clock_goal.is_some()
+                        || config.reviewed_alarm.is_some()
+                        || config.verify_alarm_list)
+                {
+                    return failed("查看任务缺少明确的应用或屏幕，未启动应用");
+                }
                 self.startup(0)
             }
             Event::RequestFailed {
@@ -332,6 +347,9 @@ impl Session {
                 if !requested
                     .is_some_and(|app| aries_core::apps::LaunchTarget::from(app).accepts(&package))
                 {
+                    if config.inspect_app.is_some() {
+                        return failed("无法核对指定应用，未读取其他页面");
+                    }
                     // An absent app is recoverable. An unexpected non-empty reply
                     // violates the launch binding. Do not observe an unrelated app.
                     if !package.is_empty() {
@@ -363,12 +381,13 @@ pub fn run<H: Host>(task: Task, host: &mut H) -> Result<Turn, H::Error> {
     let background = task.background.or_else(|| {
         (task.config.verify_alarm_list && task.config.clock_goal.is_some()).then_some(false)
     });
+    let route = background.map(|background| Route {
+        background,
+        app: task.config.inspect_app.clone(),
+    });
     let mut session = Session {
         agent: Agent::new(task.config),
-        route: background.map(|background| Route {
-            background,
-            app: None,
-        }),
+        route,
         available: task.background_available,
         phase: if background.is_some() {
             Phase::Prepare

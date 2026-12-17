@@ -48,7 +48,9 @@ internal interface ChatPort {
 }
 
 @Serializable
-internal data class ChatHandoff(val id: String, val instruction: String, val background: Boolean)
+internal data class ChatHandoff(
+    val id: String, val instruction: String, val background: Boolean, val inspectApp: String? = null,
+)
 
 @Serializable
 internal data class ToolRequest(
@@ -58,6 +60,7 @@ internal data class ToolRequest(
     val handoff get() = if (name != "run_automation") null else ChatHandoff(
         id, arguments.getValue("instruction").jsonPrimitive.content,
         arguments.getValue("background").jsonPrimitive.boolean,
+        arguments["inspect_app"]?.jsonPrimitive?.content,
     )
 }
 
@@ -100,6 +103,7 @@ internal class RunSpec(
     val reviewedAlarm: ReviewedAlarm? = null,
     val clockGoal: ClockGoal? = null,
     val reasoningEffort: ReasoningEffort = ReasoningEffort.DEFAULT,
+    val inspectApp: String? = null,
 ) {
     val modelRequired: Boolean get() = reviewedAlarm == null && clockGoal?.verifyList != true
     val config = if (level == AutomationLevel.FULL) {
@@ -109,6 +113,7 @@ internal class RunSpec(
     fun configJson() = buildJsonObject {
         put("runId", runId)
         put("goal", goal)
+        inspectApp?.let { put("inspectApp", it) }
         (reviewedAlarm?.goal ?: clockGoal)?.let { alarm ->
             put(if (reviewedAlarm != null) "reviewedAlarm" else "clockGoal", buildJsonObject {
                 put("package", alarm.packageName)

@@ -34,6 +34,13 @@ impl Agent {
     }
 
     pub(super) fn dispatch(&mut self, action: Action) -> Effect {
+        if self.config.inspect_app.is_some()
+            && (action.name != "launch"
+                || self.steps != 0
+                || action.field("package") != self.config.launch)
+        {
+            return done(Terminal::Stop, "本次只查看指定应用，未执行额外操作");
+        }
         if action.name == "set_time" {
             let (Some(picker), Some(target)) = (&self.observation.picker, Time::parse(&action))
             else {

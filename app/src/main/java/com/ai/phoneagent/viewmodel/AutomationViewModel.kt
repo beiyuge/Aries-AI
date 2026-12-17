@@ -86,6 +86,7 @@ class AutomationViewModel(
         val runId: String? = null,
         val background: Boolean? = null,
         val draft: HomeDraft? = null,
+        val inspectApp: String? = null,
         val expectedProfile: com.ai.phoneagent.data.preferences.ChatProfile? = null,
     )
 
@@ -140,7 +141,7 @@ class AutomationViewModel(
     private suspend fun startTask(runId: String, goal: String, args: LaunchArgs) {
         val settings = runtime.options.filterNotNull().first()
         val level = AutomationLevel.entries.find { it.name == settings.level } ?: AutomationLevel.BALANCED
-        val plan = ExecutionPlan.resolve(goal, args.background) { DeviceCapabilities.read(appContext) }
+        val plan = ExecutionPlan.resolve(goal, args.background, inspectApp = args.inspectApp) { DeviceCapabilities.read(appContext) }
         val initial = TaskSnapshot(runId, goal, System.currentTimeMillis(), level = level.name)
         when (plan) {
             is ExecutionPlan.Alarm -> runAlarm(initial, plan.request, level, settings, args.draft)
@@ -158,7 +159,7 @@ class AutomationViewModel(
                     val key = appPrefsRepository.providers.credential(profile) ?: return@withContext null
                     val model = profile.resolvedModel(automation = true)
                     RunSpec(runId, goal, plan.config, level, key, profile.remoteEndpoint(), model, profile.local,
-                        args.background, clockGoal = ClockGoal.from(appContext, plan.editor),
+                        args.background, clockGoal = ClockGoal.from(appContext, plan.editor), inspectApp = args.inspectApp,
                         reasoningEffort = if (profile.local) ReasoningEffort.DEFAULT else ReasoningEffort.from(settings.reasoningEffort))
                 } ?: return toast(R.string.home_profile_changed)
                 if (plan.editor?.verifyList == true && spec.clockGoal == null) {

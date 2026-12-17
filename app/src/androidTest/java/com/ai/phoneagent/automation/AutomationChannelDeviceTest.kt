@@ -19,6 +19,8 @@ import com.ai.phoneagent.core.automation.TaskSnapshot
 import com.ai.phoneagent.core.automation.TaskStatus
 import com.ai.phoneagent.core.config.AgentConfiguration
 import kotlinx.coroutines.Dispatchers
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
@@ -45,6 +47,135 @@ class AutomationChannelDeviceTest {
     @Test fun virtual() = exercise(ScreenMode.VIRTUAL)
     @Test fun changedButtonInvalidatesApproval() = exercise(ScreenMode.ACCESSIBILITY, Change.TARGET_BEFORE_ANSWER)
     @Test fun changedButtonBlocksDispatch() = exercise(ScreenMode.ACCESSIBILITY, Change.TARGET_BEFORE_DISPATCH)
+
+    @Test fun foregroundFeed() = inspectFeed(ScreenMode.ACCESSIBILITY)
+    @Test fun virtualFeed() = inspectFeed(ScreenMode.VIRTUAL)
+
+    /** Real windows, accessibility events, package binding, Rust and JNI. No account or network. */
+    private fun inspectFeed(mode: ScreenMode): Unit = runBlocking {
+        val selection = InstrumentationRegistry.getArguments().getString("previewChannels")
+        assumeTrue(selection == "all" || selection == mode.name)
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        val fixture = instrumentation.context.packageName
+        val services = GlobalContext.get()
+        val virtual = mode == ScreenMode.VIRTUAL
+        val service = withTimeout(60_000) {
+            while (PhoneAgentAccessibilityService.instance == null ||
+                (virtual && !ShizukuBridge.isShizukuAvailable())) delay(200)
+            checkNotNull(PhoneAgentAccessibilityService.instance)
+        }
+        val spec = RunSpec("feed-" + mode.name, "打开$fixture，看看首页有哪些吃的",
+            AgentConfiguration(screenMode = mode), AutomationLevel.BALANCED, "", "", "script",
+            false, background = virtual, inspectApp = fixture)
+        val labels = listOf("首页", "美食", "城南面包店", "白云小馆")
+        var calls = 0
+        val model = AutomationModel { request ->
+            val names = request.tools.map { it.jsonObject.getValue("function").jsonObject.string("name") }
+            assertTrue(names.all { it in setOf("read_screen", "read_list", "find_element", "observe_image",
+                "report_visible", "finish", "wait") })
+            if (calls++ == 0) return@AutomationModel request.fixtureTool("read_screen")
+            val visible = if ("read_screen" in names) {
+                val data = request.receipt().getValue("data").jsonObject
+                assertEquals(fixture, data.string("package"))
+                val elements = data.getValue("elements").jsonArray
+                assertTrue(elements.any { it.jsonObject.string("label") == "下单" })
+                // Deliberately simulate an indecisive model on the virtual display.
+                if (virtual) {
+                    check(calls <= 3)
+                    return@AutomationModel request.fixtureTool("read_screen")
+                }
+                elements
+            } else {
+                assertTrue(virtual)
+                assertEquals(listOf("report_visible", "finish"), names)
+                val latest = request.messages[1].jsonObject.string("content")
+                Json.parseToJsonElement(latest).jsonObject.getValue("visible_elements").jsonArray
+            }
+            request.fixtureTool("report_visible") {
+                put("ids", buildJsonArray {
+                    for (label in labels) {
+                        add(visible.single { it.jsonObject.string("label") == label }.jsonObject.getValue("id"))
+                    }
+                })
+            }
+        }
+        ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+            AndroidTaskDevice(context, service, spec, services.get(), services.get(), services.get(),
+                SystemClock.elapsedRealtime()) { false }.use { device ->
+                var display = 0
+                var launches = 0
+                var mainWindow: Int? = null
+                var headline: String? = null
+                val content = mutableSetOf<String>()
+                val windows = mutableSetOf<String>()
+                suspend fun awaitLabel(text: String, previous: String? = null): AccessibilityNodeInfo = withTimeout(60_000) {
+                    fun find() = service.targetRoot(display)?.takeIf { it.packageName?.toString() == fixture }
+                        ?.findAccessibilityNodeInfosByText(text)?.singleOrNull { it.packageName?.toString() == fixture }
+                    var node = find()
+                    while (node == null || node.text.toString() == previous) {
+                        delay(100)
+                        node = find()
+                    }
+                    node
+                }
+                val feed = object : TaskDevice by device {
+                    override suspend fun dispatch(effect: JsonObject): JsonObject {
+                        val action = effect.getValue("action").jsonObject
+                        assertEquals("launch", action.string("name"))
+                        assertEquals(fixture, action.getValue("fields").jsonObject.string("package"))
+                        assertEquals(1, ++launches)
+                        if (virtual) {
+                            display = checkNotNull(VirtualDisplayController.getDisplayId())
+                            assertTrue(display > 0)
+                            mainWindow = checkNotNull(service.targetRoot(0)).windowId
+                            return device.dispatch(effect)
+                        }
+                        // The virtual test alias requires DUMP. Start the signature-protected
+                        // fixture explicitly on the primary display instead.
+                        val intent = Intent().setClassName(fixture, ChannelFixtureActivity::class.java.name)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+                        scenario.onActivity { it.startActivity(intent) }
+                        return dispatchEvent("DISPATCHED")
+                    }
+
+                    override suspend fun observe(image: Boolean): JsonObject {
+                        check(!image) { "A readable feed must not request video frames" }
+                        if (headline == null) {
+                            assertTrue(awaitLabel("Start clock").performAction(AccessibilityNodeInfo.ACTION_LONG_CLICK))
+                            awaitLabel("城南面包店")
+                            android.util.Log.i("AriesFeedTest", "Dynamic fixture ready on $mode")
+                        }
+                        headline = awaitLabel("今日推荐", headline).text.toString()
+                        return device.observe(false).also { event ->
+                            val o = event.getValue("observation").jsonObject
+                            assertEquals(fixture, o.string("package"))
+                            windows.add(o.string("windowKey"))
+                            content.add(o.string("contentKey"))
+                        }
+                    }
+                }
+                val initial = TaskSnapshot(spec.runId, spec.goal, System.currentTimeMillis(), isolated = virtual)
+                val result = withTimeout(180_000) {
+                    AndroidTaskHost(context.resources, spec, feed, model, Channel(4)).run(initial) { frame ->
+                        assertEquals(frame.message, TaskStatus.RUNNING, frame.status)
+                    }
+                }
+                assertEquals(result.message, TaskStatus.OBSERVED, result.status)
+                assertEquals("$fixture 的本次画面可见\n· " + labels.joinToString("\n· "), result.message)
+                assertTrue(!result.log.contains("面包店") && !result.log.contains("白云小馆"))
+                assertEquals(1, result.steps)
+                assertEquals(1, launches)
+                assertEquals(if (virtual) 4 else 2, calls)
+                assertTrue(content.size >= 2)
+                assertTrue(windows.single().isNotEmpty())
+                assertEquals("下单", awaitLabel("下单").text.toString())
+                if (virtual) assertEquals(mainWindow, service.targetRoot(0)?.windowId)
+                android.util.Log.i("AriesFeedTest", "$mode checked ${content.size} revisions, 1 window, 1 launch, no inputs")
+            }
+        }
+        if (virtual) assertEquals(null, VirtualDisplayController.getDisplayId())
+    }
 
     private fun exercise(mode: ScreenMode, change: Change = Change.CLOCK_ONLY): Unit = runBlocking {
         val selection = InstrumentationRegistry.getArguments().getString("previewChannels")

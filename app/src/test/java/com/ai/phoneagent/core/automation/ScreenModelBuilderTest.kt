@@ -90,6 +90,40 @@ class ScreenModelBuilderTest {
     }
 
     @Test
+    fun rotatingContentKeepsAWindowButCannotAuthorizeTheNewButtonOrPixels() {
+        val before = clockPage(time = "今日推荐 1", title = "城南面包店").copy(image = null)
+        val updated = clockPage(time = "今日推荐 2", title = "城南面包店")
+        val target = checkNotNull(before.target)
+        assertTrue(before.windowKey.isNotBlank())
+        assertEquals(before.windowKey, updated.windowKey)
+        assertNotEquals(before.contentKey, updated.contentKey)
+        assertFalse(before.matchesAction(updated, tapButton))
+        assertFalse(before.matchesAction(updated, tapPoint))
+        for (other in listOf(
+            target.copy(window = 7), target.copy(taskId = 99), target.copy(packageName = "other.app"),
+            target.copy(inputFocused = true, focusKey = "input"),
+        )) {
+            assertNotEquals(before.windowKey, before.copy(target = other).windowKey)
+        }
+        assertNotEquals(before.windowKey, before.copy(width = 101).windowKey)
+        assertEquals("", before.copy(target = target.copy(window = -1)).windowKey)
+        assertEquals("", before.copy(snapshot = null).windowKey)
+        assertEquals("", clockPage(title = "确认支付").windowKey)
+    }
+
+    @Test
+    fun aVirtualSemanticControlCanAcquireFreshPixelsButCoordinatesAndChangesCannot() {
+        val fresh = clockPage()
+        val before = fresh.copy(image = null)
+        assertTrue(before.matchesAction(fresh, tapButton))
+        assertFalse(before.matchesAction(fresh, tapPoint))
+        assertFalse(before.matchesAction(clockPage(title = "新目标"), tapButton))
+        assertFalse(before.matchesAction(clockPage(title = "确认支付"), tapButton))
+        val primary = fresh.copy(target = checkNotNull(fresh.target).copy(taskId = null))
+        assertFalse(primary.copy(image = null).matchesAction(primary, tapButton))
+    }
+
+    @Test
     fun `被动秒钟和无关帧变化保留按钮授权且不伪造操作进展`() {
         val before = clockPage()
         val tick = clockPage(time = "07:30:01", pixelData = "Yg==").copy(revision = 99)

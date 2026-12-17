@@ -10,6 +10,9 @@ use common::call;
 #[path = "automation/recovery.rs"]
 mod recovery;
 
+#[path = "automation/feed.rs"]
+mod feed;
+
 fn config() -> Config {
     Config {
         run_id: "a".into(),

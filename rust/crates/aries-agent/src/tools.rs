@@ -124,7 +124,18 @@ impl Read {
                     .map(|&(id, label)| element(o, id, label))
                     .collect();
                 let next = offset.saturating_add(elements.len());
-                Receipt::ok("screen", "已读取当前页，元素 ID 仅本次画面有效").data(json!({
+                let status = if elements.is_empty() && *offset > 0 {
+                    "本页没有更多元素，请使用上一页的 next_offset 或从头读取，不要猜测结果"
+                } else if o.text.trim().is_empty()
+                    && elements
+                        .iter()
+                        .all(|e| e["label"].as_str().is_none_or(|s| s.trim().is_empty()))
+                {
+                    "当前无可读文字，可用 observe_image 查看画面，或等待加载后重读一次"
+                } else {
+                    "已读取当前页，元素 ID 仅本次画面有效"
+                };
+                Receipt::ok("screen", status).data(json!({
                     "package":o.package, "focused":o.focused,"elements":elements,
                     "next_offset":(next<targets.len()).then_some(next),
                     "text":if *offset==0 {limited(&o.text,3500)} else {String::new()},
@@ -138,7 +149,12 @@ impl Read {
                     .take(32)
                     .map(|(id, label)| element(o, id, label))
                     .collect();
-                Receipt::ok("matches", "已查询当前可见元素").data(json!({"matches":hits}))
+                let status = if hits.is_empty() {
+                    "未找到匹配的可见文字，请换用 read_screen 检查实际内容，不要重复同一查询"
+                } else {
+                    "已查询当前可见元素"
+                };
+                Receipt::ok("matches", status).data(json!({"matches":hits}))
             }
             Self::List(id) => {
                 let Some(list) = id.checked_sub(1).and_then(|i| o.lists.get(i)) else {

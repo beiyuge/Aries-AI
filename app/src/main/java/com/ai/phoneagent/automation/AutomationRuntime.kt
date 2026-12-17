@@ -223,6 +223,7 @@ class AutomationRuntime(
                 val final = saveTerminal(terminal)
                 title = context.getString(when (final.status) {
                     TaskStatus.SUBMITTED -> R.string.alarm_submitted
+                    TaskStatus.OBSERVED -> R.string.automation_observed
                     TaskStatus.MODEL_REPORTED_COMPLETE -> R.string.ui_v2_model_reported_completion
                     TaskStatus.SUCCEEDED -> R.string.ui_v2_success
                     TaskStatus.CANCELLED -> R.string.ui_v2_cancelled
@@ -305,7 +306,8 @@ class AutomationRuntime(
     private suspend fun persist(frame: TaskSnapshot) {
         results.saveResult(
             success = frame.status == TaskStatus.SUCCEEDED || frame.status == TaskStatus.SUBMITTED,
-            message = frame.message, steps = frame.steps, time = System.currentTimeMillis(),
+            message = if (frame.status == TaskStatus.OBSERVED) context.getString(R.string.automation_observed) else frame.message,
+            steps = frame.steps, time = System.currentTimeMillis(),
             log = frame.log, runId = frame.runId, goal = frame.goal,
             startedAt = frame.startedAt, status = frame.status.name, level = frame.level,
         )

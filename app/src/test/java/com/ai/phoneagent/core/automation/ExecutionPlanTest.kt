@@ -54,6 +54,18 @@ class ExecutionPlanTest {
         assertTrue(ExecutionPlan.resolve("定个闹钟", true) { denied } is ExecutionPlan.Unavailable)
     }
 
+    @Test fun lookupPreservesItsTypedScopeAndCannotReachTheAlarmEditor() {
+        for (background in listOf(true, false)) {
+            val route = ExecutionPlan.resolve("定个闹钟", background, inspectApp = "闹钟") { ready } as ExecutionPlan.Screen
+            assertNull(route.editor)
+            val spec = RunSpec("id", "打开美团查看推荐", route.config, AutomationLevel.BALANCED,
+                "", "", "", true, background, inspectApp = "美团")
+            assertEquals("\"美团\"", spec.configJson()["inspectApp"].toString())
+            assertEquals(background.toString(), spec.configJson()["background"].toString())
+        }
+        assertTrue(ExecutionPlan.resolve("打开美团", true, inspectApp = "美团") { none } is ExecutionPlan.Unavailable)
+    }
+
     @Test fun missingBackgroundIsDistinctFromExplicitForeground() {
         val route = plan("在后台打开时钟", ready) as ExecutionPlan.Screen
         for (flag in listOf(null, false, true)) {

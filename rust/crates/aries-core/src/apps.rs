@@ -29,6 +29,43 @@ pub enum LaunchTarget {
     },
 }
 
+/// A lookup target is one literal name in the displayed instruction. No intents,
+/// URI schemes, implicit destinations, hidden lines or action sequences.
+pub fn inspection_target(goal: &str, app: &str) -> bool {
+    let name = app.trim();
+    !name.is_empty()
+        && name == app
+        && name.chars().count() <= 120
+        && name
+            .chars()
+            .all(|ch| ch.is_alphanumeric() || " .·_-+&()（）".contains(ch))
+        && name.chars().any(char::is_alphanumeric)
+        && mentions_app(&goal.to_lowercase(), &name.to_lowercase())
+}
+
+// Do not open one app because its short name occurs inside a different
+// registered label (e.g. 微信读书) or a longer package identifier.
+fn mentions_app(goal: &str, app: &str) -> bool {
+    let word = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    goal.match_indices(app).any(|(start, _)| {
+        let before = &goal[..start];
+        let after = &goal[start + app.len()..];
+        // A full stop is punctuation unless it continues an identifier.
+        !(app.starts_with(word) && before.strip_suffix('.').unwrap_or(before).ends_with(word)
+            || app.ends_with(word) && after.strip_prefix('.').unwrap_or(after).starts_with(word)
+            || PACKAGES.iter().any(|(alias, id)| {
+                alias.len() > app.len()
+                    && PACKAGES.get(app) != Some(id)
+                    && alias.match_indices(app).any(|(offset, _)| {
+                        start
+                            .checked_sub(offset)
+                            .and_then(|n| goal.get(n..))
+                            .is_some_and(|tail| tail.starts_with(alias))
+                    })
+            }))
+    })
+}
+
 fn package_id(value: &str) -> bool {
     value.starts_with(|c: char| c.is_ascii_alphabetic())
         && value.contains('.')
@@ -105,6 +142,32 @@ mod tests {
         assert!(!q.accepts(""));
         assert!(!q.accepts("reader..bad"));
         assert!(!LaunchTarget::from(" ").accepts("com.example.reader"));
+    }
+
+    #[test]
+    fn inspection_requires_a_literal_app_and_never_a_different_alias_or_partial_package() {
+        for (goal, app) in [
+            ("打开美团外卖", "美团"),
+            ("打开微信读书", "微信"),
+            ("打开x.com.shop", "com.shop"),
+            ("打开com.shop.plus", "com.shop"),
+            ("打开美团单车", "美团"),
+            ("打开app://美团", "app://美团"),
+            ("打开美团", "美团\n"),
+            ("打开美团", ""),
+        ] {
+            assert!(!inspection_target(goal, app), "{goal} {app}");
+        }
+        for (goal, app) in [
+            ("打开美团看看首页", "美团"),
+            ("打开美团外卖", "美团外卖"),
+            ("看看微信，别打开微信读书", "微信"),
+            ("Open WeChat for me", "wechat"),
+            ("Open WeChat.", "WeChat"),
+            ("打开com.ai.phoneagent.test", "com.ai.phoneagent.test"),
+        ] {
+            assert!(inspection_target(goal, app), "{goal} {app}");
+        }
     }
 
     #[test]

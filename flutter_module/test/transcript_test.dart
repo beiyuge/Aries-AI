@@ -229,7 +229,11 @@ void main() {
       await update(t, host, task(3, 'FAILED'));
       expect(find.byIcon(Icons.error_outline), findsOneWidget);
       expect(find.byIcon(Icons.check_circle_outline), findsNothing);
-      await update(t, host, task(4, 'SUCCEEDED'));
+      await update(t, host, task(4, 'OBSERVED'));
+      expect(find.text('已读取页面文字'), findsOneWidget);
+      expect(find.byIcon(Icons.text_snippet_outlined), findsOneWidget);
+      expect(find.byIcon(Icons.check_circle_outline), findsNothing);
+      await update(t, host, task(5, 'SUCCEEDED'));
       expect(find.byIcon(Icons.check_circle_outline), findsOneWidget);
       expect(find.text('任务已完成'), findsOneWidget);
       expect(host.reads, hasLength(1));

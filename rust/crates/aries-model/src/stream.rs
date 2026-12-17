@@ -280,6 +280,28 @@ mod tests {
     }
 
     #[test]
+    fn fragmented_lookup_preserves_only_the_explicit_application_and_selected_display() {
+        for bg in [false, true] {
+            let mut d = Decoder::default();
+            let mut first = first();
+            first["function"]["arguments"] =
+                json!(r#"{"instruction":"打开美团查看推荐","inspect_"#);
+            d.push(&line(first));
+            let suffix = format!("app\":\"美团\",\"background\":{bg}}}");
+            d.push(&line(json!({"index":0,"function":{"arguments":suffix}})));
+            d.push(r#"data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}"#);
+            let result = d.finish(Some(&Catalog::default()));
+            assert!(!result.invalid_handoff && !result.retry_tools);
+            let task = crate::delegation::Delegation::from_call(
+                result.calls.into_iter().next().unwrap().call,
+            )
+            .unwrap();
+            assert_eq!(task.inspect_app.as_deref(), Some("美团"));
+            assert_eq!(task.background, bg);
+        }
+    }
+
+    #[test]
     fn malformed_truncated_disabled_or_duplicate_calls_are_never_dispatchable() {
         let valid = line(first());
         let done = "data: [DONE]";

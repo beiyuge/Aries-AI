@@ -53,6 +53,8 @@ impl ReasoningEffort {
 pub struct Config {
     pub run_id: String,
     pub goal: String,
+    /// Optional scoped main-agent lookup. Resolve the exact label once before observing.
+    pub inspect_app: Option<String>,
     pub clock_goal: Option<clock::ClockGoal>,
     pub reviewed_alarm: Option<clock::ReviewedAlarm>,
     #[serde(skip)]
@@ -76,6 +78,7 @@ impl Default for Config {
         Self {
             run_id: String::new(),
             goal: String::new(),
+            inspect_app: None,
             clock_goal: None,
             reviewed_alarm: None,
             launch: String::new(),
@@ -115,6 +118,8 @@ pub struct Observation {
     /// Structural key independent of whether a screenshot was attached. Only used
     /// for progress checks. Approval and dispatch always require the complete key.
     pub content_key: String,
+    /// Host-only display/window/task identity. Never authorizes an input or an image.
+    pub window_key: String,
     pub package: String,
     pub text: String,
     pub targets: BTreeMap<String, String>,
@@ -134,6 +139,13 @@ pub struct Observation {
 }
 
 impl Observation {
+    /// A missing window key needs an exact frame match in addition to this check.
+    pub fn same_window(&self, other: &Self) -> bool {
+        self.package == other.package
+            && self.window_key == other.window_key
+            && (self.width, self.height) == (other.width, other.height)
+    }
+
     pub fn progress_key(&self) -> &str {
         if self.content_key.is_empty() {
             &self.key
@@ -252,6 +264,7 @@ pub enum Terminal {
     Submitted,
     Succeeded,
     ModelReportedComplete,
+    Observed,
     Failed,
     Cancelled,
     Stop,

@@ -23,6 +23,13 @@ public final class ChannelFixtureActivity extends Activity {
     private int clicks;
     private TextView clock;
     private int elapsedSeconds;
+    private int offers;
+    private final Runnable rotateOffer = new Runnable() {
+        @Override public void run() {
+            clock.setText("今日推荐 第 " + (++offers) + " 期");
+            clock.postDelayed(this, 360);
+        }
+    };
     private final Runnable tick = new Runnable() {
         @Override public void run() {
             int seconds = 7 * 3600 + 30 * 60 + elapsedSeconds++;
@@ -77,6 +84,20 @@ public final class ChannelFixtureActivity extends Activity {
             tick.run();
             control.setText("Replace target");
             control.setOnClickListener(ignored -> button.setText("Changed target"));
+        });
+        // Only the test harness starts this mock feed, before the first observation.
+        control.setOnLongClickListener(view -> {
+            column.removeAllViews();
+            column.addView(clock);
+            for (String text : new String[] {"首页", "外卖", "美食", "城南面包店", "白云小馆"}) {
+                TextView title = new TextView(this);
+                title.setText(text);
+                column.addView(title);
+            }
+            button.setText("下单");
+            column.addView(button);
+            rotateOffer.run();
+            return true;
         });
         column.addView(control);
         for (int i = 0; i < 5; i++) {
@@ -268,6 +289,7 @@ public final class ChannelFixtureActivity extends Activity {
 
     @Override protected void onStop() {
         clock.removeCallbacks(tick);
+        clock.removeCallbacks(rotateOffer);
         super.onStop();
     }
 }

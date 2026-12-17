@@ -11,6 +11,18 @@ use aries_policy::Decision;
 impl Agent {
     pub(super) fn observed(&mut self, obs: Observation, requested_image: bool) -> Effect {
         let previous = std::mem::replace(&mut self.observation, obs);
+        // A lookup never follows a redirect or sends a different app to the model.
+        // The first launch can briefly show the previous activity.
+        if self.config.inspect_app.is_some()
+            && (self.observation.host || self.observation.package != self.config.launch)
+        {
+            self.planner.invalidate();
+            return if let Some(millis) = self.recovery.frame_delay() {
+                Effect::Wait { millis }
+            } else {
+                done(Terminal::Stop, "没有进入指定应用，未读取其他页面")
+            };
+        }
         let cells = self.observation.alarm_cells.take();
         self.observation.alarm = None;
         if self.config.verify_alarm_list
@@ -29,7 +41,17 @@ impl Agent {
             ));
         }
         let o = &self.observation;
-        if previous.key != o.key {
+        // Even if a provider of observations reuses a key, an element ID
+        // may never cross a window, package, display geometry or input mask.
+        if previous.key != o.key
+            || !previous.same_window(o)
+            || previous.protected != o.protected
+            || previous.host != o.host
+            || previous.has_image != o.has_image
+            // The action signature deliberately ignores passive clocks. Their
+            // new text still has to be read before it is eligible for quotation.
+            || previous.targets != o.targets
+        {
             self.planner.invalidate();
         }
         if let Workflow::VerifyAlarm {
@@ -121,13 +143,21 @@ impl Agent {
         }
         if !o.host && !o.package.is_empty() {
             self.access.visited.insert(o.package.clone());
-            // A virtual display needs a frame for input binding. Send it to
-            // the model only when an explicit image tool requested it.
+            // A host-bound accessibility window can answer reads on its own.
+            // Opaque displays still need visual binding. No input can be sent
+            // from a tree-only virtual pass without a fresh device-side check.
             let image_tool = matches!(&self.flow, Workflow::Read(reads) if reads.iter().any(|r|matches!(r,Read::Image(p) if p == &o.package)));
-            if !o.has_image && (self.config.isolated || image_tool) && !requested_image {
+            let needs_binding = self.config.isolated
+                && (o.window_key.is_empty()
+                    || !matches!(self.flow, Workflow::Read(_) | Workflow::Idle));
+            // Ordinary tasks may next need an exact pixel comparison, even
+            // for a target without a clickable node. Preserve that local
+            // preflight, but do not discard readable text on a lost frame.
+            let prefer_binding = self.config.isolated && self.config.inspect_app.is_none();
+            if !o.has_image && !requested_image && (needs_binding || prefer_binding || image_tool) {
                 return self.observe(true);
             }
-            if !o.has_image && self.config.isolated {
+            if !o.has_image && needs_binding {
                 return self.retry_frame("无法获取后台画面，请检查目标应用是否可见并允许截图");
             }
         }
@@ -162,20 +192,32 @@ impl Agent {
             // Being in the requested package confirms routing, not progress.
             // Reopening an unchanged window must never replenish the retry budget.
             if before == self.observation.progress_key() {
+                let launch = action.name == "launch";
                 self.evidence.blocked.push((before, action));
-                self.evidence.uncertain = true;
+                // An unchanged target after launch proves location, not a write.
+                // It never resolves uncertainty about an earlier input.
+                self.evidence.uncertain |= !launch;
                 self.planner.record(Receipt::error(
                     "unchanged",
-                    "已派发操作，画面未变化。请读取当前状态，禁止重复提交",
+                    if launch {
+                        "已在指定应用内，界面未变化。请直接读取并汇报可见内容，不要重复启动"
+                    } else {
+                        "已派发操作，画面未变化。请读取当前状态，禁止重复提交"
+                    },
                 ));
             } else {
-                self.evidence.uncertain = false;
+                if action.name != "launch" {
+                    self.evidence.uncertain = false;
+                }
                 self.planner.progress();
                 self.planner.record(Receipt::ok(
                     "dispatched",
                     "操作已派发，请读取新界面并核对结果",
                 ));
             }
+        }
+        if self.config.inspect_app.is_some() {
+            return self.request(0);
         }
         if let Some(next) = self.clock_task() {
             return next;

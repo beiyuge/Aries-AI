@@ -96,7 +96,8 @@ internal fun String.preview(limit: Int): String =
     if (length <= limit) this else take(if (this[limit - 1].isHighSurrogate()) limit - 1 else limit)
 
 internal fun TaskSnapshot.chatLog(): List<String> =
-    (log.lines() + message).map(String::trim).filter(String::isNotEmpty).takeLast(80).map { it.preview(1024) }
+    // Selected page excerpts go to the live parent only, never the stored execution log.
+    (if (status == TaskStatus.OBSERVED) log.lines() else log.lines() + message).map(String::trim).filter(String::isNotEmpty).takeLast(80).map { it.preview(1024) }
 
 internal fun ConversationRecord.replace(index: Int, message: StoredMessageRecord): ConversationRecord =
     copy(messages = messages.toMutableList().apply { set(index, message) })
@@ -124,6 +125,6 @@ internal fun ChatReply.messages(author: String, duration: Long, fallback: String
     }
     handoff?.let { request ->
         add(StoredMessageRecord(author, request.instruction, false, automationBackground = request.background,
-            card = StoredTaskCard(request.instruction), structured = true))
+            card = StoredTaskCard(request.instruction, inspectApp = request.inspectApp), structured = true))
     }
 }

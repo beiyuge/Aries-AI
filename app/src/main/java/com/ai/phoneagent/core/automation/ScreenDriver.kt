@@ -141,11 +141,13 @@ internal class AndroidScreenDriver(
         if (!current() || target != readTarget(latestRoot) || size() != (width to height)) return unavailable()
         // Hiding the overlay and ticking clocks also produce window events. If a frame
         // was captured, check the actual content again before releasing it to the model.
-        if (screenshot != null) {
-            val latest = readSnapshot(latestRoot, width, height)
-            if (snapshot?.actionIdentity != latest?.actionIdentity || latest?.protectedContent == true) return unavailable()
+        val latest = if (screenshot != null) readSnapshot(latestRoot, width, height) else snapshot
+        // A rotating offer can change during capture. Drop the mismatched
+        // pixels, but keep the fresh tree for policy and read-only tools.
+        val verifiedImage = screenshot?.takeIf {
+            snapshot?.actionIdentity == latest?.actionIdentity && latest?.protectedContent != true
         }
-        return ScreenObservation(revision, snapshot, screenshot, width, height, target).also {
+        return ScreenObservation(revision, latest, verifiedImage, width, height, target).also {
             cached = it
             log("[耗时] 屏幕采集 ${SystemClock.elapsedRealtime() - startedAt}ms，图片编码 ${it.image?.base64Png?.length ?: 0} 字符")
         }

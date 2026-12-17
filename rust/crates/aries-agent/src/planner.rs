@@ -1,13 +1,13 @@
 //! Tool orchestration. The model only chooses a capability and arguments.
 //! Reads, local procedures and policy prompts all return to the same call.
 use super::guard::{Operation, validate};
+use super::reading::Reading;
 use super::tools::Read;
 use super::{Agent, Effect, Intent, Pending, Prompt, Terminal, Workflow, clock, done, failed};
 use aries_core::gesture::{Scroll, Swipe};
 use aries_core::{Action, Level};
 use aries_model::{Conversation, Receipt, Scope};
 use serde_json::Value;
-use std::collections::HashSet;
 
 #[derive(Default)]
 pub(super) struct Planner {
@@ -18,8 +18,7 @@ pub(super) struct Planner {
     pub invalid_turns: u32,
     status: String,
     image: bool,
-    frame: String,
-    ids: HashSet<u32>,
+    read: Reading,
     last_error: Option<&'static str>,
     failures: u8,
     calls_without_progress: u8,
@@ -28,6 +27,9 @@ pub(super) struct Planner {
 impl Planner {
     pub fn notice(&self) -> Option<&'static str> {
         // Only resource identifiers, never an arbitrary receipt or model text.
+        if self.read.report.is_some() && self.last_error.is_none() {
+            return Some("report");
+        }
         Some(match self.last_error? {
             "unknown_tool" => "tool_unknown",
             "display_locked" => "tool_display_locked",
@@ -65,29 +67,15 @@ impl Planner {
         self.invalid_turns = 0;
         self.failures = 0;
         self.calls_without_progress = 0;
+        self.read.progress();
     }
     pub fn invalidate(&mut self) {
-        self.frame.clear();
-        self.ids.clear();
+        self.read.invalidate();
         self.image = false;
     }
-    pub fn seen(&mut self, key: &str, result: &Receipt) {
-        if !result.ok || result.code == "metadata" {
-            return;
-        }
-        if self.frame != key {
-            self.invalidate();
-        }
-        self.frame = key.into();
-        for field in ["elements", "matches"] {
-            if let Some(values) = result.data[field].as_array() {
-                self.ids.extend(
-                    values
-                        .iter()
-                        .filter_map(|item| item["id"].as_u64().map(|n| n as u32)),
-                );
-            }
-        }
+
+    fn scope(&self, o: &aries_core::Observation, inspect: bool) -> Scope {
+        Scope::for_task(o, inspect, self.read.report.as_ref())
     }
 }
 
@@ -120,17 +108,32 @@ impl Agent {
             }) {
                 p.failures = 0;
             }
-            if p.failures >= 4 || p.calls_without_progress >= 16 {
+            if p.failures >= 4 {
                 return done(
                     Terminal::Stop,
-                    format!("{}。尚无新进展，已停止继续调用工具", p.status),
+                    format!("{}。连续多次未能完成请求，已停止", p.status),
                 );
+            }
+            if p.calls_without_progress >= 16 && p.read.report.is_none() {
+                let message = if c.inspect_app.is_some() && !p.read.content {
+                    "没有读到可用于回答的页面内容，已停止重复读取"
+                } else {
+                    "多次尝试仍未取得新的有效结果，未确认任务完成"
+                };
+                return done(Terminal::Stop, message);
             }
             p.conversation.complete_turn(results, c.max_history_turns);
         }
         Effect::Request {
-            messages: p.conversation.messages(c, &self.observation, &p.status),
-            tools: Scope::for_screen(&self.observation).schemas(),
+            messages: p.conversation.turn_messages(
+                c,
+                &self.observation,
+                &p.status,
+                p.read.report.as_ref(),
+            ),
+            tools: p
+                .scope(&self.observation, c.inspect_app.is_some())
+                .schemas(),
             image: p.image && self.observation.has_image,
             delay_ms,
         }
@@ -159,10 +162,19 @@ impl Agent {
         let p = &mut self.planner;
         p.invalid_turns += 1;
         p.last_error = Some("retry_tools");
-        p.status = format!(
-            "{reason}。本轮未执行任何工具。请从 available_tools 重新选择，只读可合并，操作一次一个，先读取再操作。"
-        );
+        let guide = if p.read.report.is_some() {
+            "本次已结束读取，仅选择 available_tools 中的一个工具做最后汇报"
+        } else {
+            "请从 available_tools 重新选择，只读可合并，操作一次一个，先读取再操作"
+        };
+        p.status = format!("{reason}。本轮未执行任何工具。{guide}。");
         p.conversation.retry(&p.status);
+        if p.read.report.is_some() && p.invalid_turns > 1 {
+            return done(
+                Terminal::Stop,
+                "已读取可见内容，但模型没有提供有效的汇报，未继续操作",
+            );
+        }
         if p.invalid_turns > self.config.max_model_retries.clamp(1, 3) {
             return self
                 .manual("模型多次未选出有效工具，未执行本轮请求。请检查当前页面，接管后可继续。");
@@ -172,17 +184,21 @@ impl Agent {
 
     pub(super) fn choose_tool(&mut self, message: &Value) -> Effect {
         self.planner.retries = 0;
+        let scope = self
+            .planner
+            .scope(&self.observation, self.config.inspect_app.is_some());
         let calls = match self.planner.conversation.begin_turn(message) {
             Ok(calls) => calls,
             Err(reason) => return self.retry_tools(reason),
         };
-        let scope = Scope::for_screen(&self.observation);
         let mut reads = Vec::new();
         let mut action = None;
         // A standalone gesture or clock procedure cannot use the general
         // action-failure path. A schema error precedes any physical input,
         // so it is safe to ask for another proposal in those scopes too.
-        let bounded = self.config.verify_alarm_list || !matches!(self.intent, Intent::General);
+        let bounded = matches!(scope, Scope::Report | Scope::Inspect | Scope::Describe)
+            || self.config.verify_alarm_list
+            || !matches!(self.intent, Intent::General);
         // Validate the whole proposal before asking, observing, writing a
         // note, finishing or dispatching anything. Unknown tools fail closed.
         for call in calls {
@@ -214,6 +230,9 @@ impl Agent {
             self.flow = Workflow::Read(reads);
             return self.observe(image);
         };
+        if a.name != "wait" {
+            self.planner.read.end_streak();
+        }
         match a.name.as_str() {
             "note" => {
                 self.planner.conversation.note(a.message());
@@ -238,16 +257,16 @@ impl Agent {
                     app: a.field("app").trim().into(),
                 };
             }
-            "finish" => return self.finish(&a),
+            "finish" | "report_visible" => return self.finish(&a),
             _ => {}
         }
         let o = &self.observation;
-        let read = self.planner.frame == o.key && !o.key.is_empty();
+        let read = self.planner.read.frame == o.key && !o.key.is_empty();
         if let Some(id) = a.fields.get("id")
             && !(read
                 && id
                     .parse::<u32>()
-                    .is_ok_and(|id| self.planner.ids.contains(&id)))
+                    .is_ok_and(|id| self.planner.read.ids.contains(&id)))
         {
             return self.reject(
                 "read_required",
@@ -322,10 +341,31 @@ impl Agent {
         if results.iter().all(|r| !r.ok) {
             self.planner.invalidate();
         }
-        for result in &results {
-            self.planner.seen(&self.observation.key, result);
+        let p = &mut self.planner;
+        if p.read.record(&self.observation, &results) {
+            p.calls_without_progress = 0;
         }
-        self.planner.record_turn(results);
+        let guidance = if !self.evidence.uncertain
+            && !self.evidence.unverified_scroll
+            && matches!(self.intent, Intent::General)
+            && !self.config.verify_alarm_list
+        {
+            p.read.focus(
+                &self.observation,
+                &results,
+                self.config.inspect_app.is_some(),
+                p.calls_without_progress >= 16,
+            )
+        } else {
+            None
+        };
+        p.record_turn(results);
+        if let Some(reason) = guidance {
+            p.status = reason.into();
+            if let Some(report) = &p.read.report {
+                p.image = matches!(report, aries_model::Report::Image);
+            }
+        }
         self.request(0)
     }
 
@@ -340,8 +380,21 @@ impl Agent {
         if self.evidence.unverified_scroll || !matches!(self.intent, Intent::General) {
             return self.reject("not_verified", "滚动目标尚未核实，未标记完成");
         }
-        if self.evidence.uncertain || self.planner.frame != o.key || o.key.is_empty() {
+        if self.evidence.uncertain
+            || !self.planner.read.content
+            || self.planner.read.frame != o.key
+            || o.key.is_empty()
+        {
             return self.reject("not_verified", "尚未取得完成证据，请读取最新界面并核实结果");
+        }
+        if a.name == "report_visible" {
+            return match self.planner.read.quote(o, a.field("ids")) {
+                Some(excerpts) => done(Terminal::Observed, excerpts),
+                None => self.reject(
+                    "not_verified",
+                    "请只引用本次已读取的可见文字 ID，不包含输入框、密钥或其他隐私",
+                ),
+            };
         }
         done(Terminal::ModelReportedComplete, a.message())
     }

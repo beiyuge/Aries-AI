@@ -75,6 +75,29 @@ fn sensitive(s: &str) -> bool {
         .any(|k| s.to_ascii_lowercase().contains(k))
 }
 
+/// Optional device-sourced excerpts have a smaller disclosure scope than the
+/// current frame. Never include credentials, secret markers or payment text.
+pub fn reportable(label: &str) -> bool {
+    let lower = label.to_ascii_lowercase();
+    !sensitive(label)
+        && ![
+            "bearer ",
+            "sk-",
+            "data:image/",
+            "api_key",
+            "api key",
+            "token=",
+            "密钥",
+            "[[",
+            "]]",
+        ]
+        .iter()
+        .any(|marker| lower.contains(marker))
+        && !label
+            .split(|ch: char| !ch.is_ascii_digit())
+            .any(|part| part.len() >= 6)
+}
+
 /// The legacy preference can only opt ordinary, read-only goals into a home countdown.
 /// It never supplies the answer to an in-run prompt.
 pub fn can_use_countdown(goal: &str) -> bool {

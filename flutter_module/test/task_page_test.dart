@@ -250,6 +250,20 @@ void main() {
     expect(find.text('开始新任务'), findsOneWidget);
     expect(host.events, isEmpty);
   });
+  testWidgets('screen excerpts show a reading, never a verified operation', (
+    tester,
+  ) async {
+    final host = FakeHost(frame('OBSERVED', message: '本次画面可见\n· 美食\n· 城南面包店'));
+    await tester.pumpWidget(AriesTasks(host: host));
+    await tester.pumpAndSettle();
+    expect(find.text('已读取页面文字'), findsOneWidget);
+    expect(find.text(host.current.message), findsOneWidget);
+    expect(find.text('任务已完成'), findsNothing);
+    expect(find.text('模型报告已完成'), findsNothing);
+    expect(find.byIcon(Icons.check_circle_outline), findsNothing);
+    expect(find.text('开始新任务'), findsOneWidget);
+    expect(host.events, isEmpty);
+  });
   testWidgets(
     'model completion is unverified, logs are collapsed and next is explicit',
     (tester) async {

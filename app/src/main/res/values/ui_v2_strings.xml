@@ -4,6 +4,8 @@
 <string name="ui_v2_home">主页</string>
 <string name="ui_v2_paused">已暂停</string>
 <string name="ui_v2_success">任务已完成</string>
+<string name="automation_inspect_app">仅查看 %1$s 当前页面，不点击或输入</string>
+<string name="automation_observed">已读取页面文字</string>
 <string name="ui_v2_model_reported_completion">模型报告已完成 · 待核验</string>
 <string name="ui_v2_failed">任务未完成</string>
 <string name="ui_v2_cancelled">任务已取消</string>

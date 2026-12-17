@@ -10,6 +10,7 @@ data class StoredTaskCard(
     val rejected: Boolean = false,
     val outcome: String? = null,
     val logs: List<String> = emptyList(),
+    val inspectApp: String? = null,
 )
 
 @Serializable
