@@ -4,7 +4,7 @@
 
 ## 从指令到任务
 
-1. `AutomationViewModel` 接收本次目标、可选的 `background` 参数和确认档位。`ExecutionPlan.resolve` 检查单次系统闹钟入口和设备能力。
+1. `AutomationViewModel` 接收本次目标、可选的 `background` 参数和确认档位。`ExecutionPlan.resolve` 向 Rust 的 `entry.rs` 请求入口方案，按需检查设备能力。系统时钟和保存后核验列表的专用流程无需设备规划模型。
 2. `AutomationRuntime.reserve` 取得唯一的任务占用权。同时提交的第二条任务会收到忙碌提示。模型、配置和档位在启动时固定。
 3. 一次 `NativeAgent.run` 调用持有一个 Rust 会话。普通任务缺少 `background` 时先调用 `select_display`，随后只绑定这一块屏幕。`AndroidTaskHost` 为每次请求返回一个事件，接受暂停、答复和取消。
 4. 结果保存后销毁悬浮窗、关闭命令队列、释放设备。系统时钟的本地请求使用同一项任务占用权，通过 `AlarmPrompt` 收取一次时间答复。
@@ -15,7 +15,7 @@
 |---|---|
 | `runId`、`goal`、`startedAt` | 标识本次任务、用户目标和启动时间。重试会得到新 ID。 |
 | `level`、`isolated` | 本次任务的确认档位、是否已选择虚拟屏。选屏前 `Turn.background` 为空，界面尚未启用虚拟屏预览。 |
-| `status`、`steps` | 当前阶段、执行步数。等待缺失画面和重新定位失效按钮不会增加步数。 |
+| `status`、`steps`、`maxSteps` | 当前阶段、执行步数与引擎报告的上限。悬浮窗只在已知上限时显示分母。等待缺失画面和重新定位失效按钮不会增加步数。 |
 | `sequence` | 每次状态机返回结果时递增。即使步数相同，两次画面也可能对应不同指令。 |
 | `promptId` | 等待答复时标记具体问题。零表示当前没有可回答的问题。 |
 | `message`、`log` | 当前提示或结论、进度摘要。进度日志不收录模型原文、界面树或用户答复。 |
@@ -40,12 +40,12 @@ Flutter 通过 `flutter_module/pigeons/task_api.dart` 定义的接口同步快�
 - `SUCCEEDED` 表示引擎已确认成功。`MODEL_REPORTED_COMPLETE` 表示模型发出 `finish`，界面单独标明结果来自模型。
 - `OBSERVED` 表示设备按 `report_visible` 提供的编号返回本次画面的文字摘录，回执的 `verified` 为 `false`。摘录不写入执行日志，主助手在对话里引用的内容会随普通回复保存。
 - `SUBMITTED` 表示请求已交给 Android 时钟。系统没有提供保存回执，请在时钟应用核实。
-- `CANCELLED`、`STOP`、`FAILED` 分别表示用户取消、停止和失败。只有 `TIMEOUT` 显示已超时。`INTERRUPTED` 表示进程退出前没有保存最终结果。
+- `CANCELLED`、`STOP`、`FAILED` 分别表示用户取消、停止和失败。只有 `TIMEOUT` 显示已超时。`INTERRUPTED` 表示未执行或未能保存有效终态，例如同批后续任务被跳过、进程退出或恢复时无法识别旧状态。
 
-`AutomationResultsRepository` 保存进度和结果。重新打开应用时，未结束的记录只用于显示中断状态。应用不会从持久化记录恢复待点击按钮、用户授权或待提交文字。
+`AutomationResultsRepository` 保存进度和结果。已有明确状态时按状态判断是否成功，旧记录中 `SUBMITTED` 旁的成功标记不会覆盖它。重新打开应用时，未结束的记录只用于显示中断状态。应用不会从持久化记录恢复待点击按钮、用户授权或待提交文字。
 
 ## 调整配置
 
-用户可以在「设置 → 自动化偏好 → 操作确认方式」选择谨慎、均衡、便捷或完全。修改在下一次任务生效。运行时配置由 `core/config/AgentConfiguration.kt` 和 `automation/NativeAgent.kt` 传给 `rust/crates/aries-core`。默认最多 100 步，模型请求最多重试 3 次，网络重试共用同一轮时限。思考强度随任务固定。读取工具不消耗设备步数，调用 ID 和最近的配对历史仅在任务内有效。设备暂时没有画面时使用 `aries-agent/src/recovery.rs` 中的等待序列。
+用户可以在「设置 → 自动化偏好 → 操作确认方式」选择谨慎、均衡、便捷或完全。修改在下一次任务生效。默认预算由 `aries-core::Config` 定义。默认最多 100 步，模型请求最多重试 3 次，网络重试共用同一轮时限。设备模型历史默认最多保留 6 轮，上下文预算为 20 000 个 token。Android 的 `AgentConfiguration.kt` 保留设备输入与等待配置。思考强度随任务固定。读取工具不消耗设备步数，调用 ID 和最近的配对历史仅在任务内有效。设备暂时没有画面时使用 `aries-agent/src/recovery.rs` 中的等待序列。
 
 参见[自动化 Agent 主循环](./自动化%20Agent%20主循环.md)了解日常用法和各阶段的恢复条件。

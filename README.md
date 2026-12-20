@@ -162,7 +162,7 @@ bash gradlew assembleDebug
 
 ### 首页与会话
 
-- 直接在同一输入框提问或委托操作。主助手可以同时请求读取和自动化，手机任务按顺序执行。正文里的代码、示例和历史标记都不能启动设备操作。
+- 直接在同一输入框提问或委托操作。主助手可以同时请求读取和自动化，手机任务按顺序执行。指定应用的查看任务返回摘录后，同一批只允许接着查看其他指定应用，后续通用操作会标记为未执行。正文里的代码、示例和历史标记都不能启动设备操作。
 - 只想看看某个应用的首页推荐时，可以说「打开美团看看首页有哪些吃的」。任务卡标明只查看时，子 Agent 只能打开指定应用并读取内容。「已读取页面文字」显示设备摘录，「模型报告已完成」表示模型自行总结。
 - 主助手可以查时间。在「设置 → 自动化偏好 → 主对话工具」管理网页获取、提供商搜索和 Shizuku 系统查询。只有完全档且已连接并获授权时才能查询显示参数、电池或 Android 版本。
 - 点「思考」在原工具栏内选择 `minimal`、`low`、`medium`、`high`、`xhigh`、`max`、`ultra`。新值应用于下一次在线对话和自动化请求。部分服务会合并相邻档位或只支持开关。本地模型不显示强度选择。
@@ -183,10 +183,14 @@ GitHub 首页按默认分支统计语言。核对预览分支时，可以用 [Gi
 | `0d69b11` 任务直达和设置页整合 | 51.44% | 13.06% | 14.08% |
 | `28de715` 闹钟编辑器焦点恢复 | 51.57% | 13.03% | 14.03% |
 | `61095df` 统一对话入口、子助手与多工具调用 | 49.42% | 14.96% | 14.95% |
+| `1bc1851` 动态推荐页摘录与任务恢复 | 48.81% | 16.23% | 14.71% |
+| `db4ddfe` 入口决策、连续查看与 Flutter 任务卡 | 48.59% | 16.65% | 14.72% |
 
 从 `19aae13` 到 `61095df`，[MainActivity.kt](./app/src/main/java/com/ai/phoneagent/MainActivity.kt) 从 4,339 行减到 91 行。排除 Pigeon 生成接口后，Android 主源码中的 Kotlin 净减 19,753 行。Flutter 接管对话、设置、任务和引导页面，Rust 负责工具调用、对话协议、提供商编辑规则和目录解析。Android 继续管理系统授权、原生顶栏、设备输入、文件、密钥和悬浮窗。
 
 单独比较 `28de715` 和 `61095df` 的三端主源码，Kotlin 净减 39,653 字节，Dart 增加 27,244 字节，Rust 增加 66,756 字节。在这三部分中，Kotlin 占 62.48%，Dart 占 17.58%，Rust 占 19.94%。下方脚本可以复核这组数据。
+
+从 `1bc1851` 到 `db4ddfe`，排除生成接口后 Android 主源码净减 130 行（5,362 字节）。三端主源码按字节计算，Kotlin 占 60.53%，Dart 占 17.24%，Rust 占 22.23%。包含测试和生成接口的全部 Kotlin 文件增加了 10,037 字节。可以按[实际调用链](./Aries-site/docs/TECHNICAL_OVERVIEW.md)检查各端的职责与验证范围。
 
 ```bash
 github-linguist . --rev 34079eb
@@ -198,13 +202,14 @@ github-linguist . --rev HEAD
 ```bash
 python3 scripts/migration_stats.py 988748b HEAD
 python3 scripts/migration_stats.py 28de715 61095df
+python3 scripts/migration_stats.py 1bc1851 db4ddfe
 ```
 
 可将 `988748b` 换成任一基准提交。前三行按 Android 主源码、Flutter 的 `lib/` 和 Rust 各 crate 的 `src/` 统计字节数，排除 Pigeon 生成的接口。Rust 内联测试随源码统计。后三行列出包含测试与生成文件的全仓库扩展名总量。GitHub Linguist 另有分类规则。移植逻辑和清理废弃实现都会改变代码量，功能覆盖请结合测试结果判断。
 
 ### 开发集成
 
-`ExecutionPlan` 检查系统闹钟入口和设备权限。界面任务由 [Rust 主循环](./rust/crates/aries-agent/src/runtime.rs) 选屏、请求观察和模型决策、校验动作、处理确认与回执，并决定下一步。`AndroidTaskHost` 每次执行一项请求，Flutter 任务页与原生悬浮窗共用同一条确认记录。
+[Rust 入口](./rust/crates/aries-agent/src/entry.rs) 选择闹钟或界面流程，Android 的 `ExecutionPlan` 绑定日期并检查设备权限。界面任务由 [Rust 主循环](./rust/crates/aries-agent/src/runtime.rs) 选屏、请求观察和模型决策、校验动作、处理确认与回执，并决定下一步。`AndroidTaskHost` 每次执行一项请求，Flutter 任务页与原生悬浮窗共用同一条确认记录。
 
 - [Agent 主循环](./Aries-site/docs/自动化引擎/自动化%20Agent%20主循环.md)：任务调度、模型请求与动作执行。
 - [Agent 数据模型与状态](./Aries-site/docs/自动化引擎/Agent%20数据模型与状态.md)：执行步数、截图、重试和流式响应配置。

@@ -15,6 +15,28 @@
 - Android 保留原有顶部导航，负责密钥加密、网络传输、系统时钟、权限、无障碍、隔离屏和悬浮窗。模型列表的解析与提供商编辑规则位于 `aries-model`。
 - 在有完整历史的仓库中运行 `python3 scripts/migration_stats.py 988748b HEAD` 可比较两次提交中的源文件大小。GitHub 首页的语言栏按默认分支统计。
 
+### 从任务入口检查核心
+
+判断一段代码的作用，可以跟随一次「打开一个应用，读出首屏推荐」请求，依次检查谁选工具、谁能触碰设备、谁能声称成功。以下路径以预览分支的生产入口为准。Kotlin 文件位于 `app/src/main/java/com/ai/phoneagent/`，Rust 包位于 `rust/crates/`，Flutter 页面位于 `flutter_module/lib/`。
+
+| 阶段 | 正在执行的代码 | 负责的决策或副作用 |
+| --- | --- | --- |
+| 发送请求 | `home/HomeRouter.submit` → `viewmodel/ChatViewModel.generate` → `home/ChatClient` | Android 管理会话、附件、密钥与网络。本地聊天模型返回文字。配置在线服务时，主助手从本轮工具中选择。无附件且离线时，能精确识别的单次系统闹钟或保存后核验列表的任务有本地入口。 |
+| 解析主助手回复 | `home/ChatStream` → `net/AutoGlmClient` → `aries-model` 的 `stream.rs`、`main_turn.rs`、`main_tools.rs` | Rust 组装流式分片，检查重复 ID、参数和当轮工具。每组至多 8 项，纯读取最多 4 轮。工具可用时，遇到完整但无效的工具请求可纠正一次，该组没有副作用。普通文字可以直接结束。 |
+| 读取与委托 | `ConversationTools.kt`、`aries-model/src/delegation.rs` | 时间来自设备。启用网页工具后只读取公共 HTTPS 页面，搜索还须匹配提供商和模型。Shizuku 查询要求完全档、独立开关和有效授权，仅执行固定查询。设备委托逐个生成任务卡。网页内容不能触发自动执行。 |
+| 选择入口 | `aries-agent/src/entry.rs` → `core/automation/ExecutionPlan.kt` → `viewmodel/AutomationViewModel.kt` | Rust 选择系统时钟、界面、核验列表或拒绝错误日期，决定启动方式。Android 核对本地日期、时钟应用、权限和设备占用。指定查看应用时禁用时钟快捷方式，显式后台请求不会启动前台时钟编辑器。 |
+| 运行与操作 | `automation/AutomationRuntime` → `AndroidTaskHost` → `NativeAgent.run` → `aries-agent/src/runtime.rs`、`lib.rs` | Android 持有设备、命令队列和系统资源。Rust 会话处理模型轮次、限时、重试与状态转移。`planner.rs` 对多项读取、操作和混合调用分别处理。`device.rs` 协调策略、授权与派发。Android 在实际输入前复核窗口和目标。 |
+| 提取证据 | `frame.rs`、`procedures.rs`、`aries-model/src/completion.rs` | 观察、设备回执和模型回答有不同来源。指定应用的查看任务只能报告当前目标画面中的有效条目。读取返回 `OBSERVED`。交给系统时钟返回 `SUBMITTED`。模型自报完成单列，只有 `SUCCEEDED` 才设置 `verified=true`。 |
+| 返回原会话 | `AutomationRuntime.completions` → `ChatViewModel.receive` → `ConversationBook.receipt`、`Batch::next`、`Receipt::messages` | 运行标识和目标匹配后才能写回原卡。Rust 校验实际完成的任务是否按原调用顺序排列，并把每个结果配回原 ID。Android 复查提供商，再请求一次禁用工具的总结。进程恢复只还原显示内容。 |
+| 显示 | `home/MessageWindow.kt`、`home/HomeTranscript.kt` → `features/conversation/task_card.dart` | 历史正文、指令和查看范围可分页缓存。Android 推送变化的状态和允许的动作，Flutter 展示结果、倒计时与交互。卡片倒计时归零不能单独授权设备。 |
+
+#### 需要持续检查的边界
+
+- **连续查看与操作。** 主助手可一次委托两个指定应用的查看。首项返回摘录后，下一项也必须限定查看范围。同批随后要求点击、下单或其他通用操作时，返回未执行的回执。子 Agent 一轮混用读取和操作时，先纠正调用，避免只执行半组。见 `aries-model/src/delegation.rs` 的测试、`ChatViewModelTest` 和 `aries-agent/tests/`。
+- **结果可靠性。** 进度允许只显示最新帧，终态另行传递。前一项刚结束、下一项立即占用设备时，原卡仍须收到自己的结果。离线启动通知也保留本次运行的快照。见 `AutomationRuntimeTest`、`HomeRouterTest`、`AutomationResultIdentityTest`。
+- **接口差异。** 主助手走流式协议，设备规划通常走普通响应。两者共用单候选和助手身份检查。拒答、互相矛盾的结束原因或多个候选都不能驱动设备。见 `AutomationTransportTest`、`ChatStreamTest` 和 `aries-model/src/completion.rs`。
+- **仍在 Android 的职责。** 主对话的协程编排、父子任务绑定、归档和部分界面状态仍在 Kotlin。后续迁移可先分离会话的纯状态转换。无障碍节点、输入注入、虚拟屏、密钥、系统时钟、悬浮窗和语音设备仍需要平台实现。模拟器和固定回复能验证调用顺序，真实应用的节点质量、厂商系统的隔离屏支持及模型选工具的准确率仍需分别实测。
+
 ### 阅读入口
 
 1. [项目概览 / 简介与核心特性](./项目概览/简介与核心特性.md)
