@@ -112,7 +112,7 @@ object AutoGlmClient {
         try {
             val url = endpoint(baseUrl)
             val profile = CompletionProfile(url.host, model, effort, stream = true,
-                4096, temperature, 0.85f, 0.2f, delegate = step.allowTools, web = web, shizuku = shizuku)
+                temperature = temperature, delegate = step.allowTools, web = web, shizuku = shizuku)
             val history = AppJson.encodeToJsonElement(messages).jsonArray
             val transcript = if (receipt == null) history else JsonArray(history + receipt)
             var result: StreamEnd? = null

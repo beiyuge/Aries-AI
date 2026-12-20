@@ -26,6 +26,8 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -42,7 +44,7 @@ class AutomationPreferencesDeviceTest {
         val before = runtime.restoredTask()
         val id = UUID.randomUUID().toString()
         val current = TaskSnapshot(id, "保留当前任务", System.currentTimeMillis())
-        assertTrue(runtime.reserve(current))
+        assertNotNull(runtime.reserve(current))
         try {
             ActivityScenario.launch(FragmentActivity::class.java).use { scenario ->
                 lateinit var vm: AutomationViewModel
@@ -135,8 +137,8 @@ class AutomationPreferencesDeviceTest {
                 assertEquals(legacy, unrelated())
 
                 val initial = TaskSnapshot(testRun, "测试任务", System.currentTimeMillis())
-                assertFalse(runtime.reserve(initial, expected = baseline))
-                assertTrue(runtime.reserve(initial))
+                assertNull(runtime.reserve(initial, expected = baseline))
+                assertNotNull(runtime.reserve(initial))
                 assertFalse(send(frame, SettingsCommand.LEVEL, "CAUTIOUS"))
                 frame = displayed { it.automation?.editable == false }
                 assertFalse(send(frame, SettingsCommand.CONFIRM_FULL))

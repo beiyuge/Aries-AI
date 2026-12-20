@@ -91,7 +91,7 @@ impl Default for Config {
             max_model_retries: 3,
             retry_delay_ms: 700,
             max_history_turns: 6,
-            max_context_tokens: 25480,
+            max_context_tokens: 20_000,
         }
     }
 }
@@ -258,7 +258,7 @@ pub enum Prompt {
     Verify,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum Terminal {
     Submitted,

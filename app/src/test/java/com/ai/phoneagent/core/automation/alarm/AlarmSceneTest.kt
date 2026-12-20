@@ -20,7 +20,9 @@ class AlarmSceneTest {
 
     @Test fun exactInstructionAt1137IsBoundToTomorrowNotAnUnrelatedAlarmHandoff() {
         assertNull(AlarmRequest.parse(instruction, now.toLocalDate()))
+        assertTrue(ExecutionPlan.offlineAlarm(instruction))
         val plan = ExecutionPlan.resolve(instruction, now = now) { ready } as ExecutionPlan.Screen
+        assertFalse(plan.modelRequired)
         val alarm = checkNotNull(plan.editor)
         assertTrue(alarm.verifyList)
         assertEquals(LocalTime.of(10, 0), alarm.initialTime)

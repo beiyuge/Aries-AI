@@ -2,16 +2,24 @@ package com.ai.phoneagent.core
 
 import com.ai.phoneagent.core.automation.ScreenMode
 import com.ai.phoneagent.core.automation.ScreenPoint
+import com.ai.phoneagent.core.automation.TaskStatus
 import com.ai.phoneagent.core.config.AgentConfiguration
 import org.junit.Assert.*
 import org.junit.Test
 
 class CoreModuleTest {
-    @Test fun defaultLimitsMatchTheTaskContract() {
+    @Test fun storedOutcomesCannotBringBackALiveOrUnknownState() {
+        for (status in TaskStatus.entries) {
+            val expected = if (status.isTerminal) status else TaskStatus.INTERRUPTED
+            assertEquals(expected, TaskStatus.restoredOutcome(status.name))
+        }
+        assertEquals(TaskStatus.INTERRUPTED, TaskStatus.restoredOutcome("OLD_STATE"))
+        assertEquals(TaskStatus.INTERRUPTED, TaskStatus.restoredOutcome(""))
+    }
+
+    @Test fun androidDefersToTheEngineForDefaultBudgets() {
         val config = AgentConfiguration.DEFAULT
-        assertEquals(100, config.maxSteps)
-        assertEquals(3, config.maxModelRetries)
-        assertEquals(20000, config.maxContextTokens)
+        assertNull(config.idleTimeoutMs)
         assertFalse(config.isolated)
         assertTrue(config.copy(screenMode = ScreenMode.VIRTUAL).isolated)
     }

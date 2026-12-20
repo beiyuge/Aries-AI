@@ -145,47 +145,7 @@ internal class VirtualAsyncInputInjector {
         val ev = KeyEvent(now, now, action, keyCode, 0)
         ev.source = InputDevice.SOURCE_KEYBOARD
 
-
         injectInputEventAsync(access, displayId, ev)
-    }
-
-    /** 注入带修饰键的组合键（如 Ctrl+V） */
-    fun injectKeyComboAsync(displayId: Int, keyCode: Int, metaState: Int) {
-        val access = getIInputManager()
-
-        val now = SystemClock.uptimeMillis()
-        val downEv =
-                KeyEvent(
-                        now,
-                        now,
-                        KeyEvent.ACTION_DOWN,
-                        keyCode,
-                        0,
-                        metaState,
-                        -1,
-                        0,
-                        0,
-                        InputDevice.SOURCE_KEYBOARD
-                )
-
-        injectInputEventAsync(access, displayId, downEv)
-
-        val upTime = SystemClock.uptimeMillis()
-        val upEv =
-                KeyEvent(
-                        now,
-                        upTime,
-                        KeyEvent.ACTION_UP,
-                        keyCode,
-                        0,
-                        metaState,
-                        -1,
-                        0,
-                        0,
-                        InputDevice.SOURCE_KEYBOARD
-                )
-
-        injectInputEventAsync(access, displayId, upEv)
     }
 
     fun injectSingleTouchAsync(displayId: Int, downTime: Long, x: Float, y: Float, action: Int) {

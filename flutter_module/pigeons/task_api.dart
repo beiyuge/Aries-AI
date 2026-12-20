@@ -210,6 +210,9 @@ class TranscriptLine {
     required this.isUser,
     required this.files,
     required this.retryable,
+    this.instruction,
+    this.background,
+    this.inspectApp,
     this.thinking,
     this.thinkingMs,
   });
@@ -219,33 +222,39 @@ class TranscriptLine {
   bool isUser;
   List<String> files;
   bool retryable;
+  // Task metadata stays with the paged line. A null instruction reuses body.
+  String? instruction;
+  bool? background;
+  String? inspectApp;
   String? thinking;
   int? thinkingMs;
 }
 
 enum CardAction { confirm, cancel, retry, setup, authorize }
 
+/// Only mutable facts are republished when a task progresses. The device
+/// authorizes a single action and owns its timer. Flutter displays time left.
 class TranscriptCard {
   TranscriptCard({
     required this.index,
-    required this.command,
-    required this.status,
     required this.enabled,
     required this.details,
+    required this.rejected,
+    this.status,
+    this.blocker,
     this.summary,
     this.action,
-    this.background,
-    this.countdown,
+    this.countdownEndsAtMs,
   });
   int index;
-  String command;
-  String status;
   bool enabled;
   bool details;
+  bool rejected;
+  String? status;
+  String? blocker;
   String? summary;
   CardAction? action;
-  bool? background;
-  int? countdown;
+  int? countdownEndsAtMs;
 }
 
 class LiveReply {

@@ -11,7 +11,6 @@ crate-type = ["cdylib", "rlib"]
 aries-agent.workspace = true
 aries-core.workspace = true
 aries-model.workspace = true
-aries-policy.workspace = true
 jni = "0.21.1"
 serde.workspace = true
 serde_json.workspace = true

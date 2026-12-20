@@ -170,7 +170,7 @@ class AlarmPickerDeviceTest {
                 }
             }
             device.use {
-                withContext(Dispatchers.Main) { overlay.attach(service, initial, spec.config.maxSteps) { _, _, _ -> false } }
+                withContext(Dispatchers.Main) { overlay.attach(service, initial) { _, _, _ -> false } }
                 val result = try {
                     withTimeout(180_000) {
                         AndroidTaskHost(context.resources, spec, monitored, model, Channel(4)).run(initial) { frame ->

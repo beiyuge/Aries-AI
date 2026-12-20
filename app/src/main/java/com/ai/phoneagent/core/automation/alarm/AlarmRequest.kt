@@ -18,8 +18,11 @@ class AlarmRequest private constructor(
     val date: LocalDate?,
     internal val verifyList: Boolean = false,
 ) {
-    @Serializable private data class Clock(val hour: Int, val minute: Int)
-    @Serializable private data class Parsed(val day: Int?, val time: Clock?, val verifyList: Boolean)
+    @Serializable internal data class Clock(val hour: Int, val minute: Int)
+    @Serializable internal data class Parsed(val day: Int?, val time: Clock?, val verifyList: Boolean) {
+        fun bind(today: LocalDate) = AlarmRequest(time?.let { LocalTime.of(it.hour, it.minute) },
+            day?.let { today.plusDays(it.toLong()) }, verifyList)
+    }
 
     companion object {
         internal fun forEditor(goal: String, today: LocalDate = LocalDate.now()) =
@@ -31,12 +34,9 @@ class AlarmRequest private constructor(
         // Keep calendar arithmetic local to the device. The Rust grammar accepts
         // a complete creation request or returns no match; it never picks a date.
         private fun fromGoal(goal: String, today: LocalDate, editor: Boolean): AlarmRequest? {
-            if (goal.length > (if (editor) 128 else 96) || '闹' !in goal) return null
-            val normalized = Normalizer.normalize(goal, Normalizer.Form.NFKC)
-            val wire = NativeAgent.parseAlarm(normalized, editor) ?: return null
-            val parsed = Json.decodeFromString<Parsed>(wire)
-            val date = parsed.day?.let { today.plusDays(it.toLong()) }
-            return AlarmRequest(parsed.time?.let { LocalTime.of(it.hour, it.minute) }, date, parsed.verifyList)
+            if ('闹' !in goal) return null
+            val wire = NativeAgent.parseAlarm(Normalizer.normalize(goal, Normalizer.Form.NFKC), editor) ?: return null
+            return Json.decodeFromString<Parsed>(wire).bind(today)
         }
     }
 

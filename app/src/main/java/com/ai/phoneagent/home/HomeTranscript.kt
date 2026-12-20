@@ -13,12 +13,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import com.ai.phoneagent.R
 import com.ai.phoneagent.automation.ControlEvent
-import com.ai.phoneagent.automation.canUseCountdown
+import com.ai.phoneagent.automation.AutomationLevel
 import com.ai.phoneagent.core.automation.DeviceCapabilities
 import com.ai.phoneagent.core.automation.ExecutionPlan
 import com.ai.phoneagent.core.automation.TaskSnapshot
 import com.ai.phoneagent.core.automation.TaskStatus
-import com.ai.phoneagent.core.automation.alarm.AlarmRequest
 import com.ai.phoneagent.data.local.StoredMessageRecord
 import com.ai.phoneagent.navigation.Routes
 import com.ai.phoneagent.automation.CardAction
@@ -26,6 +25,8 @@ import com.ai.phoneagent.automation.HomeCommand
 import com.ai.phoneagent.automation.TranscriptCard
 import com.ai.phoneagent.automation.TranscriptFrame
 import kotlinx.coroutines.delay
+
+private const val COUNTDOWN_MS = 10_000L
 
 internal data class MessageStyle(val wrap: Boolean, val numbers: Boolean, val collapse: Boolean)
 
@@ -49,48 +50,47 @@ internal fun rememberTranscript(
     val options by runtime.options.collectAsState()
     val expanded by chat.expandThinking.collectAsState(initial = false)
     var stopping by remember(frame?.runId) { mutableStateOf(false) }
-    var seconds by remember(row.id) { mutableStateOf<Int?>(null) }
     val candidate = chat.countdownCandidate
+    // A progress frame or a countdown tick must not re-parse goals or re-probe
+    // Android permissions. Confirm and start both revalidate before dispatch.
+    val device = remember(visible, window, running) { lazy { DeviceCapabilities.read(context) } }
+    val plans = remember(visible, window, device, options?.level) {
+        val level = AutomationLevel.entries.find { it.name == options?.level } ?: AutomationLevel.BALANCED
+        if (!visible) emptyMap() else window.cardIndexes.mapNotNull { index ->
+            val msg = row.messages[index]
+            val card = msg.card ?: return@mapNotNull null
+            if (msg.runId != null || card.rejected || card.outcome != null) return@mapNotNull null
+            index to ExecutionPlan.resolve(card.instruction, msg.automationBackground,
+                inspectApp = card.inspectApp, level = level) { device.value }
+        }.toMap()
+    }
     val eligible = visible && !running && !chat.generating && options?.countdown == true
-    LaunchedEffect(candidate, eligible, row.id, options?.level) {
-        seconds = null
+    val start = plans[row.messages.lastIndex]?.start ?: ExecutionPlan.Start.MANUAL
+    val countdownEnd = remember(candidate, eligible, row.id, options, start) {
+        if (candidate != null && eligible && start == ExecutionPlan.Start.COUNTDOWN)
+            System.currentTimeMillis() + COUNTDOWN_MS else null
+    }
+    LaunchedEffect(candidate, eligible, row.id, options, start) {
         val message = candidate ?: return@LaunchedEffect
-        val goal = message.card?.instruction ?: return@LaunchedEffect
-        if (!eligible || row.messages.lastOrNull() !== message) return@LaunchedEffect
-        if (options?.level == "FULL" && ExecutionPlan.resolve(goal, message.automationBackground, inspectApp = message.card.inspectApp) {
-                DeviceCapabilities.read(context)
-            } !is ExecutionPlan.Unavailable) {
-            if (chat.countdownCandidate === message && router.page == 1 && !router.pickerVisible &&
-                runtime.options.value == options && !router.automation.busy) router.confirm(row.id, row.messages.lastIndex, message)
-            return@LaunchedEffect
-        }
-        if (!canUseCountdown(goal) ||
-            AlarmRequest.parse(goal) != null || ExecutionPlan.resolve(goal, message.automationBackground, inspectApp = message.card.inspectApp) {
-                DeviceCapabilities.read(context)
-            } !is ExecutionPlan.Screen) return@LaunchedEffect
-        try {
-            for (remaining in 10 downTo 1) {
-                seconds = remaining
-                delay(1_000)
-            }
-            if (chat.countdownCandidate === message && runtime.options.value?.countdown == true &&
-                router.page == 1 && !router.pickerVisible && !router.automation.busy) {
-                router.confirm(row.id, row.messages.lastIndex, message)
-            }
-        } finally {
-            seconds = null
+        if (!eligible || start == ExecutionPlan.Start.MANUAL || row.messages.lastOrNull() !== message) return@LaunchedEffect
+        // Only the display deadline crosses Pigeon. Elapsed time, not the
+        // device's adjustable wall clock or a Flutter callback, releases a run.
+        if (start == ExecutionPlan.Start.COUNTDOWN) delay(COUNTDOWN_MS)
+        if (chat.countdownCandidate === message && runtime.options.value == options &&
+            router.page == 1 && !router.pickerVisible && !router.automation.busy) {
+            router.confirm(row.id, row.messages.lastIndex, message)
         }
     }
 
-    val capabilities = remember(visible, row.messages, running) {
-        if (visible && window.cardIndexes.isNotEmpty()) DeviceCapabilities.read(context) else null
-    }
-    val cards = remember(window, frame, seconds, candidate, stopping, capabilities, running, chat.generating) {
+    val cards = remember(window, frame, countdownEnd, candidate, stopping, plans, device, running, chat.generating) {
         window.cardIndexes.mapNotNull { index ->
             val msg = row.messages[index]
             val current = frame?.takeIf { it.runId == msg.runId && it.goal == msg.card?.instruction }
-            context.taskCard(index, msg, current, capabilities, running || chat.generating,
-                stopping && current != null, seconds.takeIf { candidate === msg })
+            val unavailable = plans[index] as? ExecutionPlan.Unavailable
+            context.taskCard(index, msg, current, unavailable,
+                unavailable?.reason == R.string.automation_engine_service_error && device.value.shizukuReady,
+                running || chat.generating,
+                stopping && current != null, countdownEnd.takeIf { candidate === msg })
         }
     }
     val live = chat.stream?.display?.takeIf { it.conversationId == row.id }
@@ -147,45 +147,30 @@ internal fun rememberTranscript(
 }
 
 private fun Context.taskCard(
-    index: Int, msg: StoredMessageRecord, current: TaskSnapshot?, device: DeviceCapabilities?,
-    busy: Boolean, stopping: Boolean, seconds: Int?,
+    index: Int, msg: StoredMessageRecord, current: TaskSnapshot?, unavailable: ExecutionPlan.Unavailable?,
+    canAuthorize: Boolean,
+    busy: Boolean, stopping: Boolean, countdownEnd: Long?,
 ): TranscriptCard? {
     val card = msg.card ?: return null
-    val result = card.outcome?.let { name -> TaskStatus.entries.find { it.name == name } } ?: current?.status
+    val result = card.outcome?.let(TaskStatus::restoredOutcome) ?: current?.status
     val finished = card.outcome != null || result?.isTerminal == true
     val pending = !card.rejected && msg.runId == null && !finished
-    val unavailable = if (pending && device != null)
-        ExecutionPlan.resolve(card.instruction, msg.automationBackground, inspectApp = card.inspectApp) { device } as? ExecutionPlan.Unavailable else null
     val action = when {
         card.rejected -> null
         finished -> CardAction.RETRY
-        unavailable?.reason == R.string.automation_engine_service_error && device?.shizukuReady == true -> CardAction.AUTHORIZE
+        canAuthorize -> CardAction.AUTHORIZE
         unavailable?.reason == R.string.automation_engine_service_error ||
             unavailable?.reason == R.string.automation_isolation_unavailable -> CardAction.SETUP
-        pending -> CardAction.CONFIRM
+        pending && unavailable == null -> CardAction.CONFIRM
         current != null -> CardAction.CANCEL
         else -> null
     }
-    // Use the same machine status as the task page. Only the lifecycle of a
-    // proposal lives outside TaskStatus. Flutter owns the label, icon and tone.
-    val status = when {
-        card.rejected -> "REJECTED"
-        finished -> (result ?: TaskStatus.INTERRUPTED).name
-        unavailable != null -> "BLOCKED"
-        pending -> "PROPOSED"
-        stopping -> "STOPPING"
-        else -> current?.status?.name ?: "STARTING"
-    }
-    val summary = when {
-        unavailable != null -> getString(unavailable.reason)
-        result == TaskStatus.FAILED && card.logs.isEmpty() && current == null -> getString(R.string.home_task_start_failed)
-        else -> current?.message
-    }
     return TranscriptCard(
-        index = index.toLong(), command = card.instruction, status = status,
-        summary = summary ?: card.inspectApp?.takeIf { pending }?.let { getString(R.string.automation_inspect_app, it) },
-        background = msg.automationBackground, details = current != null, action = action,
-        enabled = if (action == CardAction.CANCEL) !stopping else !busy && action != null,
-        countdown = seconds?.toLong(),
+        index = index.toLong(), status = result?.name, rejected = card.rejected, details = current != null,
+        blocker = unavailable?.let { getString(it.reason) },
+        summary = if (result == TaskStatus.FAILED && card.logs.isEmpty() && current == null)
+            getString(R.string.home_task_start_failed) else current?.message,
+        action = action, enabled = if (action == CardAction.CANCEL) !stopping else !busy && action != null,
+        countdownEndsAtMs = countdownEnd,
     )
 }

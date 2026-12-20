@@ -47,7 +47,7 @@ internal class OverlayContent(
         answer.doAfterTextChanged { updateReview() }
     }
 
-    fun bind(next: TaskSnapshot, maxSteps: Int): Boolean {
+    fun bind(next: TaskSnapshot): Boolean {
         val previous = frame
         if (previous != null && (previous.runId != next.runId || next.sequence <= previous.sequence)) return false
         frame = next
@@ -58,8 +58,11 @@ internal class OverlayContent(
         val asking = next.promptId != 0L
         val input = next.status == TaskStatus.WAITING_INPUT
         val paused = next.status == TaskStatus.PAUSED
-        title.text = if (alarm != null) theme.getString(alarm.request.title)
-            else theme.getString(R.string.automation_overlay_progress, next.steps, maxSteps)
+        title.text = when {
+            alarm != null -> theme.getString(alarm.request.title)
+            next.maxSteps != null -> theme.getString(R.string.automation_overlay_progress, next.steps, next.maxSteps)
+            else -> theme.getString(R.string.app_name)
+        }
         updateStatus()
         val detail = alarm?.review?.description(theme) ?: next.message.ifBlank { next.log.substringAfterLast('\n') }
         if (message.text.toString() != detail) {

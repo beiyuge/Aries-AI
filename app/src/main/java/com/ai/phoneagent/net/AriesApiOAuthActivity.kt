@@ -449,26 +449,6 @@ class AriesApiOAuthActivity : Activity() {
         }
     }
 
-    /** 从 WebView 的本地/会话存储中提取 token，并据此换取 API Key。 */
-    private fun fetchUserAccessTokenFromWebSession(webView: WebView, session: PendingSession) {
-        if (completed || finalizing) return
-        finalizing = true
-        CoroutineScope(Dispatchers.Main).launch {
-            val storageResult = fetchUserAccessTokenFromWebStorage(webView)
-            val cookieResult = withContext(Dispatchers.IO) { fetchUserAccessTokenFromCookieSession(session) }
-            val result =
-                if (cookieResult.success) {
-                    cookieResult
-                } else {
-                    ApiLoginResult(
-                        success = false,
-                        message = "Aries API 已完成 OIDC 回调，但无法生成 access token: ${storageResult.message}; ${cookieResult.message}",
-                    )
-                }
-            finishWith(result)
-        }
-    }
-
     /** 在 WebView 中执行存储扫描脚本并解析出 token。 */
     private suspend fun fetchUserAccessTokenFromWebStorage(webView: WebView): ApiLoginResult {
         var storageFailure = "WebView 存储中未发现 access token"

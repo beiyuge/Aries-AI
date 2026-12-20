@@ -34,6 +34,25 @@ fn request(background: Option<bool>, available: bool) -> Task {
 }
 mod common;
 use common::call;
+
+#[test]
+fn host_defaults_and_reported_budget_match_the_running_task() {
+    let mut task = request(Some(false), false);
+    assert_eq!(task.config.max_steps, 100);
+    assert_eq!(task.config.max_model_retries, 3);
+    assert_eq!(task.config.retry_delay_ms, 700);
+    assert_eq!(task.config.max_context_tokens, 20_000);
+    assert_eq!(task.config.max_history_turns, 6);
+    assert_eq!(task.idle_timeout_ms, 180_000);
+
+    task.config.max_steps = 25;
+    let mut host = Script::default();
+    host.replies.push_back(Event::Cancel);
+    let end = runtime::run(task, &mut host).unwrap();
+    assert_eq!(host.turns[0]["maxSteps"], 25);
+    assert_eq!(end.max_steps, 25);
+}
+
 fn route(background: bool) -> Event {
     call("select_display", json!({"background":background}))
 }

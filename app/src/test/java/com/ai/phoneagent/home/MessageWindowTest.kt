@@ -2,6 +2,7 @@ package com.ai.phoneagent.home
 
 import com.ai.phoneagent.data.local.ConversationRecord
 import com.ai.phoneagent.data.local.StoredMessageRecord
+import com.ai.phoneagent.data.local.StoredTaskCard
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -33,6 +34,26 @@ class MessageWindowTest {
         val shortened = windows.next(row(listOf(prompt)))
         assertNotEquals(original.version, shortened.version)
         assertNotEquals(shortened.version, windows.next(row(listOf(line("不同问题")))).version)
+    }
+
+    @Test fun cardProgressDoesNotResendGoalsButChangedScopeInvalidatesThePage() {
+        val task = StoredTaskCard("打开时钟", inspectApp = "时钟")
+        val original = line("打开时钟", false).copy(card = task, automationBackground = true)
+        val windows = MessageWindows()
+        fun next(message: StoredMessageRecord) = windows.next(row(listOf(message)))
+        val pending = next(original)
+        val item = pending.page(9, pending.version, 1)!!.single()
+        assertNull(item.instruction)
+        assertEquals("打开时钟", item.body)
+        assertEquals(true, item.background)
+        assertEquals("时钟", item.inspectApp)
+        val complete = original.copy(runId = "one", card = task.copy(outcome = "OBSERVED"))
+        assertEquals(pending.version, next(complete).version)
+        assertNotEquals(pending.version, next(complete.copy(automationBackground = false)).version)
+        val legacy = MessageWindow(row(listOf(original.copy(content = "此前的提议"))))
+        assertEquals("打开时钟", legacy.page(9, legacy.version, 1)!!.single().instruction)
+        val before = next(original)
+        assertNotEquals(before.version, next(original.copy(card = task.copy(inspectApp = null))).version)
     }
 
     @Test fun largeMessagesStillMakeProgressAndNeverTruncateCopyText() {

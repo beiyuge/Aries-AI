@@ -117,6 +117,7 @@ internal class AndroidTaskHost(
         }.trimStart().takeLast(8192)
         return task.copy(
             status = TaskStatus.valueOf(turn.string("status")), steps = steps, sequence = sequence,
+            maxSteps = turn.getValue("maxSteps").jsonPrimitive.int,
             promptId = turn.getValue("promptId").jsonPrimitive.long,
             isolated = turn["background"]?.jsonPrimitive?.content == "true",
             message = effect["message"]?.jsonPrimitive?.content?.let(::displayText) ?: label,

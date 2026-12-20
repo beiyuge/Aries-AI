@@ -1,21 +1,20 @@
 package com.ai.phoneagent.home
 
+import com.ai.phoneagent.automation.ChatHandoff
 import com.ai.phoneagent.automation.ChatStep
-import com.ai.phoneagent.automation.ToolRequest
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.buildJsonArray
 import com.ai.phoneagent.automation.NativeAgent
+import com.ai.phoneagent.automation.ToolRequest
 import com.ai.phoneagent.core.automation.TaskSnapshot
 import com.ai.phoneagent.data.local.StoredMessageRecord
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.encodeToJsonElement
-import kotlinx.serialization.json.put
 import com.ai.phoneagent.data.local.StoredTaskCard
 import java.util.Base64
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
 
 @Serializable
 internal data class ChatReply(
@@ -27,12 +26,35 @@ internal data class ChatReply(
     val reasoningContinuation: String? = null,
     val reads: Map<String, JsonObject> = emptyMap(),
     val previous: JsonArray? = null,
-    @kotlinx.serialization.Transient val next: ChatStep? = null,
-    @kotlinx.serialization.Transient val autoEligible: Boolean = false,
+    @Transient val next: ChatStep? = null,
+    @Transient val autoEligible: Boolean = false,
 ) {
-    val devices get() = calls.mapNotNull { it.handoff }
-    val handoff get() = devices.firstOrNull()
+    val handoff by lazy {
+        if (calls.isEmpty() || invalidHandoff) null else ChatProtocol.nextDevice(calls)
+    }
 }
+
+/** Only bounded results from runs bound to the live parent. No logs or credentials. */
+@Serializable
+internal data class ChildResult(
+    val id: String, val goal: String, val status: String, val steps: Int, val summary: String,
+) {
+    constructor(id: String, task: TaskSnapshot) : this(
+        id, task.goal, task.status.name, task.steps, task.message.preview(4096),
+    )
+}
+
+@Serializable
+private data class Batch(val calls: List<ToolRequest>, val completed: List<ChildResult>)
+
+@Serializable
+private data class Decision(val task: ChatHandoff?)
+
+@Serializable
+private data class Receipt(
+    val batch: Batch, val reads: Map<String, JsonObject>, val skipped: String, val content: String,
+    @SerialName("reasoning_content") val reasoning: String?,
+)
 
 @Serializable
 internal data class LegacyCard(
@@ -48,29 +70,19 @@ internal data class ContextPlan(val target: Int, val indexes: List<Int>)
 internal object ChatProtocol {
     fun answer(raw: String): ChatReply = read(raw, stored = false)
 
-    /** Role and tool_call_id come from the validated call, never from the task output. */
-    fun receipt(reply: ChatReply, tasks: Map<String, TaskSnapshot> = emptyMap()): JsonArray {
-        val input = buildJsonObject {
-            put("content", reply.text)
-            reply.reasoningContinuation?.let { put("reasoning_content", it) }
-            put("calls", Json.encodeToJsonElement(reply.calls.map { it.copy(io = null) }))
-            put("results", buildJsonArray {
-                for (call in reply.calls) add(buildJsonObject {
-                    put("id", call.id)
-                    val device = call.handoff
-                    if (device != null) {
-                        val task = tasks.getValue(device.id)
-                        require(task.status.isTerminal && task.goal == device.instruction)
-                        put("task", buildJsonObject {
-                            put("status", task.status.name)
-                            put("steps", task.steps)
-                            put("summary", task.message.preview(4096))
-                        })
-                    } else put("read", reply.reads.getValue(call.id))
-                })
-            })
-        }
-        val turn = Json.decodeFromString<JsonArray>(checkNotNull(NativeAgent.toolReceipt(input.toString())))
+    private fun batch(calls: List<ToolRequest>, completed: List<ChildResult>) =
+        Batch(calls.map { it.copy(io = null) }, completed)
+
+    fun nextDevice(calls: List<ToolRequest>, completed: List<ChildResult> = emptyList()): ChatHandoff? {
+        val input = Json.encodeToString(batch(calls, completed))
+        return Json.decodeFromString<Decision>(checkNotNull(NativeAgent.nextDevice(input))).task
+    }
+
+    /** Rust closes every original ID in wire order, including any unexecuted suffix. */
+    fun receipt(reply: ChatReply, completed: List<ChildResult> = emptyList(), skipped: String = ""): JsonArray {
+        val input = Receipt(batch(reply.calls, completed), reply.reads, skipped, reply.text, reply.reasoningContinuation)
+        val raw = checkNotNull(NativeAgent.toolReceipt(Json.encodeToString(input)))
+        val turn = Json.decodeFromString<JsonArray>(raw)
         return reply.previous?.let { JsonArray(it + turn) } ?: turn
     }
 

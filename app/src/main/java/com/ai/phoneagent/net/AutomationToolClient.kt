@@ -3,13 +3,13 @@ package com.ai.phoneagent.net
 import com.ai.phoneagent.core.automation.AutomationRequest
 import com.ai.phoneagent.core.automation.AutomationRequestFailure
 import com.ai.phoneagent.core.automation.ReasoningEffort
-import com.ai.phoneagent.core.config.AgentConfiguration
+import com.ai.phoneagent.automation.NativeAgent
 import java.io.IOException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -25,24 +25,20 @@ internal class AutomationToolClient(
     private val apiKey: String,
     baseUrl: String,
     model: String,
-    config: AgentConfiguration,
     effort: ReasoningEffort,
     private val onTransfer: (Boolean?, Long) -> Unit = { _, _ -> },
 ) {
     private val endpoint = runCatching {
         (AutoGlmClient.normalizeBaseUrl(baseUrl) + "chat/completions").toHttpUrl()
     }.getOrNull()
-    private val provider = CompletionProfile(
-        endpoint?.host.orEmpty(), model, effort, stream = false,
-        config.maxTokens, config.temperature, config.topP, config.frequencyPenalty,
-    )
+    private val provider = CompletionProfile(endpoint?.host.orEmpty(), model, effort, stream = false)
     private val plan get() = provider.plan
     val usingTextFallback get() = plan.text
     val reasoningUnsupported get() = plan.reasoning == "unsupported"
     val reasoningToggleOnly get() = plan.reasoning == "toggle"
 
     // DeepSeek requires its original reasoning_content with the assistant tool turn.
-    // This never crosses the JNI boundary and is scoped to this provider and call ID.
+    // Never put this provider-only value in a device event, the task log or a saved chat.
     private val continuations = mutableMapOf<List<String>, String>()
 
     suspend fun request(request: AutomationRequest): JsonObject {
@@ -91,36 +87,17 @@ internal class AutomationToolClient(
         return JsonArray(result)
     }
 
-    /** Validate the wire envelope only. Tool schemas and action authorization belong to Rust. */
+    @Serializable
+    private class Reply(val message: JsonObject, val continuation: String?)
+
     internal fun readMessage(body: String): JsonObject {
-        val response = runCatching { Json.parseToJsonElement(body) as? JsonObject }.getOrNull()
-        val choice = (response?.get("choices") as? JsonArray)?.singleOrNull() as? JsonObject
-            ?: throw IOException("Invalid model choices")
-        val message = choice["message"] as? JsonObject ?: throw IOException("Missing assistant message")
-        if ((message["role"] != null && message.string("role") != "assistant") ||
-            (response["error"] ?: JsonNull) != JsonNull ||
-            choice.string("finish_reason")?.let { it != "tool_calls" && it != "stop" } == true ||
-            !message.string("refusal").isNullOrBlank()) {
-            throw IOException("Incomplete model response")
+        val data = NativeAgent.readCompletion(body, plan.text, plan.preserveReasoning)
+            ?: throw IOException("Invalid model completion")
+        val reply = Json.decodeFromString<Reply>(data)
+        reply.continuation?.let { value ->
+            reply.message.callIds()?.let { continuations.putIfAbsent(it, value) }
         }
-        return buildJsonObject {
-            put("role", "assistant")
-            if (usingTextFallback) {
-                val calls = message["tool_calls"]
-                if (calls != null && calls != JsonNull && (calls !is JsonArray || calls.isNotEmpty())) {
-                    throw IOException("Unexpected native calls in JSON mode")
-                }
-                put("content", message.string("content")?.trim().orEmpty())
-            } else {
-                // Always distinguish native replies from text compatibility mode.
-                // Rust validates the entire turn and replans empty or conflicting calls.
-                val id = message.callIds()
-                if (plan.preserveReasoning && id != null) {
-                    message.string("reasoning_content")?.let { continuations.putIfAbsent(id, it) }
-                }
-                put("tool_calls", message["tool_calls"] as? JsonArray ?: JsonArray(emptyList()))
-            }
-        }
+        return reply.message
     }
 
     private fun JsonObject.callIds(): List<String>? {

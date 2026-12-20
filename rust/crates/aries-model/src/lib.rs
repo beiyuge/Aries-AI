@@ -2,6 +2,7 @@
 //! reasoning block or screen label is interpreted as a device command.
 pub mod adapter;
 mod catalog;
+pub mod completion;
 mod conversation;
 pub mod delegation;
 pub mod local;

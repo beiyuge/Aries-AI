@@ -144,27 +144,30 @@ impl Profile {
                 Support::Toggle
             }
         };
-        if let Some(limit) = self.max_tokens {
-            let name = if openai {
-                "max_completion_tokens"
-            } else {
-                "max_tokens"
-            };
-            fields.insert(name.into(), json!(limit));
-        }
+        let limit_key = if openai {
+            "max_completion_tokens"
+        } else {
+            "max_tokens"
+        };
+        fields.insert(limit_key.into(), json!(self.max_tokens.unwrap_or(4096)));
         if !openai
             && !self.glm()
             && self.host != "api.deepseek.com"
             && matches!(reasoning, Support::Default | Support::Unsupported)
         {
-            for (name, number) in [
-                ("temperature", &self.temperature),
-                ("top_p", &self.top_p),
-                ("frequency_penalty", &self.frequency_penalty),
+            if let Some(temperature) = &self.temperature {
+                fields.insert("temperature".into(), json!(temperature));
+            } else if !self.stream {
+                fields.insert("temperature".into(), json!(0.0));
+            }
+            for (key, value, default) in [
+                ("top_p", &self.top_p, 0.85),
+                ("frequency_penalty", &self.frequency_penalty, 0.2),
             ] {
-                if let Some(value) = number {
-                    fields.insert(name.into(), Value::Number(value.clone()));
-                }
+                fields.insert(
+                    key.into(),
+                    value.as_ref().map_or_else(|| json!(default), |v| json!(v)),
+                );
             }
         }
         Plan {

@@ -34,7 +34,7 @@ class ChatProtocolTest {
         assertEquals("待转交自动化命令：\n$command", stored.content)
         assertEquals(listOf(line), stored.card?.logs)
         assertTrue(stored.card!!.rejected)
-        assertEquals("INTERRUPTED", stored.card!!.outcome)
+        assertEquals("INTERRUPTED", stored.card.outcome)
         assertSame(stored, ChatProtocol.restore(stored))
         assertEquals("正文", ChatProtocol.restore(ai.copy(content = "正文\n[[AUTO_LOG_B64:$marker]]")).content)
         assertNull(ChatProtocol.answer(raw).legacy)
@@ -82,7 +82,7 @@ class ChatProtocolTest {
         assertEquals("OBSERVED", task.outcome)
         assertEquals(listOf("第一步"), task.logs)
         assertFalse(Json.encodeToString(saved.active).contains("面包店"))
-        val wire = ChatProtocol.receipt(reply, mapOf("lookup" to observed))
+        val wire = ChatProtocol.receipt(reply, listOf(ChildResult("lookup", observed)))
         assertEquals("lookup", wire[1].jsonObject.getValue("tool_call_id").jsonPrimitive.content)
         val data = Json.parseToJsonElement(wire[1].jsonObject.getValue("content").jsonPrimitive.content).jsonObject
         assertEquals(observed.message, data.getValue("summary").jsonPrimitive.content)
@@ -97,7 +97,7 @@ class ChatProtocolTest {
         val reply = ChatProtocol.answer("正在处理").copy(
             calls = listOf(call), thinking = "界面预览", reasoningContinuation = raw,
         )
-        val task = mapOf(call.id to result)
+        val task = listOf(ChildResult(call.id, result))
         val wire = ChatProtocol.receipt(reply, task)
         assertEquals(2, wire.size)
         assertEquals(raw, wire[0].jsonObject.getValue("reasoning_content").jsonPrimitive.content)

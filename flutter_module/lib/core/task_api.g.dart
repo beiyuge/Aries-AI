@@ -735,6 +735,9 @@ class TranscriptLine {
     required this.isUser,
     required this.files,
     required this.retryable,
+    this.instruction,
+    this.background,
+    this.inspectApp,
     this.thinking,
     this.thinkingMs,
   });
@@ -751,6 +754,12 @@ class TranscriptLine {
 
   bool retryable;
 
+  String? instruction;
+
+  bool? background;
+
+  String? inspectApp;
+
   String? thinking;
 
   int? thinkingMs;
@@ -763,6 +772,9 @@ class TranscriptLine {
       isUser,
       files,
       retryable,
+      instruction,
+      background,
+      inspectApp,
       thinking,
       thinkingMs,
     ];
@@ -780,8 +792,11 @@ class TranscriptLine {
       isUser: result[3]! as bool,
       files: (result[4]! as List<Object?>).cast<String>(),
       retryable: result[5]! as bool,
-      thinking: result[6] as String?,
-      thinkingMs: result[7] as int?,
+      instruction: result[6] as String?,
+      background: result[7] as bool?,
+      inspectApp: result[8] as String?,
+      thinking: result[9] as String?,
+      thinkingMs: result[10] as int?,
     );
   }
 
@@ -794,7 +809,7 @@ class TranscriptLine {
     if (identical(this, other)) {
       return true;
     }
-    return _deepEquals(index, other.index) && _deepEquals(author, other.author) && _deepEquals(body, other.body) && _deepEquals(isUser, other.isUser) && _deepEquals(files, other.files) && _deepEquals(retryable, other.retryable) && _deepEquals(thinking, other.thinking) && _deepEquals(thinkingMs, other.thinkingMs);
+    return _deepEquals(index, other.index) && _deepEquals(author, other.author) && _deepEquals(body, other.body) && _deepEquals(isUser, other.isUser) && _deepEquals(files, other.files) && _deepEquals(retryable, other.retryable) && _deepEquals(instruction, other.instruction) && _deepEquals(background, other.background) && _deepEquals(inspectApp, other.inspectApp) && _deepEquals(thinking, other.thinking) && _deepEquals(thinkingMs, other.thinkingMs);
   }
 
   @override
@@ -802,48 +817,50 @@ class TranscriptLine {
   int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
 }
 
+/// Only mutable facts are republished when a task progresses. The device
+/// authorizes a single action and owns its timer. Flutter displays time left.
 class TranscriptCard {
   TranscriptCard({
     required this.index,
-    required this.command,
-    required this.status,
     required this.enabled,
     required this.details,
+    required this.rejected,
+    this.status,
+    this.blocker,
     this.summary,
     this.action,
-    this.background,
-    this.countdown,
+    this.countdownEndsAtMs,
   });
 
   int index;
-
-  String command;
-
-  String status;
 
   bool enabled;
 
   bool details;
 
+  bool rejected;
+
+  String? status;
+
+  String? blocker;
+
   String? summary;
 
   CardAction? action;
 
-  bool? background;
-
-  int? countdown;
+  int? countdownEndsAtMs;
 
   List<Object?> _toList() {
     return <Object?>[
       index,
-      command,
-      status,
       enabled,
       details,
+      rejected,
+      status,
+      blocker,
       summary,
       action,
-      background,
-      countdown,
+      countdownEndsAtMs,
     ];
   }
 
@@ -854,14 +871,14 @@ class TranscriptCard {
     result as List<Object?>;
     return TranscriptCard(
       index: result[0]! as int,
-      command: result[1]! as String,
-      status: result[2]! as String,
-      enabled: result[3]! as bool,
-      details: result[4]! as bool,
-      summary: result[5] as String?,
-      action: result[6] as CardAction?,
-      background: result[7] as bool?,
-      countdown: result[8] as int?,
+      enabled: result[1]! as bool,
+      details: result[2]! as bool,
+      rejected: result[3]! as bool,
+      status: result[4] as String?,
+      blocker: result[5] as String?,
+      summary: result[6] as String?,
+      action: result[7] as CardAction?,
+      countdownEndsAtMs: result[8] as int?,
     );
   }
 
@@ -874,7 +891,7 @@ class TranscriptCard {
     if (identical(this, other)) {
       return true;
     }
-    return _deepEquals(index, other.index) && _deepEquals(command, other.command) && _deepEquals(status, other.status) && _deepEquals(enabled, other.enabled) && _deepEquals(details, other.details) && _deepEquals(summary, other.summary) && _deepEquals(action, other.action) && _deepEquals(background, other.background) && _deepEquals(countdown, other.countdown);
+    return _deepEquals(index, other.index) && _deepEquals(enabled, other.enabled) && _deepEquals(details, other.details) && _deepEquals(rejected, other.rejected) && _deepEquals(status, other.status) && _deepEquals(blocker, other.blocker) && _deepEquals(summary, other.summary) && _deepEquals(action, other.action) && _deepEquals(countdownEndsAtMs, other.countdownEndsAtMs);
   }
 
   @override

@@ -7,6 +7,8 @@ import com.ai.phoneagent.R
 import com.ai.phoneagent.core.automation.AutomationModel
 import com.ai.phoneagent.core.automation.AutomationRequest
 import com.ai.phoneagent.core.automation.AutomationRequestFailure
+import com.ai.phoneagent.core.automation.DeviceCapabilities
+import com.ai.phoneagent.core.automation.ExecutionPlan
 import com.ai.phoneagent.core.automation.ListPlan
 import com.ai.phoneagent.core.automation.ReasoningEffort
 import com.ai.phoneagent.core.automation.ScreenMode
@@ -836,7 +838,7 @@ class AndroidTaskHostDeviceTest {
             override fun delta(reasoning: String, content: String) = error("tools are not display content")
         }
         val end = kotlinx.serialization.json.Json.decodeFromString<StreamEnd>(checkNotNull(NativeAgent.readStream(port, """{"web":true,"shizuku":false}""", "{}")))
-        val handoff = checkNotNull(end.calls.single().handoff)
+        val handoff = checkNotNull(com.ai.phoneagent.home.ChatProtocol.nextDevice(end.calls))
         assertEquals("打开地图", handoff.instruction)
         assertEquals(true, handoff.background)
         assertEquals(null, com.ai.phoneagent.home.ChatProtocol.answer("""[[AUTO_EXECUTE:{"instruction":"打开地图","background":"false"}]]""".trim()).handoff)
@@ -923,7 +925,8 @@ class AndroidTaskHostDeviceTest {
     }
 
     @Test fun nativeCountdownNeverAnswersSensitiveOperations() {
-        assertTrue(canUseCountdown("打开设置"))
-        assertFalse(canUseCountdown("打开应用并转账"))
+        fun start(goal: String) = ExecutionPlan.resolve(goal) { DeviceCapabilities(true, true, false, false) }.start
+        assertEquals(ExecutionPlan.Start.COUNTDOWN, start("打开设置"))
+        assertEquals(ExecutionPlan.Start.MANUAL, start("打开应用并转账"))
     }
 }

@@ -23,7 +23,6 @@ import com.ai.phoneagent.core.automation.TaskStatus
 import com.ai.phoneagent.core.automation.alarm.AlarmContinuation
 import com.ai.phoneagent.core.automation.alarm.AlarmHandoff
 import com.ai.phoneagent.core.automation.alarm.AlarmPrompt
-import com.ai.phoneagent.core.automation.alarm.AlarmRequest
 import com.ai.phoneagent.core.automation.alarm.ClockGoal
 import com.ai.phoneagent.core.config.AgentConfiguration
 import com.ai.phoneagent.core.automation.ReasoningEffort
@@ -39,6 +38,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.android.awaitFrame
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.receiveAsFlow
@@ -94,7 +94,7 @@ class AutomationViewModel(
     private var hostActivityRef: WeakReference<Activity>? = null
     /** A notification can arrive before composition. Only an actual run may open details. */
     internal sealed interface LaunchEvent {
-        data class DraftAccepted(val draft: HomeDraft, val task: TaskSnapshot) : LaunchEvent
+        data class DraftAccepted(val draft: HomeDraft, val run: StateFlow<TaskSnapshot>) : LaunchEvent
         data class Task(val runId: String) : LaunchEvent
         data class Rejected(val runId: String) : LaunchEvent
         data object Permissions : LaunchEvent
@@ -141,10 +141,10 @@ class AutomationViewModel(
     private suspend fun startTask(runId: String, goal: String, args: LaunchArgs) {
         val settings = runtime.options.filterNotNull().first()
         val level = AutomationLevel.entries.find { it.name == settings.level } ?: AutomationLevel.BALANCED
-        val plan = ExecutionPlan.resolve(goal, args.background, inspectApp = args.inspectApp) { DeviceCapabilities.read(appContext) }
+        val plan = ExecutionPlan.resolve(goal, args.background, inspectApp = args.inspectApp, level = level) { DeviceCapabilities.read(appContext) }
         val initial = TaskSnapshot(runId, goal, System.currentTimeMillis(), level = level.name)
         when (plan) {
-            is ExecutionPlan.Alarm -> runAlarm(initial, plan.request, level, settings, args.draft)
+            is ExecutionPlan.Alarm -> runAlarm(initial, plan, level, settings, args.draft)
             is ExecutionPlan.Unavailable -> {
                 toast(plan.reason)
                 if (plan.reason == R.string.automation_engine_service_error ||
@@ -154,15 +154,22 @@ class AutomationViewModel(
             is ExecutionPlan.Screen -> {
                 // Resolve the provider off the main thread and freeze the settings for this run.
                 val spec = withContext(Dispatchers.IO) {
-                    val profile = appPrefsRepository.chatProfileFlow.first()
+                    val clock = ClockGoal.from(appContext, plan.editor)
+                    val profile = if (plan.modelRequired || args.expectedProfile != null)
+                        appPrefsRepository.chatProfileFlow.first() else null
                     if (args.expectedProfile != null && args.expectedProfile != profile) return@withContext null
+                    if (!plan.modelRequired) {
+                        return@withContext RunSpec(runId, goal, plan.config, level, "", "", "", local = true,
+                            background = args.background, clockGoal = clock)
+                    }
+                    checkNotNull(profile)
                     val key = appPrefsRepository.providers.credential(profile) ?: return@withContext null
                     val model = profile.resolvedModel(automation = true)
                     RunSpec(runId, goal, plan.config, level, key, profile.remoteEndpoint(), model, profile.local,
-                        args.background, clockGoal = ClockGoal.from(appContext, plan.editor), inspectApp = args.inspectApp,
+                        args.background, clockGoal = clock, inspectApp = args.inspectApp,
                         reasoningEffort = if (profile.local) ReasoningEffort.DEFAULT else ReasoningEffort.from(settings.reasoningEffort))
                 } ?: return toast(R.string.home_profile_changed)
-                if (plan.editor?.verifyList == true && spec.clockGoal == null) {
+                if (!plan.modelRequired && spec.clockGoal?.verifyList != true) {
                     return toast(R.string.alarm_clock_unresolved)
                 }
                 if (spec.modelRequired && !spec.local && spec.baseUrl.isBlank()) return modelSetup(R.string.home_invalid_endpoint)
@@ -171,11 +178,10 @@ class AutomationViewModel(
                 if (spec.modelRequired && spec.local && !modelScopeModelDownloader.isQwen35ModelReady(appContext)) {
                     return modelSetup(R.string.m3t_sidebar_local_model_not_ready)
                 }
-                if (!runtime.reserve(initial.copy(isolated = args.background == true), expected = settings)) {
-                    return toast(R.string.automation_engine_busy)
-                }
+                val run = runtime.reserve(initial.copy(isolated = args.background == true), expected = settings)
+                    ?: return toast(R.string.automation_engine_busy)
                 runtime.start(spec)
-                args.draft?.let { events.send(LaunchEvent.DraftAccepted(it, initial)) }
+                args.draft?.let { events.send(LaunchEvent.DraftAccepted(it, run)) }
                 if (args.runId == null) events.send(LaunchEvent.Task(runId))
             }
         }
@@ -183,16 +189,18 @@ class AutomationViewModel(
 
     // Android only acknowledges an intent handoff. Never retry a write or claim the clock saved it.
     private suspend fun runAlarm(
-        initial: TaskSnapshot, request: AlarmRequest, level: AutomationLevel, settings: AutomationSettings,
+        initial: TaskSnapshot, plan: ExecutionPlan.Alarm, level: AutomationLevel, settings: AutomationSettings,
         draft: HomeDraft?,
     ) {
-        val direct = request.initialTime.takeIf { level == AutomationLevel.FULL }
+        val request = plan.request
+        val direct = request.initialTime.takeIf { plan.start == ExecutionPlan.Start.IMMEDIATE }
         val frame = if (direct == null) initial.copy(status = TaskStatus.WAITING_INPUT, sequence = 1, promptId = 1) else initial
-        if (!runtime.reserve(frame, controls = null, expected = settings)) return toast(R.string.automation_engine_busy)
+        val run = runtime.reserve(frame, controls = null, expected = settings)
+            ?: return toast(R.string.automation_engine_busy)
         val dialog = AlarmPrompt(request)
         var continuing = false
         try {
-            draft?.let { events.send(LaunchEvent.DraftAccepted(it, initial)) }
+            draft?.let { events.send(LaunchEvent.DraftAccepted(it, run)) }
             val occurrence = if (direct != null) request.nextOccurrence(direct, LocalDateTime.now())
                 else runtime.awaitAlarm(frame, dialog) { prompt = dialog }
             val cancelled = occurrence == null && direct == null

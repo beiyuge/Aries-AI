@@ -31,7 +31,12 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.onSubscription
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
@@ -54,6 +59,14 @@ class AutomationRuntime(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     internal val mutableTask = MutableStateFlow<TaskSnapshot?>(null)
     val task = mutableTask.asStateFlow()
+    // Frames conflate for rendering. Terminal results are ordered and may
+    // suspend the producer instead of dropping a receipt behind a busy UI.
+    private val finished = MutableSharedFlow<TaskSnapshot>(extraBufferCapacity = 4)
+    internal val completions: Flow<TaskSnapshot> = finished.asSharedFlow().onSubscription {
+        // Cover the gap between archive recovery and subscription. Card binding
+        // is idempotent and prevents a restored result from resuming a tool.
+        task.value?.takeIf { it.status.isTerminal }?.let { emit(it) }
+    }
     private val preferences = MutableStateFlow<AutomationSettings?>(null)
     val options = preferences.asStateFlow()
     private val running = MutableStateFlow(false)
@@ -74,13 +87,16 @@ class AutomationRuntime(
         if (saved.runId.isNotBlank()) {
             mutableTask.compareAndSet(null, TaskSnapshot(
                 saved.runId, saved.goal, saved.startedAt,
-                TaskStatus.entries.firstOrNull { it.name == saved.status && it.isTerminal } ?: TaskStatus.INTERRUPTED,
+                TaskStatus.restoredOutcome(saved.status),
                 saved.steps, saved.log, saved.message, level = saved.level,
             ))
         }
     }
 
-    private var owner: String? = null
+    // A queued launch notification keeps the result of its own run even if
+    // the device has been reserved again before the home page reads it.
+    private var owner: MutableStateFlow<TaskSnapshot>? = null
+    private val ownerId get() = owner?.value?.runId
     private var commands: Channel<ControlEvent>? = null
     private var lastCommand = -1L
     private var stopping = false
@@ -119,20 +135,21 @@ class AutomationRuntime(
         initial: TaskSnapshot,
         controls: Channel<ControlEvent>? = Channel(4),
         expected: AutomationSettings? = options.value,
-    ): Boolean {
-        if (busy || initial.runId.isBlank() || expected != options.value) return false
+    ): StateFlow<TaskSnapshot>? {
+        if (busy || initial.runId.isBlank() || initial.status.isTerminal || expected != options.value) return null
+        val run = MutableStateFlow(initial)
+        owner = run
         running.value = true
-        owner = initial.runId
         lastCommand = -1L
         stopping = false
         commands = controls
         mutableTask.value = initial
-        return true
+        return run.asStateFlow()
     }
 
     @Synchronized
     internal fun release(id: String) {
-        if (owner != id) return
+        if (ownerId != id) return
         commands?.close()
         commands = null
         owner = null
@@ -143,7 +160,7 @@ class AutomationRuntime(
     internal fun submit(id: String, sequence: Long, event: ControlEvent): Boolean {
         val queue = commands ?: return false
         val frame = task.value ?: return false
-        if (owner != id || frame.runId != id || frame.status.isTerminal || stopping) return false
+        if (ownerId != id || frame.runId != id || frame.status.isTerminal || stopping) return false
         // Cancel is safe even if the screen has advanced since the button was rendered.
         if (event.type != "cancel" && (frame.sequence != sequence || lastCommand == sequence)) return false
         when (event.type) {
@@ -177,24 +194,36 @@ class AutomationRuntime(
         }
 
     internal suspend fun finishSystemAction(frame: TaskSnapshot) = withContext(NonCancellable) {
-        require(frame.status.isTerminal)
-        if (task.value?.runId != frame.runId) return@withContext
+        val current = task.value
+        if (current?.runId != frame.runId || current.status.isTerminal ||
+            synchronized(this@AutomationRuntime) { ownerId != frame.runId }) return@withContext
         recovery.await()
-        mutableTask.value = saveTerminal(frame)
+        publishTerminal(frame)
+        Unit
     }
 
-    private suspend fun saveTerminal(frame: TaskSnapshot): TaskSnapshot = try {
-        persist(frame)
-        frame
-    } catch (_: IOException) {
-        frame.copy(message = frame.message + context.getString(R.string.automation_engine_store_error))
+    private suspend fun publishTerminal(frame: TaskSnapshot): TaskSnapshot {
+        require(frame.status.isTerminal)
+        val result = try {
+            persist(frame)
+            frame
+        } catch (_: IOException) {
+            frame.copy(message = frame.message + context.getString(R.string.automation_engine_store_error))
+        }
+        synchronized(this) {
+            check(ownerId == result.runId)
+            checkNotNull(owner).value = result
+            mutableTask.value = result
+        }
+        finished.emit(result)
+        return result
     }
 
     @Synchronized
     internal fun start(spec: RunSpec) {
         if (spec.reviewedAlarm != null) {
             val review = checkNotNull(task.value)
-            check(owner == spec.runId && review.runId == spec.runId && commands == null)
+            check(ownerId == spec.runId && review.runId == spec.runId && commands == null)
             commands = Channel(4)
             mutableTask.value = review.copy(status = TaskStatus.RUNNING, sequence = review.sequence + 1, promptId = 0)
         }
@@ -220,7 +249,7 @@ class AutomationRuntime(
                 } catch (_: Exception) {
                     failure(task.value ?: initial, R.string.automation_engine_task_error)
                 }
-                val final = saveTerminal(terminal)
+                val final = publishTerminal(terminal)
                 title = context.getString(when (final.status) {
                     TaskStatus.SUBMITTED -> R.string.alarm_submitted
                     TaskStatus.OBSERVED -> R.string.automation_observed
@@ -231,7 +260,6 @@ class AutomationRuntime(
                     TaskStatus.TIMEOUT -> R.string.automation_engine_timeout
                     else -> R.string.ui_v2_failed
                 })
-                mutableTask.value = final
             } finally {
                 try {
                     withContext(NonCancellable + Dispatchers.Main.immediate) {
@@ -252,10 +280,10 @@ class AutomationRuntime(
         if (isStopping()) return initial.copy(status = TaskStatus.CANCELLED, message = context.getString(R.string.ui_v2_cancelled))
         if (service == null) return failure(initial, R.string.automation_engine_service_error)
         withContext(Dispatchers.Main.immediate) {
-            overlay.attach(service, initial, spec.config.maxSteps, ::submit)
+            overlay.attach(service, initial, ::submit)
         }
         val client = if (spec.local || !spec.modelRequired) null else AutomationToolClient(
-            spec.apiKey, spec.baseUrl, spec.model, spec.config, spec.reasoningEffort,
+            spec.apiKey, spec.baseUrl, spec.model, spec.reasoningEffort,
         )
         val model = AutomationModel { request ->
             check(spec.modelRequired)
@@ -305,7 +333,7 @@ class AutomationRuntime(
 
     private suspend fun persist(frame: TaskSnapshot) {
         results.saveResult(
-            success = frame.status == TaskStatus.SUCCEEDED || frame.status == TaskStatus.SUBMITTED,
+            success = frame.status == TaskStatus.SUCCEEDED,
             message = if (frame.status == TaskStatus.OBSERVED) context.getString(R.string.automation_observed) else frame.message,
             steps = frame.steps, time = System.currentTimeMillis(),
             log = frame.log, runId = frame.runId, goal = frame.goal,

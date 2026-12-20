@@ -38,17 +38,15 @@ import kotlinx.coroutines.withContext
 class AutomationOverlay(private val notification: AutomationLiveNotification) {
     @Volatile private var panel: Panel? = null
     private var owner: String? = null
-    private var maxSteps = 1
     internal val view: View? get() = panel?.root
 
     @MainThread
     internal fun attach(
         service: PhoneAgentAccessibilityService,
         initial: TaskSnapshot,
-        maxSteps: Int,
         send: (String, Long, ControlEvent) -> Boolean,
     ) {
-        openPanel(service, initial, maxSteps, null, send)
+        openPanel(service, initial, null, send)
         runCatching { notification.show(allowStandard = panel == null) }
         panel?.let { watchRemoval(it) { runCatching { notification.show(allowStandard = true) } } }
     }
@@ -61,7 +59,7 @@ class AutomationOverlay(private val notification: AutomationLiveNotification) {
         prompt: AlarmPrompt,
         fallback: () -> Unit,
     ) {
-        openPanel(PhoneAgentAccessibilityService.instance ?: context, initial, 1, prompt) { id, seq, event ->
+        openPanel(PhoneAgentAccessibilityService.instance ?: context, initial, prompt) { id, seq, event ->
             if (id != owner || seq != initial.sequence || event.token != initial.promptId) false
             else when (event.type) {
                 "accept" -> prompt.confirm(prompt.review, event.text)
@@ -88,18 +86,16 @@ class AutomationOverlay(private val notification: AutomationLiveNotification) {
     private fun openPanel(
         host: Context,
         initial: TaskSnapshot,
-        maxSteps: Int,
         alarm: AlarmPrompt?,
         send: (String, Long, ControlEvent) -> Boolean,
     ) {
         closePanel()
         owner = initial.runId
-        this.maxSteps = maxSteps
         fun open(context: Context, type: Int): Panel? {
             var window: Panel? = null
             return try {
                 window = Panel(context, type, alarm, send)
-                window.show(initial, maxSteps)
+                window.show(initial)
                 window
             } catch (error: RuntimeException) {
                 // A failed add can occur after the texture listener has been registered.
@@ -118,7 +114,7 @@ class AutomationOverlay(private val notification: AutomationLiveNotification) {
     internal fun render(frame: TaskSnapshot, hint: String) {
         if (frame.runId != owner || frame.status.isTerminal) return
         try {
-            panel?.bind(frame, maxSteps)
+            panel?.bind(frame)
         } catch (error: RuntimeException) {
             // Keep a pending decision available on the task page if a window token is revoked.
             Log.w("AutomationOverlay", "Window unavailable: ${error.javaClass.simpleName}")
@@ -202,16 +198,16 @@ class AutomationOverlay(private val notification: AutomationLiveNotification) {
         private var isolated: VirtualScreenPanel? = null
         private var hidden = 0
 
-        fun show(initial: TaskSnapshot, maxSteps: Int) {
+        fun show(initial: TaskSnapshot) {
             header.setOnClickListener { expand(!body.isVisible) }
             enableDrag()
-            bind(initial, maxSteps)
+            bind(initial)
             windows.addView(root, params)
         }
 
-        fun bind(next: TaskSnapshot, maxSteps: Int) {
+        fun bind(next: TaskSnapshot) {
             val previous = content.frame
-            if (!content.bind(next, maxSteps)) return
+            if (!content.bind(next)) return
             if (next.isolated && isolated == null) isolated = VirtualScreenPanel(root)
             if (previous?.status != next.status || previous.promptId != next.promptId) {
                 expand(next.promptId != 0L || next.status == TaskStatus.PAUSED)

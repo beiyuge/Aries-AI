@@ -14,7 +14,6 @@ import com.ai.phoneagent.R
 import com.ai.phoneagent.core.automation.AutomationDispatchAuthenticator
 import com.ai.phoneagent.core.automation.DeviceCapabilities
 import com.ai.phoneagent.core.automation.ExecutionPlan
-import com.ai.phoneagent.core.automation.alarm.AlarmRequest
 import com.ai.phoneagent.data.local.StoredMessageRecord
 import com.ai.phoneagent.navigation.Routes
 import com.ai.phoneagent.viewmodel.AutomationViewModel
@@ -90,10 +89,11 @@ internal class HomeRouter(
         when (event) {
             is LaunchEvent.DraftAccepted -> {
                 val (conversationId, version) = event.draft
-                chat.recordTask(conversationId, event.task)
+                val task = event.run.value
+                chat.recordTask(conversationId, task)
                 // Do not clear an edit made while the task prerequisites were loading.
                 if (chat.book?.activeId == conversationId && chat.draftVersion == version &&
-                    chat.draft.trim() == event.task.goal
+                    chat.draft.trim() == task.goal
                 ) chat.replaceDraft("")
             }
             is LaunchEvent.Rejected -> chat.launchFailed(event.runId)
@@ -128,11 +128,11 @@ internal class HomeRouter(
         if (chat.generating || chat.importing) return false
         val text = chat.draft.trim()
         val files = chat.attachments.attachments.value
-        // Keep the OS alarm editor available offline. Configured chat models
+        // Keep deterministic clock flows available offline. Configured chat models
         // always receive user requests through the same tool-enabled turn.
         val profile = chat.profile.value
         val offline = profile?.let { it.local || (!it.aries && it.keyId.isEmpty()) } == true
-        if (!offline || files.isNotEmpty() || AlarmRequest.parse(text) == null) return chat.generate()
+        if (!offline || files.isNotEmpty() || !ExecutionPlan.offlineAlarm(text)) return chat.generate()
         return open(LaunchArgs(
             automationTask = text, automationAutoStart = true, draft = HomeDraft(conversation, chat.draftVersion),
         ))

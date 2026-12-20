@@ -250,10 +250,18 @@ class HomeDeviceTest {
             assertEquals(TaskStatus.SUBMITTED, runtime.task.value?.status)
             val result = painted { frame ->
                 frame.alarm == null && frame.transcript?.cards?.singleOrNull()?.let { card ->
-                    card.command == question && card.details && card.status == TaskStatus.SUBMITTED.name
+                    card.details && card.status == TaskStatus.SUBMITTED.name
                 } == true
             }
-            assertEquals(3L, result.transcript!!.length)
+            val feed = checkNotNull(result.transcript)
+            assertEquals(3L, feed.length)
+            scenario.onActivity { activity ->
+                val host = activity.supportFragmentManager.fragments.filterIsInstance<HomeFlutterFragment>()
+                    .single { it.rendered?.composer != null }
+                val line = checkNotNull(host.readMessages(result.activeId, feed.version, feed.length)).first()
+                assertEquals(feed.cards.single().index, line.index)
+                assertEquals(question, line.instruction ?: line.body)
+            }
             assertTrue(result.composer!!.draft.isEmpty())
             capture("home-task-card")
             val intent = launches.single()

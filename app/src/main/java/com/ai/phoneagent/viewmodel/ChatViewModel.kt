@@ -27,6 +27,7 @@ import com.ai.phoneagent.home.ChatClient
 import com.ai.phoneagent.home.ChatProtocol
 import com.ai.phoneagent.home.ChatReply
 import com.ai.phoneagent.home.ChatStream
+import com.ai.phoneagent.home.ChildResult
 import com.ai.phoneagent.home.ConversationBook
 import com.ai.phoneagent.home.SetupRequired
 import com.ai.phoneagent.home.imageMime
@@ -37,15 +38,16 @@ import com.ai.phoneagent.net.AutoGlmClient
 import com.ai.phoneagent.net.ChatRequestOwner
 import com.ai.phoneagent.home.LiveTurn
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.SharingStarted
-import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** Activity-retained state. No Activity, launcher, navigation or Flutter engine is retained. */
 internal class ChatViewModel(
@@ -110,10 +112,9 @@ internal class ChatViewModel(
         val response: ChatReply,
     ) {
         var runId: String? = null
-        val devices = response.devices
-        val results = linkedMapOf<String, TaskSnapshot>()
-        val next get() = devices.getOrNull(results.size)
-        var terminal: TaskSnapshot? = null
+        val results = mutableListOf<ChildResult>()
+        var next = checkNotNull(response.handoff)
+        var complete = false
     }
     private val parents = mutableMapOf<Long, ParentTurn>()
 
@@ -131,9 +132,7 @@ internal class ChatViewModel(
                 readFailed = true
                 return@launch
             }
-            runtime.task.filterNotNull().collect { task ->
-                if (task.status.isTerminal) receive(task)
-            }
+            runtime.completions.collect(::receive)
         }
     }
 
@@ -320,12 +319,17 @@ internal class ChatViewModel(
         if (updated === current) return
         change(updated)
         val parent = parents.values.singleOrNull { it.runId == task.runId } ?: return
-        val call = parent.next?.takeIf { it.instruction == task.goal } ?: return
-        parent.results[call.id] = task.copy(log = "")
-        // Never schedule another operation after cancellation, a failed or
-        // uncertain outcome, or a user/provider change.
-        val next = parent.next
-        if (next != null && task.status == TaskStatus.SUCCEEDED && profile.value == parent.profile) {
+        parent.results += ChildResult(parent.next.id, task)
+        // A changed provider must never receive a previous provider's tool data.
+        val next = try {
+            check(profile.value == parent.profile)
+            ChatProtocol.nextDevice(parent.response.calls, parent.results)
+        } catch (_: Exception) {
+            parents.remove(parent.conversation)
+            return finish(parent.conversation, R.string.home_reply_unavailable)
+        }
+        if (next != null) {
+            parent.next = next
             val proposal = StoredMessageRecord(app.getString(R.string.app_name), next.instruction, false,
                 automationBackground = next.background, card = StoredTaskCard(next.instruction, inspectApp = next.inspectApp), structured = true)
             parent.runId = null
@@ -338,20 +342,15 @@ internal class ChatViewModel(
                 parent.response.autoEligible) countdownCandidate = proposal
             return
         }
-        for (skipped in parent.devices.drop(parent.results.size)) {
-            parent.results[skipped.id] = TaskSnapshot("", skipped.instruction, task.startedAt, TaskStatus.INTERRUPTED,
-                message = app.getString(R.string.home_child_skipped))
-        }
-        parent.terminal = task
+        parent.complete = true
         resumeParent()
     }
 
     /** A second conversation can generate while a child runs. Serialize the
      * return leg behind that stream, and consume the binding before any IO. */
     private fun resumeParent() {
-        val parent = parents.values.firstOrNull { it.terminal != null } ?: return
+        val parent = parents.values.firstOrNull { it.complete } ?: return
         val id = parent.conversation
-        val task = checkNotNull(parent.terminal)
         if (!owner.begin(id)) return
         parents.remove(id)
         generating = true
@@ -359,14 +358,16 @@ internal class ChatViewModel(
             try {
                 val row = book?.rows?.firstOrNull { it.id == id } ?: return@launch
                 val last = row.messages.lastOrNull() ?: return@launch
-                if (last.runId != task.runId || last.card?.outcome != task.status.name) return@launch
+                if (last.runId != parent.runId || last.card?.outcome != parent.results.last().status) return@launch
                 if (profile.value != parent.profile) return@launch finish(id, R.string.home_reply_unavailable)
                 val connection = client.connect(parent.profile, parent.images, parent.effort)
                 val history = client.history(row.messages, parent.plan, parent.retry)
-                val receipt = ChatProtocol.receipt(parent.response, parent.results)
-                currentCoroutineContext().ensureActive()
+                val receipt = withContext(Dispatchers.Default) {
+                    ChatProtocol.receipt(parent.response, parent.results, app.getString(R.string.home_child_skipped))
+                }
+                if (profile.value != parent.profile) return@launch finish(id, R.string.home_reply_unavailable)
                 val now = SystemClock.elapsedRealtime()
-                val display = LiveTurn(id, "result-${task.runId}", app.getString(R.string.app_name))
+                val display = LiveTurn(id, "result-${parent.runId}", app.getString(R.string.app_name))
                 val request = ChatStream(connection, display)
                 stream = request
                 val answer = request.collect(history, parent.retry, receipt)
@@ -399,8 +400,9 @@ internal class ChatViewModel(
             card = StoredTaskCard(task.goal), structured = true,
         )
         val next = current.update(rowId) { it.turn(it.messages + card, task.startedAt) }
-        // A fast system handoff can finish before the launch event is collected.
-        change(next.reconcile(runtime.task.value))
+        // A late launch notification carries its own terminal result. Never
+        // reconcile unrelated cards against whichever task is on screen now.
+        change(next.receipt(task))
         if (rowId == current.activeId) {
             disarm()
             scrollSignal++
@@ -414,8 +416,8 @@ internal class ChatViewModel(
             card.rejected || (expected.runId != null && card.outcome == null)) return false
         val pending = parents[rowId]
         if (pending != null) {
-            if (pending.card !== expected || pending.runId != null || pending.next?.instruction != card.instruction ||
-                pending.next?.inspectApp != card.inspectApp) return false
+            if (pending.card !== expected || pending.runId != null || pending.next.instruction != card.instruction ||
+                pending.next.inspectApp != card.inspectApp || pending.next.background != expected.automationBackground) return false
             if (profile.value != pending.profile) {
                 events.trySend(Notice(R.string.home_profile_changed))
                 return false

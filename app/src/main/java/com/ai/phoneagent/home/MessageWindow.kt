@@ -16,6 +16,8 @@ internal class MessageWindow(private val row: ConversationRecord, previous: Mess
             val old = row.messages[i]
             val new = next.messages[i]
             old === new || old.card != null && new.card != null &&
+                old.card.instruction == new.card.instruction && old.card.inspectApp == new.card.inspectApp &&
+                old.automationBackground == new.automationBackground &&
                 old.author == new.author && old.content == new.content &&
                 old.isUser == new.isUser && old.thinking == new.thinking &&
                 old.thinkingDurationMs == new.thinkingDurationMs && old.attachments == new.attachments
@@ -32,13 +34,17 @@ internal class MessageWindow(private val row: ConversationRecord, previous: Mess
         var index = before.toInt()
         while (index > 0 && lines.size < 24) {
             val record = row.messages[--index]
-            val size = record.content.length + (record.thinking?.length ?: 0)
+            val task = record.card
+            val instruction = task?.instruction?.takeUnless { it == record.content }
+            val size = record.content.length + (record.thinking?.length ?: 0) +
+                (instruction?.length ?: 0) + (task?.inspectApp?.length ?: 0)
             if (lines.isNotEmpty() && size > remaining) break
             remaining -= size
             lines += TranscriptLine(
                 index = index.toLong(), author = record.author, body = record.content,
                 isUser = record.isUser, files = record.attachments.map { it.fileName },
-                retryable = firstPrompt in 0..index && record.card == null,
+                retryable = firstPrompt in 0..index && task == null,
+                instruction = instruction, background = record.automationBackground, inspectApp = task?.inspectApp,
                 thinking = record.thinking, thinkingMs = record.thinkingDurationMs,
             )
         }

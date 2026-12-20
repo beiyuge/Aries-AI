@@ -61,10 +61,19 @@ class HomeRouterTest {
         assertEquals("定个闹钟", request.captured.automationTask)
         verify(exactly = 0) { chat.replaceDraft(any()) }
         assertEquals(HomeDraft(1L, 5L), request.captured.draft)
-        router.handle(LaunchEvent.DraftAccepted(HomeDraft(1L, 5L), TaskSnapshot("task", "定个闹钟", 1)))
+        router.handle(LaunchEvent.DraftAccepted(HomeDraft(1L, 5L), MutableStateFlow(TaskSnapshot("task", "定个闹钟", 1))))
         verify(exactly = 1) { chat.replaceDraft("") }
         verify(exactly = 1) { chat.recordTask(1L, TaskSnapshot("task", "定个闹钟", 1)) }
         verify(exactly = 0) { chat.generate(any(), any()) }
+    }
+
+    @Test fun lateLaunchUsesItsOwnReceiptEvenIfTheDeviceIsBusyAgain() {
+        val run = MutableStateFlow(TaskSnapshot("clock", "定个闹钟", 1))
+        val event = LaunchEvent.DraftAccepted(HomeDraft(1L, 5L), run)
+        run.value = run.value.copy(status = com.ai.phoneagent.core.automation.TaskStatus.SUBMITTED)
+        every { automation.busy } returns true
+        router.handle(event)
+        verify(exactly = 1) { chat.recordTask(1L, run.value) }
     }
 
     @Test fun ordinaryChatAndAttachedPromptsStayInChatWhileBusyTasksKeepTheirDraft() {
@@ -142,10 +151,10 @@ class HomeRouterTest {
     @Test fun acceptingTheEarlierDraftCannotEraseANewEditOrAnIdenticalDraftInAnotherChat() {
         assertTrue(router.submit())
         every { chat.draft } returns "改成八点"
-        router.handle(LaunchEvent.DraftAccepted(HomeDraft(1L, 5L), TaskSnapshot("task", "定个闹钟", 1)))
+        router.handle(LaunchEvent.DraftAccepted(HomeDraft(1L, 5L), MutableStateFlow(TaskSnapshot("task", "定个闹钟", 1))))
         every { chat.draftVersion } returns 6L
         every { chat.draft } returns "定个闹钟"
-        router.handle(LaunchEvent.DraftAccepted(HomeDraft(1L, 5L), TaskSnapshot("task", "定个闹钟", 1)))
+        router.handle(LaunchEvent.DraftAccepted(HomeDraft(1L, 5L), MutableStateFlow(TaskSnapshot("task", "定个闹钟", 1))))
         verify(exactly = 0) { chat.replaceDraft(any()) }
     }
 

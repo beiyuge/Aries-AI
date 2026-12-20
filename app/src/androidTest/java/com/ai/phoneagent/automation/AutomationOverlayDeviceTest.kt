@@ -23,6 +23,7 @@ import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
@@ -42,14 +43,14 @@ class AutomationOverlayDeviceTest {
         val runtime = GlobalContext.get().get<AutomationRuntime>()
         val overlay = GlobalContext.get().get<AutomationOverlay>()
         val old = runtime.restoredTask()
-        val initial = TaskSnapshot("overlay-test", "闹钟测试", 1, steps = 2, sequence = 1)
+        val initial = TaskSnapshot("overlay-test", "闹钟测试", 1, steps = 2, sequence = 1, maxSteps = 30)
         val events = Channel<ControlEvent>(4)
         fun consume() = events.tryReceive().getOrThrow()
         fun assertNoCommand() = assertTrue(events.tryReceive().isFailure)
-        assertTrue(runtime.reserve(initial, events))
+        assertNotNull(runtime.reserve(initial, events))
         try {
             withContext(Dispatchers.Main) {
-                overlay.attach(service, initial, 30, runtime::submit)
+                overlay.attach(service, initial, runtime::submit)
                 val panel = checkNotNull(overlay.view) { "WindowManager refused the accessibility overlay" }
                 val body = panel.findViewById<View>(R.id.automation_panel_body)
                 val header = panel.findViewById<View>(R.id.automation_panel_header)

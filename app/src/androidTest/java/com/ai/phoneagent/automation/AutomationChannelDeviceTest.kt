@@ -313,7 +313,7 @@ class AutomationChannelDeviceTest {
                 val overlay = services.get<AutomationOverlay>()
                 val confirmedByWindow = kotlinx.coroutines.CompletableDeferred<Unit>()
                 withContext(Dispatchers.Main) {
-                    overlay.attach(service, initial, spec.config.maxSteps) { run, seq, event ->
+                    overlay.attach(service, initial) { run, seq, event ->
                         val sent = run == spec.runId && seq == event.token && event.type == "accept" &&
                             controls.trySend(event).isSuccess
                         if (sent) confirmedByWindow.complete(Unit)

@@ -33,9 +33,14 @@ class AutomationResultIdentityTest {
         repository.saveResult(false, "reported", 4, 200, "", "other", "goal", 110, "MODEL_REPORTED_COMPLETE",
             level = "CAUTIOUS")
         assertEquals("MODEL_REPORTED_COMPLETE", repository.recoverInterrupted().status)
+        repository.saveResult(true, "handed off", 1, 240, "", "alarm", "goal", 230, "SUBMITTED")
+        val submitted = repository.recoverInterrupted()
+        assertEquals("SUBMITTED", submitted.status)
+        assertFalse(submitted.success)
         repository.saveResult(true, "legacy", 1, 300, "", "old", "goal", 250)
         val legacy = repository.recoverInterrupted()
         assertEquals("SUCCEEDED", legacy.status)
+        assertTrue(legacy.success)
         assertEquals("", legacy.level)
         repository.clearAll()
     }

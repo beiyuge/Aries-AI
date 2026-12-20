@@ -1,6 +1,5 @@
 package com.ai.phoneagent.core.automation
 
-import com.ai.phoneagent.core.config.AgentConfiguration
 import com.ai.phoneagent.net.AriesApiClient
 import com.ai.phoneagent.net.AutoGlmClient
 import com.ai.phoneagent.net.AutomationToolClient
@@ -78,7 +77,7 @@ class AutomationTransportTest {
     }
 
     private fun client(url: String, effort: ReasoningEffort = ReasoningEffort.DEFAULT, model: String = "test") =
-        AutomationToolClient("Bearer fake", url, model, AgentConfiguration.DEFAULT, effort)
+        AutomationToolClient("Bearer fake", url, model, effort)
 
     @Test fun nativeToolsPreserveReceiptsAndImagesWithoutExposingReasoning() = runBlocking {
         withServer(native) { url, requests ->
@@ -226,6 +225,12 @@ class AutomationTransportTest {
         val badReplies = listOf(
             Reply(200, "private"),
             Reply(200, """{"choices":[]}"""),
+            Reply(200, """{"choices":[{"index":1,"message":{"tool_calls":[$call]}}]}"""),
+            Reply(200, """{"choices":[{"finish_reason":false,"message":{"tool_calls":[$call]}}]}"""),
+            Reply(200, """{"choices":[{"finish_reason":"stop","message":{"tool_calls":[$call]}}]}"""),
+            Reply(200, """{"choices":[{"message":{"refusal":{"reason":"private"},"tool_calls":[$call]}}]}"""),
+            Reply(200, """{"choices":[{"message":{"function_call":{"name":"legacy"},"tool_calls":[$call]}}]}"""),
+            Reply(200, """{"choices":[{"delta":{"role":"user"},"message":{"tool_calls":[$call]}}]}"""),
             Reply(200, """{"choices":[{"finish_reason":"length","message":{"tool_calls":[$call]}}]}"""),
             Reply(200, """{"choices":[{"message":{"role":"user","tool_calls":[$call]}}]}"""),
             Reply(200, """{"error":{"message":"private"},"choices":[{"message":{"tool_calls":[$call]}}]}"""),
@@ -272,6 +277,15 @@ class AutomationTransportTest {
         assertEquals(JsonPrimitive(true), client(qwen, ReasoningEffort.LOW).payload(input)["enable_thinking"])
         assertEquals(JsonPrimitive(false), client(qwen, ReasoningEffort.NONE).payload(input)["enable_thinking"])
         assertFalse("enable_thinking" in client(qwen).payload(input))
+    }
+
+    @Test fun nativeTextAndMissingCallsRequestAReplanWithoutRunningText() {
+        val client = client("https://api.deepseek.com")
+        for (finish in listOf("stop", "tool_calls")) {
+            val result = client.readMessage(
+                """{"choices":[{"finish_reason":"$finish","message":{"content":"$finish","reasoning_content":"private"}}]}""")
+            assertEquals(Json.parseToJsonElement("""{"role":"assistant","tool_calls":[]}"""), result)
+        }
     }
 
     @Test fun reasoningContinuationIsPrivateToMatchingDeepSeekTurn() {
@@ -335,7 +349,7 @@ class AutomationTransportTest {
     @Test fun http429PreservesRetryAfterAndConnectionReuse() = runBlocking {
         withServer(Reply(429, "rate limited", "2"), native) { url, _ ->
             val reuse = CopyOnWriteArrayList<Boolean>()
-            val client = AutomationToolClient("fake", url, "test", AgentConfiguration.DEFAULT, ReasoningEffort.DEFAULT) { pooled, bytes ->
+            val client = AutomationToolClient("fake", url, "test", ReasoningEffort.DEFAULT) { pooled, bytes ->
                 check(bytes > 0)
                 reuse += requireNotNull(pooled)
             }

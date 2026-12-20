@@ -180,8 +180,6 @@ class AppPreferencesRepository(
 
     internal val chatProfileFlow: Flow<ChatProfile> = providers.snapshots.map { it.chat }
 
-    val apiUseLocalModelFlow: Flow<Boolean> = chatProfileFlow.map { it.local }
-
     val ariesApiSectionUnlockedFlow: Flow<Boolean> =
         readyPrefsFlow.map { prefs ->
             prefs[Keys.ariesApiSectionUnlocked] ?: false

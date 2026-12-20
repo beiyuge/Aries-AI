@@ -1,6 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../core/task_api.g.dart';
+
+typedef MessageAction =
+    Future<bool> Function(HomeCommand command, {String? value});
 typedef SaveFile = Future<bool> Function(String extension, Uint8List data);
 typedef OpenLink = Future<bool> Function(String url);
 

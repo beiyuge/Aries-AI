@@ -29,6 +29,7 @@ pub struct Turn {
     pub run_id: String,
     pub sequence: u64,
     pub steps: u32,
+    pub max_steps: u32,
     pub background: Option<bool>,
     pub status: Status,
     pub prompt_id: u64,
@@ -415,6 +416,7 @@ pub fn run<H: Host>(task: Task, host: &mut H) -> Result<Turn, H::Error> {
             run_id: session.agent.run_id().to_owned(),
             sequence,
             steps: session.agent.steps,
+            max_steps: session.agent.config.max_steps,
             background,
             status: status(&effect),
             prompt_id: if matches!(effect, Effect::Ask { .. }) {

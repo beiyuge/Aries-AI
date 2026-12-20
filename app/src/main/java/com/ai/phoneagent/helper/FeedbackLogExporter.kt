@@ -121,6 +121,7 @@ object FeedbackLogExporter {
         val time = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date(lastResult.time))
         return buildString {
             appendLine("time=$time")
+            appendLine("status=${lastResult.status}")
             appendLine("success=${lastResult.success}")
             appendLine("steps=${lastResult.steps}")
             appendLine("message=${lastResult.message}")

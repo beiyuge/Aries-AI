@@ -22,6 +22,8 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -43,8 +45,8 @@ class TaskPageDeviceTest {
             TaskStatus.WAITING_INPUT, 2, "第 1 步  正在定位应用\n第 2 步  等待用户处理",
             "你希望从哪个城市出发？", 5, 5, isolated = true, level = "BALANCED")
         try {
-            assertTrue(runtime.reserve(initial))
-            assertFalse(runtime.reserve(initial.copy(runId = "parallel")))
+            assertNotNull(runtime.reserve(initial))
+            assertNull(runtime.reserve(initial.copy(runId = "parallel")))
             ActivityScenario.launch(FragmentActivity::class.java).use { scenario ->
                 scenario.awaitHostFocus()
                 scenario.onActivity { activity ->

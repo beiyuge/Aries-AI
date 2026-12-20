@@ -68,7 +68,7 @@ internal class ChatStream(
             if (reply.calls.isNotEmpty()) {
                 val reads = mutableMapOf<String, JsonObject>()
                 for (call in reply.calls) {
-                    if (call.handoff != null) continue
+                    if (call.name == "run_automation") continue
                     if (stopped) return null
                     reads[call.id] = connection.read(call) { stopped }
                     currentCoroutineContext().ensureActive()

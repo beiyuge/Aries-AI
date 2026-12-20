@@ -4,6 +4,7 @@ import 'package:aries_ui/core/task_api.g.dart';
 import 'package:aries_ui/features/conversation/message.dart';
 import 'package:aries_ui/design_system/motion.dart';
 import 'package:aries_ui/features/home/home.dart';
+import 'package:clock/clock.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'home_test.dart' show FakeHome, composer, show, update, tap, field;
@@ -45,6 +46,7 @@ class _Host extends FakeHome {
   bool invalid = false;
   Completer<List<TranscriptLine>?>? delay;
   int size = 24;
+  TranscriptLine? proposal;
   @override
   Future<List<TranscriptLine>?> readMessages(
     int id,
@@ -56,6 +58,7 @@ class _Host extends FakeHome {
     if (invalid) return [line(before)];
     return List.generate(before.clamp(0, size), (n) {
       final i = before - 1 - n;
+      if (i == proposal?.index) return proposal!;
       return i.isEven ? line(i) : line(i, user: false, body: '回复 $i');
     });
   }
@@ -167,22 +170,29 @@ void main() {
         cards: [
           TranscriptCard(
             index: 1,
-            command: '定个闹钟',
-            status: action == CardAction.confirm ? 'PROPOSED' : 'STOPPING',
+            rejected: false,
+            status: action == CardAction.cancel ? 'RUNNING' : null,
             enabled: enabled,
             details: true,
             action: action,
-            countdown: action == CardAction.confirm ? 3 : null,
+            countdownEndsAtMs: action == CardAction.confirm
+                ? clock.now().millisecondsSinceEpoch + 3000
+                : null,
           ),
         ],
       ),
     );
-    final host = _Host(task(1, CardAction.confirm, true));
+    final host = _Host(task(1, CardAction.confirm, true))
+      ..proposal = (line(1, user: false, body: '定个闹钟')..background = false);
     await show(t, host, width: 320, height: 820, scale: 1.3);
     expect(find.byIcon(Icons.pan_tool_alt_outlined), findsOneWidget);
     expect(find.byIcon(Icons.check_circle_outline), findsNothing);
+    expect(find.text('定个闹钟'), findsOneWidget);
+    expect(find.text('在主屏幕执行'), findsOneWidget);
+    expect(find.text('立即执行 · 3 秒'), findsOneWidget);
     await tap(t, find.text('任务详情'));
-    await tap(t, find.text('立即执行 · 3 秒'));
+    // Scrolling the button into view may tick the clock.
+    await tap(t, find.textContaining('立即执行'));
     expect(host.events, [
       (1, HomeCommand.taskDetails, 1, ''),
       (1, HomeCommand.taskAction, 1, ''),
@@ -198,6 +208,51 @@ void main() {
     expect(t.takeException(), isNull);
   });
 
+  testWidgets('only the clock label ticks and expiry never sends a command', (
+    t,
+  ) async {
+    final end = clock.now().millisecondsSinceEpoch + 5000;
+    HomeFrame proposal(int revision, {String? blocker}) => view(
+      revision: revision,
+      messages: feed(
+        cards: [
+          TranscriptCard(
+            index: 1,
+            rejected: false,
+            details: false,
+            enabled: blocker == null,
+            action: blocker == null ? CardAction.confirm : null,
+            blocker: blocker,
+            countdownEndsAtMs: blocker == null ? end : null,
+          ),
+        ],
+      ),
+    );
+    final host = _Host(proposal(1))
+      ..proposal = (line(1, user: false, body: '旧版消息')
+        ..instruction = '打开时钟看首页'
+        ..background = true
+        ..inspectApp = '时钟');
+    await show(t, host);
+    expect(find.text('打开时钟看首页'), findsOneWidget);
+    expect(find.text('在隔离屏幕中执行'), findsOneWidget);
+    expect(find.textContaining('仅查看 时钟'), findsOneWidget);
+    expect(find.text('立即执行 · 5 秒'), findsOneWidget);
+    await t.pump(const Duration(seconds: 2));
+    expect(find.text('立即执行 · 3 秒'), findsOneWidget);
+    await update(t, host, proposal(2));
+    expect(find.text('立即执行 · 5 秒'), findsNothing);
+    await t.pump(const Duration(seconds: 4));
+    expect(find.text('立即执行'), findsOneWidget);
+    expect(host.events, isEmpty);
+    await update(t, host, proposal(3, blocker: '日期不可用'));
+    expect(find.text('暂时无法执行'), findsOneWidget);
+    expect(find.text('日期不可用'), findsOneWidget);
+    expect(find.text('立即执行'), findsNothing);
+    expect(host.reads, hasLength(1));
+    expect(t.takeException(), isNull);
+  });
+
   testWidgets(
     'restored cards omit duplicate status but keep distinct excerpts',
     (t) async {
@@ -207,7 +262,7 @@ void main() {
           cards: [
             TranscriptCard(
               index: 1,
-              command: '查看首页',
+              rejected: false,
               status: 'OBSERVED',
               summary: summary,
               enabled: true,
@@ -235,7 +290,7 @@ void main() {
           cards: [
             TranscriptCard(
               index: 1,
-              command: '定个闹钟',
+              rejected: false,
               status: status,
               enabled: true,
               details: true,

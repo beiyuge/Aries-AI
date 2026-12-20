@@ -43,7 +43,8 @@ static VERIFY: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 pub fn parse(raw: &str, editor: bool) -> Option<Alarm> {
-    if raw.len() > 1024 || !raw.contains('闹') {
+    let limit = if editor { 128 } else { 96 };
+    if raw.len() > 1024 || !raw.contains('闹') || raw.encode_utf16().count() > limit {
         return None;
     }
     let compact: String = raw.chars().filter(|c| !c.is_whitespace()).collect();

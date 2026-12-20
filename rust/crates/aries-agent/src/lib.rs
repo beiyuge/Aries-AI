@@ -6,6 +6,7 @@ mod alarm_scene;
 pub mod chat;
 mod clock;
 mod device;
+pub mod entry;
 mod frame;
 mod guard;
 mod intent;

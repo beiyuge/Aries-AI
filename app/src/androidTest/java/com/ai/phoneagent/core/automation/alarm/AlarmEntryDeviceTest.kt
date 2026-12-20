@@ -83,8 +83,8 @@ class AlarmEntryDeviceTest {
                 val accepted = runBlocking { withTimeout(15_000) { vm.launchEvents.first() } }
                 check(accepted is AutomationViewModel.LaunchEvent.DraftAccepted)
                 assertEquals(AutomationViewModel.HomeDraft(1, 5), accepted.draft)
-                assertEquals(id, accepted.task.runId)
-                assertEquals(goal, accepted.task.goal)
+                assertEquals(id, accepted.run.value.runId)
+                assertEquals(goal, accepted.run.value.goal)
                 val waiting = checkNotNull(runtime.task.value)
                 assertEquals(goal, waiting.goal)
                 assertEquals(level, waiting.level)
@@ -100,6 +100,7 @@ class AlarmEntryDeviceTest {
                     assertEquals(19, intent.getIntExtra(AlarmClock.EXTRA_HOUR, -1))
                     assertEquals(30, intent.getIntExtra(AlarmClock.EXTRA_MINUTES, -1))
                     assertEquals(TaskStatus.SUBMITTED.name, results.getLastResultBlocking().status)
+                    assertFalse(results.getLastResultBlocking().success)
                     continue
                 }
                 assertEquals(TaskStatus.WAITING_INPUT, waiting.status)

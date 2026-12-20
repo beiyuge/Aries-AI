@@ -170,18 +170,16 @@ pub extern "system" fn Java_com_ai_phoneagent_automation_NativeAgent_chatContext
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_ai_phoneagent_automation_NativeAgent_canUseCountdown(
+pub extern "system" fn Java_com_ai_phoneagent_automation_NativeAgent_launchPlan(
     mut env: JNIEnv,
     _object: JObject,
-    instruction: JString,
-) -> jboolean {
-    catch_unwind(AssertUnwindSafe(|| {
-        let goal: String = env.get_string(&instruction).ok()?.into();
-        Some(aries_policy::can_use_countdown(&goal) as jboolean)
-    }))
-    .ok()
-    .flatten()
-    .unwrap_or(0)
+    input: JString,
+) -> jstring {
+    json_reply(&mut env, input, |raw| {
+        serde_json::from_str::<aries_agent::entry::Request>(raw)
+            .ok()?
+            .resolve()
+    })
 }
 
 #[unsafe(no_mangle)]
@@ -231,6 +229,19 @@ pub extern "system" fn Java_com_ai_phoneagent_automation_NativeAgent_webData(
         } else {
             aries_model::web::page(s, html != 0)
         }
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_ai_phoneagent_automation_NativeAgent_readCompletion(
+    mut env: JNIEnv,
+    _object: JObject,
+    body: JString,
+    text: jboolean,
+    preserve_reasoning: jboolean,
+) -> jstring {
+    json_reply(&mut env, body, |raw| {
+        aries_model::completion::decode(raw, text != 0, preserve_reasoning != 0)
     })
 }
 
@@ -330,6 +341,19 @@ pub extern "system" fn Java_com_ai_phoneagent_automation_NativeAgent_readStream<
     .ok()
     .flatten()
     .unwrap_or(ptr::null_mut())
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_ai_phoneagent_automation_NativeAgent_nextDevice(
+    mut env: JNIEnv,
+    _object: JObject,
+    input: JString,
+) -> jstring {
+    json_reply(&mut env, input, |raw| {
+        serde_json::from_str::<aries_model::delegation::Batch>(raw)
+            .ok()?
+            .next()
+    })
 }
 
 #[unsafe(no_mangle)]

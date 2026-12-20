@@ -2,13 +2,10 @@ import 'package:flutter/material.dart';
 import '../../core/task_api.g.dart';
 import '../../design_system/expressive.dart';
 import '../../design_system/motion.dart';
-import '../automation/task_state.dart';
 import 'chat_actions.dart';
 import 'rich_message.dart';
 import 'reveal_anchor.dart';
-
-typedef MessageAction =
-    Future<bool> Function(HomeCommand command, {String? value});
+import 'task_card.dart';
 
 /// A saved turn owns its controls. The identity of the source message is
 /// rechecked after an editor closes so an old answer cannot replace a new one.
@@ -165,7 +162,7 @@ class MessageView extends StatelessWidget {
                 elapsed: line.thinkingMs,
               ),
             if (task != null)
-              _TaskCard(card: task, send: send, pending: pending)
+              TaskCard(line: line, card: task, send: send, pending: pending)
             else if (body.isNotEmpty)
               RichMessage(
                 source: body,
@@ -366,146 +363,6 @@ class _ThinkingState extends State<_Thinking> {
                 ),
               ),
             ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _TaskCard extends StatelessWidget {
-  const _TaskCard({
-    required this.card,
-    required this.send,
-    required this.pending,
-  });
-  final TranscriptCard card;
-  final MessageAction send;
-  final bool pending;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
-    final state = TaskState.fromWire(card.status);
-    final (icon, label) = switch (card.status) {
-      'REJECTED' => (Icons.block_rounded, '已拒绝执行'),
-      'PROPOSED' => (Icons.pan_tool_alt_outlined, '等待确认'),
-      'BLOCKED' => (Icons.lock_outline_rounded, '暂时无法执行'),
-      'STARTING' => (Icons.hourglass_top_rounded, '正在启动'),
-      'STOPPING' => (Icons.stop_circle_outlined, '正在停止任务'),
-      _ => (
-        state.icon,
-        switch (state) {
-          TaskState.submitted => '已提交闹钟，请在时钟里核实',
-          TaskState.reported => '模型报告已完成 · 待核验',
-          TaskState.stopped => '任务已自动终止',
-          TaskState.cancelled => '任务已取消',
-          _ => state.title,
-        },
-      ),
-    };
-    final tone = state.error
-        ? colors.error
-        : state.done && state != TaskState.success
-        ? colors.onSurfaceVariant
-        : colors.primary;
-    final stop = card.action == CardAction.cancel;
-    final perform = card.enabled && !pending
-        ? () => send(HomeCommand.taskAction)
-        : null;
-    final action = switch (card.action) {
-      CardAction.retry => '重新执行',
-      CardAction.setup => '检查权限',
-      CardAction.authorize => '开启无障碍',
-      CardAction.confirm =>
-        card.countdown == null ? '立即执行' : '立即执行 · ${card.countdown} 秒',
-      CardAction.cancel => card.enabled ? '停止任务' : '正在停止',
-      null => null,
-    };
-    return Material(
-      color: colors.surfaceContainerLow,
-      borderRadius: BorderRadius.circular(Expressive.large),
-      child: Padding(
-        padding: const EdgeInsets.all(18),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              children: [
-                MotionSwap(
-                  child: Icon(icon, key: ValueKey(card.status), color: tone),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Semantics(
-                    liveRegion: true,
-                    child: Text(
-                      label,
-                      style: theme.textTheme.labelLarge?.copyWith(color: tone),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            SelectionArea(
-              child: Text(
-                card.command,
-                style: theme.textTheme.titleMedium?.copyWith(
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-            ),
-            if (card.background case final background?)
-              Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: Text(
-                  background ? '在隔离屏幕中执行' : '在主屏幕执行',
-                  style: theme.textTheme.labelLarge,
-                ),
-              ),
-            if (card.summary?.isNotEmpty == true && card.summary != label)
-              Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: Text(
-                  card.summary!,
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    color: colors.onSurfaceVariant,
-                  ),
-                ),
-              ),
-            if (card.details || action != null)
-              Padding(
-                padding: const EdgeInsets.only(top: 14),
-                child: Wrap(
-                  alignment: WrapAlignment.end,
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    if (card.details)
-                      FilledButton.tonal(
-                        onPressed: pending
-                            ? null
-                            : () => send(HomeCommand.taskDetails),
-                        child: const Text('任务详情'),
-                      ),
-                    if (action != null && card.action == CardAction.retry)
-                      OutlinedButton(onPressed: perform, child: Text(action))
-                    else if (action != null)
-                      FilledButton(
-                        style: stop
-                            ? FilledButton.styleFrom(
-                                backgroundColor: colors.errorContainer,
-                                foregroundColor: colors.onErrorContainer,
-                              )
-                            : null,
-                        onPressed: perform,
-                        child: Text(action),
-                      ),
-                  ],
-                ),
-              ),
           ],
         ),
       ),

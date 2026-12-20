@@ -28,6 +28,8 @@ import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.delay
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -36,6 +38,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
@@ -75,6 +79,7 @@ class ChatViewModelTest {
         every { ui.thinkingExpandedByDefaultFlow } returns flowOf(false)
         every { ui.plainMessagesFlow } returns flowOf(false)
         every { runtime.task } returns task
+        every { runtime.completions } returns task.filterNotNull().filter { it.status.isTerminal }
         every { runtime.options } returns MutableStateFlow(null)
         coEvery { runtime.restoredTask() } returns null
         coEvery { archive.open(true) } returns original
@@ -162,7 +167,8 @@ class ChatViewModelTest {
         val run = TaskSnapshot("alarm-1", "定个闹钟", 20)
         val done = run.copy(status = TaskStatus.SUBMITTED, message = "已交给时钟")
         task.value = done
-        vm.recordTask(1L, run)
+        task.value = run.copy(runId = "another-run")
+        vm.recordTask(1L, done)
         vm.recordTask(1L, run)
         val saved = checkNotNull(vm.book)
         assertEquals(2L, saved.activeId)
@@ -173,14 +179,27 @@ class ChatViewModelTest {
         assertFalse(local.isUser)
         assertTrue(local.structured)
         assertEquals(run.runId, local.runId)
-        assertEquals(run.goal, local.card!!.instruction)
-        assertEquals("SUBMITTED", local.card!!.outcome)
-        assertEquals(listOf("已交给时钟"), local.card!!.logs)
+        val receipt = checkNotNull(local.card)
+        assertEquals(run.goal, receipt.instruction)
+        assertEquals("SUBMITTED", receipt.outcome)
+        assertEquals(listOf("已交给时钟"), receipt.logs)
         assertNull(vm.countdownCandidate)
         vm.delete(1L)
         vm.recordTask(1L, run)
         assertTrue(vm.book!!.rows.none { it.id == 1L })
         coVerify(exactly = 0) { client.connect(any(), any(), any()) }
+    }
+
+    @Test fun lateDirectLaunchCannotInterruptAnotherChatsPendingResult() {
+        vm.load(true)
+        assertTrue(vm.bindRun(1L, 1, card, "parent"))
+        val other = TaskSnapshot("direct", "定个闹钟", 40)
+        task.value = other
+        vm.recordTask(2L, other)
+        assertNull(vm.book!!.active.messages.last().card!!.outcome)
+        task.value = TaskSnapshot("parent", "打开时钟", 35, TaskStatus.OBSERVED)
+        assertEquals("OBSERVED", vm.book!!.active.messages.last().card!!.outcome)
+        assertNull(vm.book!!.rows.last().messages.last().card!!.outcome)
     }
 
     @Test fun activeDirectTaskCreatesATitledChatAndReceivesOnlyItsOwnResult() {
@@ -243,17 +262,46 @@ class ChatViewModelTest {
 
     private suspend fun idle() = withTimeout(10_000) { while (vm.generating) delay(10) }
 
+    private fun batch(inspectCount: Int, time: Boolean): String {
+        val calls = buildList<JsonObject> {
+            fun call(id: String, name: String, args: JsonObject) {
+                val index = size
+                add(buildJsonObject {
+                    put("index", index)
+                    put("id", id)
+                    put("type", "function")
+                    put("function", buildJsonObject {
+                        put("name", name)
+                        put("arguments", args.toString())
+                    })
+                })
+            }
+            if (time) call("time", "get_time", buildJsonObject {})
+            listOf("时钟", "地图").forEachIndexed { index, app ->
+                call("call_${12 + index}", "run_automation", buildJsonObject {
+                    put("instruction", "打开$app")
+                    put("background", index == 1)
+                    if (index < inspectCount) put("inspect_app", app)
+                })
+            }
+        }
+        return """data: {"choices":[{"delta":{"tool_calls":[${calls.joinToString()}]},"finish_reason":"tool_calls"}]}""" + "\ndata: [DONE]"
+    }
+
     /** A real parent HTTP session with a deterministic Android child boundary. */
-    private fun delegation(multi: Boolean = false, block: suspend (List<JsonObject>, StoredMessageRecord) -> Unit) = runBlocking {
+    private fun delegation(
+        multi: Boolean = false,
+        inspectCount: Int = 0,
+        block: suspend (List<JsonObject>, StoredMessageRecord) -> Unit,
+    ) = runBlocking {
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         val requests = CopyOnWriteArrayList<JsonObject>()
         server.createContext("/chat/completions") { exchange ->
             exchange.use {
                 requests += Json.parseToJsonElement(it.requestBody.readBytes().decodeToString()).jsonObject
-                val sse = if (multi && requests.size == 1) """
-                    data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"time","type":"function","function":{"name":"get_time","arguments":"{}"}},{"index":1,"id":"call_12","type":"function","function":{"name":"run_automation","arguments":"{\"instruction\":\"打开时钟\",\"background\":false}"}},{"index":2,"id":"call_13","type":"function","function":{"name":"run_automation","arguments":"{\"instruction\":\"打开地图\",\"background\":true}"}}]},"finish_reason":"tool_calls"}]}
-                    data: [DONE]
-                """ else if (requests.size == 1) """
+                val sse = if ((multi || inspectCount > 0) && requests.size == 1) {
+                    batch(inspectCount, time = multi)
+                } else if (requests.size == 1) """
                     data: {"choices":[{"delta":{"role":"assistant","content":"我来查看。","reasoning_content":"内部思考"}}]}
                     data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_12","type":"function","function":{"name":"run_automation","arguments":"{\"instruction\":\"打开时"}}]}}]}
                     data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"钟\",\"background\":false}"}}]},"finish_reason":"tool_calls"}]}
@@ -393,6 +441,40 @@ class ChatViewModelTest {
         assertEquals(status.name, results.first().getValue("status").jsonPrimitive.content)
         assertEquals("INTERRUPTED", results.last().getValue("status").jsonPrimitive.content)
         assertTrue(results.all { it.getValue("verified").jsonPrimitive.content == "false" })
+        assertFalse(vm.book!!.active.messages.any { it.card?.instruction == "打开地图" })
+        assertNull(vm.countdownCandidate)
+    }
+
+    @Test fun twoScopedReadsCollectBothExcerptsWithoutTreatingEitherAsAWrite() = delegation(inspectCount = 2) { requests, first ->
+        assertEquals("时钟", first.card?.inspectApp)
+        val one = TaskSnapshot("run-12", "打开时钟", 10, TaskStatus.OBSERVED, steps = 1, message = "本次画面可见时钟")
+        task.value = one
+        val row = vm.book!!.active
+        val two = row.messages.last()
+        assertEquals("地图", two.card?.inspectApp)
+        assertEquals(true, two.automationBackground)
+        assertEquals(1, requests.size)
+        assertNull(two.runId)
+        assertTrue(vm.bindRun(row.id, row.messages.lastIndex, two, "run-13"))
+        task.value = one.copy(sequence = 2)
+        task.value = TaskSnapshot("run-13", "打开地图", 15, TaskStatus.OBSERVED, steps = 1, message = "本次画面可见地图")
+        idle()
+        assertEquals(2, requests.size)
+        val final = requests.last()
+        assertFalse("tools" in final)
+        val tools = final.getValue("messages").jsonArray.takeLast(2)
+        assertEquals(listOf("call_12", "call_13"), tools.map { it.jsonObject.getValue("tool_call_id").jsonPrimitive.content })
+        val receipts = tools.map { Json.parseToJsonElement(it.jsonObject.getValue("content").jsonPrimitive.content).jsonObject }
+        assertTrue(receipts.all { it.getValue("verified").jsonPrimitive.content == "false" })
+        assertEquals(listOf("本次画面可见时钟", "本次画面可见地图"), receipts.map { it.getValue("summary").jsonPrimitive.content })
+        assertTrue(vm.book!!.active.messages.none { it.card?.logs.orEmpty().any { line -> "画面可见" in line } })
+    }
+
+    @Test fun scopedReadNeverReleasesAQueuedWrite() = delegation(inspectCount = 1) { requests, _ ->
+        task.value = TaskSnapshot("run-12", "打开时钟", 10, TaskStatus.OBSERVED, steps = 1, message = "时钟")
+        idle()
+        assertEquals(2, requests.size)
+        assertTrue(requests.last().toString().contains("INTERRUPTED"))
         assertFalse(vm.book!!.active.messages.any { it.card?.instruction == "打开地图" })
         assertNull(vm.countdownCandidate)
     }

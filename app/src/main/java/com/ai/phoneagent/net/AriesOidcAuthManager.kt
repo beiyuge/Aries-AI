@@ -158,10 +158,6 @@ class AriesOidcAuthManager(
     /** 退出登录（当前无本地状态需要清理，占位返回 null）。 */
     suspend fun signOut(): String? = null
 
-    /** 获取当前 API access token；本实现中 token 由外部持有，故始终返回需重新登录。 */
-    suspend fun getApiAccessToken(): AuthResult =
-        AuthResult(success = false, message = "Aries API 登录已过期，请重新登录")
-
     /** 从站点读取 OIDC 开关、client_id、授权端点与 state，并组装回调地址。 */
     private fun fetchApiOAuthConfig(client: OkHttpClient): Result<ApiOAuthConfig> {
         val statusRequest = Request.Builder()

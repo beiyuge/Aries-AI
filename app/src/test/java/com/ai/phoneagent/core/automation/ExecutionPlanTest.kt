@@ -18,6 +18,20 @@ class ExecutionPlanTest {
         assertTrue(plan("设个闹钟再给小明发消息", none) is ExecutionPlan.Unavailable)
     }
 
+    @Test fun automaticStartIsBoundToTheCurrentLevelAndAValidRoute() {
+        fun resolve(goal: String, level: AutomationLevel, device: DeviceCapabilities = ready) =
+            ExecutionPlan.resolve(goal, level = level) { device }
+        assertEquals(ExecutionPlan.Start.COUNTDOWN, resolve("打开设置", AutomationLevel.BALANCED).start)
+        assertEquals(ExecutionPlan.Start.MANUAL, resolve("打开应用并转账", AutomationLevel.BALANCED).start)
+        assertEquals(ExecutionPlan.Start.MANUAL, resolve("打开设置", AutomationLevel.FULL, none).start)
+        assertEquals(ExecutionPlan.Start.IMMEDIATE, resolve("打开设置", AutomationLevel.FULL).start)
+        assertEquals(ExecutionPlan.Start.MANUAL, resolve("定个闹钟", AutomationLevel.BALANCED).start)
+        assertEquals(ExecutionPlan.Start.IMMEDIATE, resolve("定个闹钟", AutomationLevel.FULL).start)
+        assertTrue(ExecutionPlan.offlineAlarm("定个闹钟"))
+        assertFalse(ExecutionPlan.offlineAlarm("定个闹钟再给小明发消息"))
+        assertFalse(ExecutionPlan.offlineAlarm("打开时钟看看闹钟"))
+    }
+
     @Test fun generalTasksUseAvailableCapabilitiesWithoutRequestingMore() {
         for (binder in listOf(false, true)) for (granted in listOf(false, true)) {
             val device = DeviceCapabilities(true, true, binder, granted)
@@ -58,6 +72,7 @@ class ExecutionPlanTest {
         for (background in listOf(true, false)) {
             val route = ExecutionPlan.resolve("定个闹钟", background, inspectApp = "闹钟") { ready } as ExecutionPlan.Screen
             assertNull(route.editor)
+            assertTrue(route.modelRequired)
             val spec = RunSpec("id", "打开美团查看推荐", route.config, AutomationLevel.BALANCED,
                 "", "", "", true, background, inspectApp = "美团")
             assertEquals("\"美团\"", spec.configJson()["inspectApp"].toString())

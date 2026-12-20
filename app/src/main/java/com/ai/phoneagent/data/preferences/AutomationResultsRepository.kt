@@ -52,7 +52,7 @@ class AutomationResultsRepository(
             prefs[Keys.goal] = goal
             prefs[Keys.startedAt] = startedAt
             prefs[Keys.status] = status
-            prefs[Keys.lastResultSuccess] = success
+            prefs[Keys.lastResultSuccess] = status == "SUCCEEDED"
             prefs[Keys.lastResultMessage] = message
             prefs[Keys.lastResultSteps] = steps
             prefs[Keys.lastResultTime] = time
@@ -96,7 +96,9 @@ class AutomationResultsRepository(
 
     /** 从偏好项解码为 [LastResult]，缺失字段按默认值回填。 */
     private fun decode(prefs: androidx.datastore.preferences.core.Preferences) = LastResult(
-        success = prefs[Keys.lastResultSuccess] ?: false,
+        // Previous releases also marked SUBMITTED as successful. Only use
+        // the legacy boolean for records that predate the status field.
+        success = prefs[Keys.status]?.let { it == "SUCCEEDED" } ?: (prefs[Keys.lastResultSuccess] == true),
         message = prefs[Keys.lastResultMessage].orEmpty(),
         steps = prefs[Keys.lastResultSteps] ?: 0,
         time = prefs[Keys.lastResultTime] ?: 0L,

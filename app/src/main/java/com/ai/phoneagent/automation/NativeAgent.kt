@@ -7,7 +7,7 @@ import com.ai.phoneagent.core.automation.ReasoningEffort
 import com.ai.phoneagent.core.automation.alarm.ClockGoal
 import com.ai.phoneagent.core.automation.alarm.ReviewedAlarm
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.boolean
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -21,8 +21,10 @@ internal object NativeAgent {
     external fun changeProviders(request: String): String?
     external fun discoverModels(listing: String): String?
     external fun providerPlan(profile: String): String?
+    external fun readCompletion(body: String, text: Boolean, preserveReasoning: Boolean): String?
     external fun readStream(port: ChatPort, catalog: String, progress: String): String?
     external fun webData(raw: String, search: Boolean, html: Boolean): String?
+    external fun nextDevice(batch: String): String?
     external fun toolReceipt(input: String): String?
     external fun localDelta(state: String, chunk: String, elapsed: Long, finish: Boolean): String?
     external fun textMessages(input: String): String?
@@ -31,7 +33,7 @@ internal object NativeAgent {
     external fun readChat(raw: String, stored: Boolean): String?
     external fun previewChat(raw: String): String?
     external fun chatContext(roles: String, retry: Int): String?
-    external fun canUseCountdown(instruction: String): Boolean
+    external fun launchPlan(input: String): String?
     external fun run(config: String, port: NativePort): String?
 }
 
@@ -49,20 +51,15 @@ internal interface ChatPort {
 
 @Serializable
 internal data class ChatHandoff(
-    val id: String, val instruction: String, val background: Boolean, val inspectApp: String? = null,
+    val id: String, val instruction: String, val background: Boolean,
+    @SerialName("inspect_app") val inspectApp: String? = null,
 )
 
 @Serializable
 internal data class ToolRequest(
     val id: String, val name: String, val arguments: JsonObject,
     val io: JsonObject? = null,
-) {
-    val handoff get() = if (name != "run_automation") null else ChatHandoff(
-        id, arguments.getValue("instruction").jsonPrimitive.content,
-        arguments.getValue("background").jsonPrimitive.boolean,
-        arguments["inspect_app"]?.jsonPrimitive?.content,
-    )
-}
+)
 
 /** Opaque continuation returned by Rust. Kept for one request only. */
 @Serializable
@@ -81,12 +78,6 @@ internal data class StreamEnd(
     val autoEligible: Boolean = false,
     val preserveReasoning: Boolean = false,
 )
-
-internal fun canUseCountdown(instruction: String): Boolean = try {
-    NativeAgent.canUseCountdown(instruction)
-} catch (_: LinkageError) {
-    false
-}
 
 enum class AutomationLevel { CAUTIOUS, BALANCED, CONVENIENT, FULL }
 
@@ -126,16 +117,11 @@ internal class RunSpec(
         }
         background?.let { put("background", it) }
         put("backgroundAvailable", config.screenMode != ScreenMode.ACCESSIBILITY)
-        put("idleTimeoutMs", config.idleTimeoutMs)
+        config.idleTimeoutMs?.let { put("idleTimeoutMs", it) }
         put("level", level.name)
         put("cloud", modelRequired && !local)
         put("verifyAlarmList", clockGoal?.verifyList == true)
         put("reasoningEffort", reasoningEffort.wire)
-        put("maxSteps", config.maxSteps)
-        put("maxModelRetries", config.maxModelRetries)
-        put("retryDelayMs", config.modelRetryBaseDelayMs)
-        put("maxHistoryTurns", config.maxHistoryTurns)
-        put("maxContextTokens", config.maxContextTokens)
     }
 }
 

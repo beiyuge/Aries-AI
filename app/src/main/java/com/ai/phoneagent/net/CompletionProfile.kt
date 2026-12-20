@@ -15,10 +15,7 @@ internal class CompletionProfile(
     model: String,
     effort: ReasoningEffort,
     stream: Boolean,
-    maxTokens: Int?,
-    temperature: Float?,
-    topP: Float?,
-    frequencyPenalty: Float?,
+    temperature: Float? = null,
     delegate: Boolean = false,
     web: Boolean = false,
     shizuku: Boolean = false,
@@ -41,10 +38,7 @@ internal class CompletionProfile(
         put("delegate", delegate)
         put("web", web)
         put("shizuku", shizuku)
-        maxTokens?.let { put("maxTokens", it) }
         temperature?.let { put("temperature", it) }
-        topP?.let { put("topP", it) }
-        frequencyPenalty?.let { put("frequencyPenalty", it) }
     }
     var plan = checkNotNull(negotiate(profile))
         private set

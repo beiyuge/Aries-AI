@@ -148,7 +148,7 @@ class SwipeChannelDeviceTest {
             }
             device.use {
                 withContext(Dispatchers.Main) {
-                    overlay.attach(service, initial, spec.config.maxSteps) { _, _, _ -> false }
+                    overlay.attach(service, initial) { _, _, _ -> false }
                 }
                 val result = try {
                     withTimeout(90_000) {

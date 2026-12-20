@@ -818,6 +818,9 @@ data class TranscriptLine (
   val isUser: Boolean,
   val files: List<String>,
   val retryable: Boolean,
+  val instruction: String? = null,
+  val background: Boolean? = null,
+  val inspectApp: String? = null,
   val thinking: String? = null,
   val thinkingMs: Long? = null
 )
@@ -830,9 +833,12 @@ data class TranscriptLine (
       val isUser = pigeonVar_list[3] as Boolean
       val files = pigeonVar_list[4] as List<String>
       val retryable = pigeonVar_list[5] as Boolean
-      val thinking = pigeonVar_list[6] as String?
-      val thinkingMs = pigeonVar_list[7] as Long?
-      return TranscriptLine(index, author, body, isUser, files, retryable, thinking, thinkingMs)
+      val instruction = pigeonVar_list[6] as String?
+      val background = pigeonVar_list[7] as Boolean?
+      val inspectApp = pigeonVar_list[8] as String?
+      val thinking = pigeonVar_list[9] as String?
+      val thinkingMs = pigeonVar_list[10] as Long?
+      return TranscriptLine(index, author, body, isUser, files, retryable, instruction, background, inspectApp, thinking, thinkingMs)
     }
   }
   fun toList(): List<Any?> {
@@ -843,6 +849,9 @@ data class TranscriptLine (
       isUser,
       files,
       retryable,
+      instruction,
+      background,
+      inspectApp,
       thinking,
       thinkingMs,
     )
@@ -855,7 +864,7 @@ data class TranscriptLine (
       return true
     }
     val other = other as TranscriptLine
-    return TaskApiPigeonUtils.deepEquals(this.index, other.index) && TaskApiPigeonUtils.deepEquals(this.author, other.author) && TaskApiPigeonUtils.deepEquals(this.body, other.body) && TaskApiPigeonUtils.deepEquals(this.isUser, other.isUser) && TaskApiPigeonUtils.deepEquals(this.files, other.files) && TaskApiPigeonUtils.deepEquals(this.retryable, other.retryable) && TaskApiPigeonUtils.deepEquals(this.thinking, other.thinking) && TaskApiPigeonUtils.deepEquals(this.thinkingMs, other.thinkingMs)
+    return TaskApiPigeonUtils.deepEquals(this.index, other.index) && TaskApiPigeonUtils.deepEquals(this.author, other.author) && TaskApiPigeonUtils.deepEquals(this.body, other.body) && TaskApiPigeonUtils.deepEquals(this.isUser, other.isUser) && TaskApiPigeonUtils.deepEquals(this.files, other.files) && TaskApiPigeonUtils.deepEquals(this.retryable, other.retryable) && TaskApiPigeonUtils.deepEquals(this.instruction, other.instruction) && TaskApiPigeonUtils.deepEquals(this.background, other.background) && TaskApiPigeonUtils.deepEquals(this.inspectApp, other.inspectApp) && TaskApiPigeonUtils.deepEquals(this.thinking, other.thinking) && TaskApiPigeonUtils.deepEquals(this.thinkingMs, other.thinkingMs)
   }
 
   override fun hashCode(): Int {
@@ -866,50 +875,58 @@ data class TranscriptLine (
     result = 31 * result + TaskApiPigeonUtils.deepHash(this.isUser)
     result = 31 * result + TaskApiPigeonUtils.deepHash(this.files)
     result = 31 * result + TaskApiPigeonUtils.deepHash(this.retryable)
+    result = 31 * result + TaskApiPigeonUtils.deepHash(this.instruction)
+    result = 31 * result + TaskApiPigeonUtils.deepHash(this.background)
+    result = 31 * result + TaskApiPigeonUtils.deepHash(this.inspectApp)
     result = 31 * result + TaskApiPigeonUtils.deepHash(this.thinking)
     result = 31 * result + TaskApiPigeonUtils.deepHash(this.thinkingMs)
     return result
   }
 }
 
-/** Generated class from Pigeon that represents data sent in messages. */
+/**
+ * Only mutable facts are republished when a task progresses. The device
+ * authorizes a single action and owns its timer. Flutter displays time left.
+ *
+ * Generated class from Pigeon that represents data sent in messages.
+ */
 data class TranscriptCard (
   val index: Long,
-  val command: String,
-  val status: String,
   val enabled: Boolean,
   val details: Boolean,
+  val rejected: Boolean,
+  val status: String? = null,
+  val blocker: String? = null,
   val summary: String? = null,
   val action: CardAction? = null,
-  val background: Boolean? = null,
-  val countdown: Long? = null
+  val countdownEndsAtMs: Long? = null
 )
  {
   companion object {
     fun fromList(pigeonVar_list: List<Any?>): TranscriptCard {
       val index = pigeonVar_list[0] as Long
-      val command = pigeonVar_list[1] as String
-      val status = pigeonVar_list[2] as String
-      val enabled = pigeonVar_list[3] as Boolean
-      val details = pigeonVar_list[4] as Boolean
-      val summary = pigeonVar_list[5] as String?
-      val action = pigeonVar_list[6] as CardAction?
-      val background = pigeonVar_list[7] as Boolean?
-      val countdown = pigeonVar_list[8] as Long?
-      return TranscriptCard(index, command, status, enabled, details, summary, action, background, countdown)
+      val enabled = pigeonVar_list[1] as Boolean
+      val details = pigeonVar_list[2] as Boolean
+      val rejected = pigeonVar_list[3] as Boolean
+      val status = pigeonVar_list[4] as String?
+      val blocker = pigeonVar_list[5] as String?
+      val summary = pigeonVar_list[6] as String?
+      val action = pigeonVar_list[7] as CardAction?
+      val countdownEndsAtMs = pigeonVar_list[8] as Long?
+      return TranscriptCard(index, enabled, details, rejected, status, blocker, summary, action, countdownEndsAtMs)
     }
   }
   fun toList(): List<Any?> {
     return listOf(
       index,
-      command,
-      status,
       enabled,
       details,
+      rejected,
+      status,
+      blocker,
       summary,
       action,
-      background,
-      countdown,
+      countdownEndsAtMs,
     )
   }
   override fun equals(other: Any?): Boolean {
@@ -920,20 +937,20 @@ data class TranscriptCard (
       return true
     }
     val other = other as TranscriptCard
-    return TaskApiPigeonUtils.deepEquals(this.index, other.index) && TaskApiPigeonUtils.deepEquals(this.command, other.command) && TaskApiPigeonUtils.deepEquals(this.status, other.status) && TaskApiPigeonUtils.deepEquals(this.enabled, other.enabled) && TaskApiPigeonUtils.deepEquals(this.details, other.details) && TaskApiPigeonUtils.deepEquals(this.summary, other.summary) && TaskApiPigeonUtils.deepEquals(this.action, other.action) && TaskApiPigeonUtils.deepEquals(this.background, other.background) && TaskApiPigeonUtils.deepEquals(this.countdown, other.countdown)
+    return TaskApiPigeonUtils.deepEquals(this.index, other.index) && TaskApiPigeonUtils.deepEquals(this.enabled, other.enabled) && TaskApiPigeonUtils.deepEquals(this.details, other.details) && TaskApiPigeonUtils.deepEquals(this.rejected, other.rejected) && TaskApiPigeonUtils.deepEquals(this.status, other.status) && TaskApiPigeonUtils.deepEquals(this.blocker, other.blocker) && TaskApiPigeonUtils.deepEquals(this.summary, other.summary) && TaskApiPigeonUtils.deepEquals(this.action, other.action) && TaskApiPigeonUtils.deepEquals(this.countdownEndsAtMs, other.countdownEndsAtMs)
   }
 
   override fun hashCode(): Int {
     var result = javaClass.hashCode()
     result = 31 * result + TaskApiPigeonUtils.deepHash(this.index)
-    result = 31 * result + TaskApiPigeonUtils.deepHash(this.command)
-    result = 31 * result + TaskApiPigeonUtils.deepHash(this.status)
     result = 31 * result + TaskApiPigeonUtils.deepHash(this.enabled)
     result = 31 * result + TaskApiPigeonUtils.deepHash(this.details)
+    result = 31 * result + TaskApiPigeonUtils.deepHash(this.rejected)
+    result = 31 * result + TaskApiPigeonUtils.deepHash(this.status)
+    result = 31 * result + TaskApiPigeonUtils.deepHash(this.blocker)
     result = 31 * result + TaskApiPigeonUtils.deepHash(this.summary)
     result = 31 * result + TaskApiPigeonUtils.deepHash(this.action)
-    result = 31 * result + TaskApiPigeonUtils.deepHash(this.background)
-    result = 31 * result + TaskApiPigeonUtils.deepHash(this.countdown)
+    result = 31 * result + TaskApiPigeonUtils.deepHash(this.countdownEndsAtMs)
     return result
   }
 }

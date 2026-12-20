@@ -21,7 +21,6 @@ dependencies = [
  "aries-agent",
  "aries-core",
  "aries-model",
- "aries-policy",
  "jni",
  "serde",
  "serde_json",

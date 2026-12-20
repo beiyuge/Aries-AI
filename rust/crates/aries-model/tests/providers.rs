@@ -15,6 +15,27 @@ fn setup(host: &str, model: &str, effort: &str) -> Value {
 }
 
 #[test]
+fn transport_defaults_are_owned_by_the_provider_plan() {
+    let mut input = json!({"model":"test","host":"example.org","effort":"default"});
+    let child = plan(&input).unwrap()["fields"].take();
+    assert_eq!(child["temperature"], 0.0);
+    assert_eq!(child["max_tokens"], 4096);
+    assert_eq!(child["top_p"], 0.85);
+    assert_eq!(child["frequency_penalty"], 0.2);
+    input["stream"] = json!(true);
+    let parent = plan(&input).unwrap()["fields"].take();
+    assert!(parent.get("temperature").is_none());
+    assert_eq!(parent["max_tokens"], 4096);
+    input["temperature"] = json!(0.7);
+    assert_eq!(plan(&input).unwrap()["fields"]["temperature"], 0.7);
+    input["host"] = json!("api.deepseek.com");
+    let thinking = plan(&input).unwrap()["fields"].take();
+    for key in ["temperature", "top_p", "frequency_penalty"] {
+        assert!(thinking.get(key).is_none());
+    }
+}
+
+#[test]
 fn effort_has_a_single_task_timeout() {
     for (effort, budget) in [
         ("default", 45),

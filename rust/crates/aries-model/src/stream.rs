@@ -107,22 +107,19 @@ impl Decoder {
         if chunk["choices"].as_array().is_some_and(Vec::is_empty) {
             return Event::Skip;
         }
-        let first = &chunk["choices"][0];
-        if self.finished
-            || !first.is_object()
-            || chunk["choices"].as_array().is_none_or(|a| a.len() != 1)
-            || (!first["index"].is_null() && first["index"] != 0)
-        {
+        let Some(first) = crate::completion::single_choice(&chunk) else {
+            self.invalid = true;
+            return Event::Skip;
+        };
+        if self.finished {
             self.invalid = true;
         }
         let message = match &first["delta"] {
             Value::Null => &first["message"],
             delta => delta,
         };
-        if (!message["role"].is_null() && message["role"] != "assistant")
-            || !message["refusal"].is_null()
-            || !message["function_call"].is_null()
-        {
+        // Providers may send a standalone finish marker with no delta.
+        if !message.is_null() && !crate::completion::assistant(message) {
             self.invalid = true;
         }
         let calls = &message["tool_calls"];

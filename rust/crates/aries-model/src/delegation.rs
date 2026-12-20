@@ -1,9 +1,11 @@
 //! A tool turn is one assistant message followed by exactly one result per ID.
 //! Raw observations, logs, attachments, credentials and device permissions
 //! never form part of the automation return channel.
-use crate::Call;
+use crate::{Call, MAX_CALLS};
+use aries_core::Terminal;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::collections::{BTreeMap, HashSet};
 
 const NAME: &str = "run_automation";
 
@@ -73,83 +75,123 @@ impl Delegation {
     }
 }
 
-#[derive(Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
-enum Status {
-    Succeeded,
-    Submitted,
-    ModelReportedComplete,
-    Observed,
-    Failed,
-    Cancelled,
-    Timeout,
-    Stop,
-    Interrupted,
-}
-
+/// An in-memory prefix of the device results, in execution order. The host
+/// binds each run ID to a pending card. Neither logs nor run IDs go on the wire.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct TaskResult {
-    status: Status,
+struct Completion {
+    id: String,
+    goal: String,
+    status: Terminal,
     steps: u32,
     summary: String,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct ResultItem {
-    id: String,
-    task: Option<TaskResult>,
-    read: Option<Value>,
+pub struct Batch {
+    calls: Vec<Call>,
+    #[serde(default)]
+    completed: Vec<Completion>,
+}
+
+/// A valid closed batch has no next task. A rejected binding has no Decision.
+#[derive(Serialize, Debug, PartialEq, Eq)]
+pub struct Decision {
+    task: Option<Delegation>,
+}
+
+impl Batch {
+    /// Replay at most MAX_CALLS original calls. Only a verified success permits
+    /// a general successor. A scoped observation can advance to another scoped
+    /// read, but never releases a later write, even across intervening reads.
+    pub fn next(&self) -> Option<Decision> {
+        if !(1..=MAX_CALLS).contains(&self.calls.len()) {
+            return None;
+        }
+        let mut ids = HashSet::new();
+        let mut results = self.completed.iter();
+        let mut task = None;
+        let mut closed = false;
+        let mut reads_only = false;
+        for call in &self.calls {
+            if !ids.insert(&call.id) {
+                return None;
+            }
+            let checked = Call::decode(&json!({"tool_calls":[call.wire()]}), 0).ok()?;
+            let device = match checked.name.as_str() {
+                NAME => Delegation::from_call(checked)?,
+                "get_time" | "web_search" | "fetch_webpage" | "shizuku_query" => continue,
+                _ => return None,
+            };
+            let scoped = device.inspect_app.is_some();
+            if closed || (reads_only && !scoped) {
+                closed = true;
+                continue;
+            }
+            let Some(done) = results.next() else {
+                task = Some(device);
+                closed = true;
+                continue;
+            };
+            if done.id != device.id || done.goal != device.instruction {
+                return None;
+            }
+            match done.status {
+                Terminal::Succeeded => {}
+                Terminal::Observed if scoped => reads_only = true,
+                _ => closed = true,
+            }
+        }
+        results.next().is_none().then_some(Decision { task })
+    }
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Receipt {
-    calls: Vec<Call>,
-    results: Vec<ResultItem>,
+    batch: Batch,
+    #[serde(default)]
+    reads: BTreeMap<String, Value>,
+    #[serde(default)]
+    skipped: String,
     content: String,
     reasoning_content: Option<String>,
 }
 
 impl Receipt {
-    pub fn messages(self) -> Option<Vec<Value>> {
-        use std::collections::HashSet;
-        if self.calls.len() != self.results.len()
-            || !(1..=crate::MAX_CALLS).contains(&self.calls.len())
-        {
-            return None;
+    pub fn messages(mut self) -> Option<Vec<Value>> {
+        if self.batch.next()?.task.is_some() {
+            return None; // The host cannot close a pending proposal by inventing a skip.
         }
-        let mut ids = HashSet::new();
         let mut out = vec![json!({"role":"assistant","content":self.content,
-            "tool_calls":self.calls.iter().map(Call::wire).collect::<Vec<_>>()})];
+            "tool_calls":self.batch.calls.iter().map(Call::wire).collect::<Vec<_>>()})];
         if let Some(raw) = self.reasoning_content {
-            // Only the negotiated provider's same-turn tool continuation.
-            // Preserve whitespace exactly and never mix it into visible text.
+            // Preserve the provider's same-turn continuation verbatim and only here.
             out[0]["reasoning_content"] = Value::String(raw);
         }
-        for (call, result) in self.calls.into_iter().zip(self.results) {
-            if call.id != result.id || !ids.insert(call.id.clone()) {
-                return None;
-            }
-            let raw = json!({"tool_calls":[call.wire()]});
-            let checked = Call::decode(&raw, 0).ok()?;
-            let data = match (call.name.as_str(), result.task, result.read) {
-                (NAME, Some(task), None) => {
-                    Delegation::from_call(checked)?;
-                    json!({"status":task.status,"verified":task.status==Status::Succeeded,
-                        "steps":task.steps,"summary":task.summary.trim().chars().take(1024).collect::<String>()})
+        let mut results = self.batch.completed.into_iter();
+        for call in self.batch.calls {
+            let data = if call.name == NAME {
+                let (status, steps, summary) = match results.next() {
+                    Some(result) => (result.status, result.steps, result.summary),
+                    None if !self.skipped.is_empty() => {
+                        (Terminal::Interrupted, 0, self.skipped.clone())
+                    }
+                    None => return None,
+                };
+                json!({"status":status, "verified":status == Terminal::Succeeded, "steps":steps,
+                    "summary":summary.trim().chars().take(1024).collect::<String>()})
+            } else {
+                let data = self.reads.remove(&call.id)?;
+                if !data.is_object() || data.to_string().len() > 65536 {
+                    return None;
                 }
-                (
-                    "get_time" | "web_search" | "fetch_webpage" | "shizuku_query",
-                    None,
-                    Some(data),
-                ) if data.is_object() && data.to_string().len() <= 65536 => data,
-                _ => return None,
+                data
             };
             out.push(json!({"role":"tool","tool_call_id":call.id,"content":data.to_string()}));
         }
-        Some(out)
+        self.reads.is_empty().then_some(out)
     }
 }
 
@@ -186,8 +228,9 @@ mod tests {
     fn an_inspection_has_an_explicit_target_and_returns_unverified_excerpts_to_its_own_call() {
         let mut value = request("OBSERVED");
         let target = json!({"instruction":"打开美团，看看首页有哪些吃的","background":true,"inspect_app":"美团"});
-        value["calls"][0]["arguments"] = target.clone();
-        value["results"][0]["task"]["summary"] =
+        value["batch"]["calls"][0]["arguments"] = target.clone();
+        value["batch"]["completed"][0]["goal"] = target["instruction"].clone();
+        value["batch"]["completed"][0]["summary"] =
             json!("com.sankuai.meituan 的本次画面可见\n· 美食\n· 城南面包店");
         let decode = |v: Value| serde_json::from_value::<Receipt>(v).unwrap().messages();
         let messages = decode(value.clone()).unwrap();
@@ -199,7 +242,7 @@ mod tests {
         .unwrap();
         assert_eq!(args, target);
         let result: Value = serde_json::from_str(messages[1]["content"].as_str().unwrap()).unwrap();
-        assert_eq!(result["summary"], value["results"][0]["task"]["summary"]);
+        assert_eq!(result["summary"], value["batch"]["completed"][0]["summary"]);
         assert_eq!(result["verified"], false);
         assert_eq!(result["status"], "OBSERVED");
         for app in [
@@ -212,16 +255,117 @@ mod tests {
             json!("app://美团"),
         ] {
             let mut wrong = value.clone();
-            wrong["calls"][0]["arguments"]["inspect_app"] = app;
+            wrong["batch"]["calls"][0]["arguments"]["inspect_app"] = app;
             assert!(decode(wrong).is_none());
         }
-        value["calls"][0]["arguments"]["click"] = json!(true);
+        value["batch"]["calls"][0]["arguments"]["click"] = json!(true);
         assert!(decode(value).is_none());
     }
 
     fn request(status: &str) -> Value {
-        json!({"calls":[{"id":"call_123","name":"run_automation","arguments":{"instruction":"设置明天的闹钟","background":false}}],
-          "results":[{"id":"call_123","task":{"status":status,"steps":6,"summary":"已发出请求"}}],"content":""})
+        json!({"batch":{
+            "calls":[{"id":"call_123","name":NAME,"arguments":{"instruction":"设置明天的闹钟","background":false}}],
+            "completed":[{"id":"call_123","goal":"设置明天的闹钟","status":status,"steps":6,"summary":"已发出请求"}]},
+            "content":""})
+    }
+
+    fn inspect(id: &str, app: &str) -> Value {
+        json!({"id":id,"name":NAME,"arguments":{"instruction":format!("打开{app}"),"background":false,"inspect_app":app}})
+    }
+
+    fn done(id: &str, app: &str, status: &str) -> Value {
+        json!({"id":id,"goal":format!("打开{app}"),"status":status,"steps":1,"summary":app})
+    }
+
+    fn advance(batch: &Value) -> Option<Decision> {
+        serde_json::from_value::<Batch>(batch.clone()).ok()?.next()
+    }
+
+    fn receipt(input: &Value) -> Option<Vec<Value>> {
+        serde_json::from_value::<Receipt>(input.clone())
+            .ok()?
+            .messages()
+    }
+
+    #[test]
+    fn consecutive_inspections_advance_without_unlocking_a_later_write() {
+        let mut input = json!({"batch":{"calls":[inspect("a","时钟"),
+            {"id":"t","name":"get_time","arguments":{}},inspect("b","地图"),
+            request("SUCCEEDED")["batch"]["calls"][0],inspect("c","美团")]},
+            "reads":{"t":{"hour":10}}, "content":"", "skipped":"跳过"});
+        assert_eq!(advance(&input["batch"]).unwrap().task.unwrap().id, "a");
+        assert!(receipt(&input).is_none());
+        input["batch"]["completed"] = json!([done("a", "时钟", "OBSERVED")]);
+        assert_eq!(advance(&input["batch"]).unwrap().task.unwrap().id, "b");
+        assert!(receipt(&input).is_none());
+        for status in ["OBSERVED", "SUCCEEDED", "FAILED"] {
+            input["batch"]["completed"] =
+                json!([done("a", "时钟", "OBSERVED"), done("b", "地图", status)]);
+            assert!(advance(&input["batch"]).unwrap().task.is_none());
+            let messages = receipt(&input).unwrap();
+            assert_eq!(messages.len(), 6);
+            let tools = &messages[1..];
+            let ids: Vec<_> = tools
+                .iter()
+                .map(|msg| msg["tool_call_id"].as_str().unwrap())
+                .collect();
+            assert_eq!(ids, ["a", "t", "b", "call_123", "c"]);
+            let data = |i: usize| {
+                serde_json::from_str::<Value>(tools[i]["content"].as_str().unwrap()).unwrap()
+            };
+            assert_eq!(data(0)["verified"], false);
+            assert_eq!(data(1)["hour"], 10);
+            assert_eq!(data(2)["status"], status);
+            for i in [3, 4] {
+                assert_eq!(
+                    data(i),
+                    json!({"status":"INTERRUPTED","steps":0,"summary":"跳过","verified":false})
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn device_results_must_be_the_authorized_prefix_even_for_identical_goals() {
+        let mut batch = json!({"calls":[inspect("a","时钟"), inspect("b","时钟")]});
+        for wrong in [
+            json!([done("b", "时钟", "OBSERVED")]),
+            json!([done("a", "地图", "OBSERVED")]),
+            json!([done("a", "时钟", "OBSERVED"), done("a", "时钟", "OBSERVED")]),
+            json!([done("a", "时钟", "FAILED"), done("b", "时钟", "SUCCEEDED")]),
+        ] {
+            batch["completed"] = wrong;
+            assert!(advance(&batch).is_none());
+        }
+        batch["completed"] = json!([done("a", "时钟", "OBSERVED")]);
+        assert_eq!(advance(&batch).unwrap().task.unwrap().id, "b");
+        batch["completed"][0]["log"] = json!("device only");
+        assert!(advance(&batch).is_none());
+        batch["completed"] = json!([]);
+        batch["calls"][1]["id"] = json!("a");
+        assert!(advance(&batch).is_none());
+    }
+
+    #[test]
+    fn only_a_verified_action_unlocks_an_unscoped_successor() {
+        for status in [
+            "SUCCEEDED",
+            "OBSERVED",
+            "SUBMITTED",
+            "MODEL_REPORTED_COMPLETE",
+            "STOP",
+            "FAILED",
+            "CANCELLED",
+            "TIMEOUT",
+            "INTERRUPTED",
+        ] {
+            let mut batch = request(status)["batch"].take();
+            batch["calls"].as_array_mut().unwrap().push(json!({"id":"b","name":NAME,"arguments":{"instruction":"打开时钟","background":true}}));
+            assert_eq!(
+                advance(&batch).unwrap().task.is_some(),
+                status == "SUCCEEDED"
+            );
+        }
     }
 
     #[test]
@@ -260,7 +404,7 @@ mod tests {
         value["log"] = json!("private");
         assert!(serde_json::from_value::<Receipt>(value.clone()).is_err());
         value.as_object_mut().unwrap().remove("log");
-        value["results"][0]["task"]["summary"] = json!("⏰".repeat(2048));
+        value["batch"]["completed"][0]["summary"] = json!("⏰".repeat(2048));
         let pair = serde_json::from_value::<Receipt>(value.clone())
             .unwrap()
             .messages()
@@ -269,7 +413,7 @@ mod tests {
             pair[1]["content"].as_str().unwrap().matches('⏰').count(),
             1024
         );
-        value["calls"][0]["id"] = json!("bad id");
+        value["batch"]["calls"][0]["id"] = json!("bad id");
         assert!(
             serde_json::from_value::<Receipt>(value)
                 .unwrap()
@@ -281,23 +425,30 @@ mod tests {
     #[test]
     fn no_orphans_missing_results_or_crossed_ids() {
         let mut value = request("FAILED");
-        value["calls"]
+        value["batch"]["calls"]
             .as_array_mut()
             .unwrap()
             .push(json!({"id":"time","name":"get_time","arguments":{}}));
         let decode = |v: Value| serde_json::from_value::<Receipt>(v).unwrap().messages();
         assert!(decode(value.clone()).is_none());
-        value["results"]
-            .as_array_mut()
-            .unwrap()
-            .push(json!({"id":"time","read":{"hour":10}}));
+        value["reads"] = json!({"time":{"hour":10}});
         let messages = decode(value.clone()).unwrap();
         assert_eq!(messages.len(), 3);
         assert_eq!(
             messages[0]["tool_calls"][1]["id"],
             messages[2]["tool_call_id"]
         );
-        value["results"].as_array_mut().unwrap().swap(0, 1);
+        for reads in [
+            json!({"time":false}),
+            json!({"time":{"value":"a".repeat(65536)}}),
+            json!({"call_123":{"hour":10}}),
+            json!({"time":{},"extra":{}}),
+        ] {
+            value["reads"] = reads;
+            assert!(decode(value.clone()).is_none());
+        }
+        value["reads"] = json!({"time":{}});
+        value["batch"]["completed"][0]["id"] = json!("time");
         assert!(decode(value).is_none());
     }
 }

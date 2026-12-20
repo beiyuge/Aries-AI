@@ -22,16 +22,8 @@ import com.ai.phoneagent.core.automation.ScreenMode
 /** Frozen for one run. Only the resolver selects the input driver. */
 internal data class AgentConfiguration(
     val screenMode: ScreenMode = ScreenMode.ACCESSIBILITY,
-    val maxSteps: Int = 100,
-    val idleTimeoutMs: Long = 180_000L,
-    val maxModelRetries: Int = 3,
-    val modelRetryBaseDelayMs: Long = 700L,
-    val temperature: Float? = 0.0f,
-    val topP: Float? = 0.85f,
-    val frequencyPenalty: Float? = 0.2f,
-    val maxTokens: Int? = 4096,
-    val maxContextTokens: Int = 20000,
-    val maxHistoryTurns: Int = 6,
+    // Optional test/host override. The engine owns all default task budgets.
+    val idleTimeoutMs: Long? = null,
     val clickDurationMs: Long = 60L,
     val longPressDurationMs: Long = 520L,
     val doubleTapIntervalMs: Long = 90L,
