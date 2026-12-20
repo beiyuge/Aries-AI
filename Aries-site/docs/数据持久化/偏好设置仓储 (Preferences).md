@@ -10,9 +10,11 @@ Android 使用 Preferences DataStore 保存小型配置，Room 管理会话。Fl
 | `app_secrets` | `AppPreferencesRepository`、`ProviderVault` | 提供商目录、密钥密文、连接检测结果和账号凭据 |
 | `app_prefs` | `AppPreferencesRepository` | 仅用于搬迁旧版本混合存储 |
 | `main_ui_preferences` | `MainUiPreferencesRepository` | 活跃会话、纯文本模式和思考默认展开状态 |
-| `virtual_display_config` | `VirtualDisplayConfigRepository` | 虚拟屏分辨率、DPI、操作确认、倒计时和思考强度 |
+| `virtual_display_config` | `VirtualDisplayConfigRepository` | 虚拟屏分辨率、DPI、操作确认、任务卡自动启动、主对话工具和思考强度 |
 | `automation_results` | `AutomationResultsRepository` | 最近一次任务运行标识、目标、结果和摘要 |
 | `telemetry_prefs` | `TelemetryPreferencesRepository` | 遥测相关设置 |
+
+`AutomationSettings.autoStart` 沿用 `auto_approve_automation` 存储键，保留原有开关值。它控制主对话中任务卡的启动，不代表用户已批准具体操作。审批档位单独存放在 `rust_preview_level`。临时审批编号、用户与提议的授权关联不会写入偏好设置。
 
 ## 从旧版本迁移
 

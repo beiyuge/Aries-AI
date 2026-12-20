@@ -58,15 +58,15 @@ class AutomationResultIdentityTest {
         val repository = VirtualDisplayConfigRepository(context)
         val original = repository.automationSettings.first()
         assertEquals("BALANCED", original.level)
-        assertFalse(original.countdown)
+        assertFalse(original.autoStart)
         repository.saveAutomationSettings(original.copy(level = "CAUTIOUS"))
         assertEquals("CAUTIOUS", repository.automationSettings.first().level)
-        repository.saveAutomationSettings(original.copy(countdown = true))
-        assertTrue(repository.automationSettings.first().countdown)
+        repository.saveAutomationSettings(original.copy(autoStart = true))
+        assertTrue(repository.automationSettings.first().autoStart)
         repository.saveAutomationSettings(original)
         assertEquals(true, store.data.first()[shizuku])
         assertEquals(false, store.data.first()[virtual])
-        assertFalse(repository.automationSettings.first().countdown)
+        assertFalse(repository.automationSettings.first().autoStart)
     }
 
     @Test fun reasoningDefaultsToProviderAndRoundTripsIndependentlyOfSafetySettings() = runBlocking {

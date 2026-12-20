@@ -364,7 +364,7 @@ enum SettingsCommand {
   confirmFull,
   confirmSmart,
   reasoning,
-  countdown,
+  autoStart,
   webTools,
   shizukuTools,
   openPermissions,
@@ -493,14 +493,14 @@ class SettingsAutomation {
   SettingsAutomation({
     required this.level,
     required this.reasoning,
-    required this.countdown,
+    required this.autoStart,
     required this.editable,
     required this.webTools,
     required this.shizukuTools,
   });
   String level;
   String reasoning;
-  bool countdown;
+  bool autoStart;
   bool editable;
   bool webTools;
   bool shizukuTools;
@@ -521,7 +521,6 @@ class SettingsFrame {
     required this.checking,
     this.loading,
     this.accessibility,
-    this.countdown,
     this.connection,
     this.appearance,
     this.automation,
@@ -539,9 +538,10 @@ class SettingsFrame {
   bool checking;
   SettingsLoading? loading;
   String? accessibility;
-  bool? countdown;
   SettingsConnection? connection;
   SettingsAppearance? appearance;
+
+  /// Home shows this read-only. Only the automation page can submit edits.
   SettingsAutomation? automation;
 }
 

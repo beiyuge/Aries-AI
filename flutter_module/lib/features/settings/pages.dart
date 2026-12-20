@@ -173,11 +173,10 @@ class _Home extends StatelessWidget {
           _Row(
             Icons.tune_rounded,
             '自动化偏好',
-            detail: switch (frame.countdown) {
-              true => '操作确认倒计时已开启',
-              false => '操作确认倒计时已关闭',
-              null => '权限范围、思考强度与操作确认',
-            },
+            detail: AutomationCopy.summary(
+              frame.automation?.level,
+              frame.automation?.autoStart,
+            ),
             tap: () => submit(SettingsCommand.openAutomation),
           ),
           _Row(

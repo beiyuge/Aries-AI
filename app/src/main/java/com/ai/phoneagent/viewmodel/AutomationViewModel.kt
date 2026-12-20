@@ -119,7 +119,7 @@ class AutomationViewModel(
 
     internal suspend fun reviewStart(origin: ReviewOrigin, instruction: String, background: Boolean,
         inspectApp: String?, settings: AutomationSettings): Boolean {
-        if (!settings.countdown || settings.level != AutomationLevel.SMART.name || busy ||
+        if (!settings.autoStart || settings.level != AutomationLevel.SMART.name || busy ||
             runtime.options.value != settings) return false
         return try {
             withContext(Dispatchers.IO) {
@@ -169,7 +169,7 @@ class AutomationViewModel(
         val level = AutomationLevel.entries.find { it.name == settings.level } ?: AutomationLevel.BALANCED
         val plan = ExecutionPlan.resolve(goal, args.background, inspectApp = args.inspectApp, level = level) { DeviceCapabilities.read(appContext) }
         val reviewed = args.reviewedUnder != null
-        if (reviewed && (args.reviewedUnder != settings || !settings.countdown ||
+        if (reviewed && (args.reviewedUnder != settings || !settings.autoStart ||
             level != AutomationLevel.SMART || plan.start != ExecutionPlan.Start.REVIEW ||
             args.origin == null || args.expectedProfile != args.origin.profile ||
             appPrefsRepository.chatProfileFlow.first() != args.origin.profile)) return

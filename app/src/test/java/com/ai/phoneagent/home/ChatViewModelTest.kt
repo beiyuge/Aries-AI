@@ -13,6 +13,7 @@ import com.ai.phoneagent.data.local.StoredMessageRecord
 import com.ai.phoneagent.data.local.StoredTaskCard
 import com.ai.phoneagent.data.preferences.AppPreferencesRepository
 import com.ai.phoneagent.data.preferences.ChatProfile
+import com.ai.phoneagent.data.preferences.VirtualDisplayConfigRepository.AutomationSettings
 import com.ai.phoneagent.data.preferences.MainUiPreferencesRepository
 import com.ai.phoneagent.viewmodel.ChatViewModel
 import io.mockk.coEvery
@@ -57,6 +58,7 @@ class ChatViewModelTest {
     private val client = mockk<ChatClient>()
     private val runtime = mockk<AutomationRuntime>()
     private val task = MutableStateFlow<TaskSnapshot?>(null)
+    private val settings = MutableStateFlow<AutomationSettings?>(null)
     private val prompt = StoredMessageRecord("我", "打开时钟", true)
     private val card = StoredMessageRecord("AI", "打开时钟", false, structured = true, card = StoredTaskCard("打开时钟"))
     private val photo = AttachmentInfo("/tmp/preview", "图片.JPG", "application/octet-stream", 3)
@@ -80,7 +82,7 @@ class ChatViewModelTest {
         every { ui.plainMessagesFlow } returns flowOf(false)
         every { runtime.task } returns task
         every { runtime.completions } returns task.filterNotNull().filter { it.status.isTerminal }
-        every { runtime.options } returns MutableStateFlow(null)
+        every { runtime.options } returns settings
         coEvery { runtime.restoredTask() } returns null
         coEvery { archive.open(true) } returns original
         vm = ChatViewModel(app, archive, preferences, ui, runtime, client)
@@ -183,7 +185,7 @@ class ChatViewModelTest {
         assertEquals(run.goal, receipt.instruction)
         assertEquals("SUBMITTED", receipt.outcome)
         assertEquals(listOf("已交给时钟"), receipt.logs)
-        assertNull(vm.countdownCandidate)
+        assertNull(vm.autoStartCandidate)
         vm.delete(1L)
         vm.recordTask(1L, run)
         assertTrue(vm.book!!.rows.none { it.id == 1L })
@@ -293,6 +295,7 @@ class ChatViewModelTest {
         multi: Boolean = false,
         inspectCount: Int = 0,
         originalRequest: String = "打开时钟",
+        beforeBinding: (StoredMessageRecord) -> Unit = {},
         block: suspend (List<JsonObject>, StoredMessageRecord) -> Unit,
     ) = runBlocking {
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
@@ -320,7 +323,7 @@ class ChatViewModelTest {
         server.start()
         try {
             val connection = ChatConnection(mockk(), null, "fixture-key", "http://127.0.0.1:${server.address.port}/", "sample")
-            coEvery { client.connect(profile, false) } returns connection
+            coEvery { client.connect(profile, false, any()) } returns connection
             coEvery { client.history(any(), any(), false) } returns listOf(ChatRequestMessage("user", "打开时钟"))
             vm.load(true)
             assertNull(vm.reviewOrigin(1, card))
@@ -334,12 +337,41 @@ class ChatViewModelTest {
             assertEquals(originalRequest, vm.reviewOrigin(1, last)?.user)
             assertNull(vm.reviewOrigin(2, last))
             assertNull(vm.reviewOrigin(1, last.copy()))
+            beforeBinding(last)
             assertTrue(vm.bindRun(1, vm.book!!.active.messages.lastIndex, last, "run-12"))
             assertNull(vm.reviewOrigin(1, last))
             block(requests, last)
             idle()
         } finally {
             server.stop(0)
+        }
+    }
+
+    @Test fun smartManualStartPreservesTheLiveSourceWithoutArmingEitherCard() {
+        settings.value = AutomationSettings(level = "SMART", autoStart = false)
+        vm.homeVisible(true)
+        delegation(inspectCount = 2, beforeBinding = { assertNull(vm.autoStartCandidate) }) { _, _ ->
+            task.value = TaskSnapshot("run-12", "打开时钟", 10, TaskStatus.OBSERVED, steps = 1)
+            val next = vm.book!!.active.messages.last()
+            assertEquals("打开地图", next.card?.instruction)
+            assertNotNull(vm.reviewOrigin(1, next))
+            assertNull(vm.autoStartCandidate)
+        }
+    }
+
+    @Test fun changingToFullDoesNotAutomaticallyStartTheNextQueuedTask() {
+        settings.value = AutomationSettings(level = "SMART")
+        vm.homeVisible(true)
+        delegation(multi = true, beforeBinding = {
+            assertSame(it, vm.autoStartCandidate)
+            settings.value = AutomationSettings(level = "FULL")
+            assertNull(vm.autoStartCandidate)
+        }) { _, _ ->
+            task.value = TaskSnapshot("run-12", "打开时钟", 10, TaskStatus.SUCCEEDED)
+            val next = vm.book!!.active.messages.last()
+            assertEquals("打开地图", next.card?.instruction)
+            assertNull(vm.autoStartCandidate)
+            assertTrue(vm.bindRun(1, vm.book!!.active.messages.lastIndex, next, "manual-13"))
         }
     }
 
@@ -451,7 +483,7 @@ class ChatViewModelTest {
         assertEquals("INTERRUPTED", results.last().getValue("status").jsonPrimitive.content)
         assertTrue(results.all { it.getValue("verified").jsonPrimitive.content == "false" })
         assertFalse(vm.book!!.active.messages.any { it.card?.instruction == "打开地图" })
-        assertNull(vm.countdownCandidate)
+        assertNull(vm.autoStartCandidate)
     }
 
     @Test fun twoScopedReadsCollectBothExcerptsWithoutTreatingEitherAsAWrite() = delegation(inspectCount = 2) { requests, first ->
@@ -485,7 +517,7 @@ class ChatViewModelTest {
         assertEquals(2, requests.size)
         assertTrue(requests.last().toString().contains("INTERRUPTED"))
         assertFalse(vm.book!!.active.messages.any { it.card?.instruction == "打开地图" })
-        assertNull(vm.countdownCandidate)
+        assertNull(vm.autoStartCandidate)
     }
 
     @Test fun submittedIsNotProofToRunAnotherDeviceAction() = unverifiedQueue(TaskStatus.SUBMITTED)

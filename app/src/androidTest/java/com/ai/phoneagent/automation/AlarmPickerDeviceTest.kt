@@ -29,6 +29,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
@@ -49,10 +50,19 @@ class AlarmPickerDeviceTest {
         exercise(reviewed = false, touchOnly = true)
 
     @Test fun fullAlarmTaskEntersListAdjusts0848To1000AndChecksOneSavedSwitch() =
-        exercise(reviewed = false, clockGoal = true, verifyList = true)
+        exercise(reviewed = false, verifyList = true)
+
+    @Test fun smartApprovesEachDecisionOnceAndVerifiesOneAlarm() =
+        exercise(reviewed = false, approval = Approval.APPROVE)
+
+    @Test fun smartManualRejectionOfSaveLeavesTheEditorUnsubmitted() =
+        exercise(reviewed = false, approval = Approval.ASK_BEFORE_SAVE)
+
+    private enum class Approval { APPROVE, ASK_BEFORE_SAVE }
 
     private fun exercise(
-        reviewed: Boolean, touchOnly: Boolean = false, clockGoal: Boolean = false, verifyList: Boolean = false,
+        reviewed: Boolean, touchOnly: Boolean = false, approval: Approval? = null,
+        verifyList: Boolean = approval != null, clockGoal: Boolean = verifyList,
     ): Unit = runBlocking {
         val selection = InstrumentationRegistry.getArguments().getString("previewChannels")
         assumeTrue(selection == "all" || selection == "ACCESSIBILITY")
@@ -119,9 +129,42 @@ class AlarmPickerDeviceTest {
                 assertTrue(parsed.verifyList)
                 assertEquals(occurrence, parsed.nextOccurrence(checkNotNull(parsed.initialTime), at))
             }
-            val spec = RunSpec("alarm-fixture", goal, AgentConfiguration.DEFAULT, AutomationLevel.FULL,
-                "", "", "script", local = true,
-                background = false, reviewedAlarm = alarm, clockGoal = if (clockGoal) ClockGoal(fixture, occurrence, verifyList) else null)
+            val level = if (approval == null) AutomationLevel.FULL else AutomationLevel.SMART
+            val spec = RunSpec("alarm-fixture", goal, AgentConfiguration.DEFAULT, level,
+                "", "", "script", local = true, background = false, reviewedAlarm = alarm,
+                clockGoal = if (clockGoal) ClockGoal(fixture, occurrence, verifyList) else null,
+                userRequest = goal.takeIf { approval != null })
+            val controls = Channel<ControlEvent>(4)
+            val decisions = mutableListOf<String>()
+            val ids = mutableSetOf<String>()
+            var prompts = 0
+            val rejectSave = approval == Approval.ASK_BEFORE_SAVE
+            // This clock procedure has no planner. The only model calls must be
+            // single-use reviews for the three decisions, never for individual ticks.
+            val reviewer = if (approval == null) null else ApprovalAgent { request ->
+                assertTrue(spec.reviewEnabled && !spec.modelRequired)
+                assertEquals(2, request.messages.size)
+                assertEquals(1, request.tools.size)
+                val facts = Json.parseToJsonElement(request.messages.last().jsonObject.string("content")).jsonObject
+                val id = facts.string("request_id")
+                assertTrue(id.isNotBlank() && ids.add(id))
+                assertEquals(goal, facts.string("user_request"))
+                val proposal = facts.getValue("proposal").jsonObject
+                assertEquals(fixture, proposal.string("package"))
+                val operation = proposal.string("operation")
+                val targetData = proposal.getValue("target").jsonObject
+                if (operation == "tap") {
+                    assertEquals("添加闹钟", targetData.string("label"))
+                } else {
+                    assertEquals("10:00", targetData.string("time"))
+                    assertEquals("true", targetData["once"].toString())
+                }
+                decisions += operation
+                request.fixtureTool("review_action") {
+                    put("request_id", id)
+                    put("decision", if (rejectSave && operation == "save_alarm") "ask" else "approve")
+                }
+            }
             var calls = 0
             val model = AutomationModel { request ->
                 check(!save)
@@ -147,7 +190,8 @@ class AlarmPickerDeviceTest {
                     }
                 }
             }
-            val initial = TaskSnapshot(spec.runId, goal, System.currentTimeMillis(), sequence = if (reviewed) 2 else 0)
+            val initial = TaskSnapshot(spec.runId, goal, System.currentTimeMillis(),
+                sequence = if (reviewed) 2 else 0, level = level.name)
             val overlay = services.get<AutomationOverlay>()
             val device = AndroidTaskDevice(context, service, spec, services.get(), overlay, services.get(),
                 SystemClock.elapsedRealtime()) { false }
@@ -173,9 +217,16 @@ class AlarmPickerDeviceTest {
                 withContext(Dispatchers.Main) { overlay.attach(service, initial) { _, _, _ -> false } }
                 val result = try {
                     withTimeout(180_000) {
-                        AndroidTaskHost(context.resources, spec, monitored, model, Channel(4)).run(initial) { frame ->
+                        AndroidTaskHost(context.resources, spec, monitored, model, controls, reviewer = reviewer).run(initial) { frame ->
                             withContext(Dispatchers.Main) { overlay.render(frame, frame.message) }
-                            assertEquals(frame.message, TaskStatus.RUNNING, frame.status)
+                            if (rejectSave && frame.status == TaskStatus.WAITING_CONFIRM) {
+                                assertEquals("save_alarm", decisions.lastOrNull())
+                                assertTrue(frame.promptId != 0L)
+                                assertEquals(1, ++prompts)
+                                controls.send(ControlEvent("reject", token = frame.promptId))
+                            } else {
+                                assertEquals(frame.message, TaskStatus.RUNNING, frame.status)
+                            }
                         }
                     }
                 } finally {
@@ -185,12 +236,23 @@ class AlarmPickerDeviceTest {
                 val detail = "${result.message}, actions=$actions, readings=$readings, touches=$touches, ${after.fixtureLabels}"
                 if (touchOnly) assertEquals(detail, listOf(target.minute), touches.toList())
                 if (verifyList) {
-                    assertEquals(detail, TaskStatus.SUCCEEDED, result.status)
                     assertEquals(0, calls)
-                    assertTrue(detail, "10:00 只响一次" in after.fixtureLabels && "Saved x1" in after.fixtureLabels)
-                    assertTrue(detail, readings.any { it == "8/48/0" })
-                    assertEquals(detail, 1, actions.count { "save_alarm" in it })
+                    assertTrue(detail, "8/48/0" in readings && "10/0/0" in readings)
                     assertTrue(detail, actions.none { "scroll" in it || "swipe" in it })
+                    if (approval != null) {
+                        assertEquals(detail, listOf("tap", "set_time", "save_alarm"), decisions)
+                        assertEquals(if (rejectSave) 1 else 0, prompts)
+                    }
+                    val saves = actions.count { "save_alarm" in it }
+                    if (rejectSave) {
+                        assertEquals(detail, TaskStatus.CANCELLED, result.status)
+                        assertEquals(detail, 0, saves)
+                        assertTrue(detail, after.alarmPicker?.info?.adding == true && "Saved x" !in after.fixtureLabels)
+                    } else {
+                        assertEquals(detail, TaskStatus.SUCCEEDED, result.status)
+                        assertEquals(detail, 1, saves)
+                        assertTrue(detail, "10:00 只响一次" in after.fixtureLabels && "Saved x1" in after.fixtureLabels)
+                    }
                     return@runBlocking
                 }
                 val wanted = if (save) TaskStatus.SUBMITTED else TaskStatus.MODEL_REPORTED_COMPLETE

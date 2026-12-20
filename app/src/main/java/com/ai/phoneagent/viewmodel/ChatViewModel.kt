@@ -9,6 +9,7 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.ai.phoneagent.R
+import com.ai.phoneagent.automation.AutomationLevel
 import com.ai.phoneagent.automation.AutomationRuntime
 import com.ai.phoneagent.core.automation.ReasoningEffort
 import com.ai.phoneagent.core.automation.TaskSnapshot
@@ -17,6 +18,7 @@ import com.ai.phoneagent.data.local.StoredMessageRecord
 import com.ai.phoneagent.data.local.StoredTaskCard
 import com.ai.phoneagent.data.preferences.AppPreferencesRepository
 import com.ai.phoneagent.data.preferences.ChatProfile
+import com.ai.phoneagent.data.preferences.VirtualDisplayConfigRepository.AutomationSettings
 import com.ai.phoneagent.home.ContextPlan
 import com.ai.phoneagent.data.preferences.MainUiPreferencesRepository
 import com.ai.phoneagent.helper.AttachmentManager
@@ -65,8 +67,11 @@ internal class ChatViewModel(
     val importing get() = intake.busy
     var attachments by mutableStateOf(AttachmentManager(app))
         private set
-    var countdownCandidate by mutableStateOf<StoredMessageRecord?>(null)
-        private set
+    private var pendingStart by mutableStateOf<ParentTurn?>(null)
+    val autoStartCandidate: StoredMessageRecord?
+        get() = pendingStart?.takeIf {
+            it.requestedUnder == runtime.options.value && it.profile == profile.value
+        }?.card
     private var visible = false
 
     fun homeVisible(value: Boolean) {
@@ -74,7 +79,7 @@ internal class ChatViewModel(
         if (!value) disarm()
     }
 
-    fun disarm() { countdownCandidate = null }
+    fun disarm() { pendingStart = null }
     val profile = preferences.chatProfileFlow.stateIn(viewModelScope, SharingStarted.Eagerly, null)
     val expandThinking = ui.thinkingExpandedByDefaultFlow
     val plainMessages = ui.plainMessagesFlow
@@ -112,6 +117,7 @@ internal class ChatViewModel(
         val effort: ReasoningEffort,
         val response: ChatReply,
         val origin: ReviewOrigin?,
+        val requestedUnder: AutomationSettings?,
     ) {
         var runId: String? = null
         val results = mutableListOf<ChildResult>()
@@ -128,6 +134,18 @@ internal class ChatViewModel(
             book?.activeId != rowId || book?.active?.messages?.lastOrNull() !== message ||
             profile.value != parent.profile) return null
         return parent.origin
+    }
+
+    // Only the original settings may arm a new card. A subsequent opt-in
+    // (especially a switch to Full) cannot start an older queued operation.
+    private fun offerAutoStart(parent: ParentTurn) {
+        val settings = parent.requestedUnder ?: return
+        if (!settings.autoStart || settings != runtime.options.value || !parent.response.autoEligible ||
+            !visible || book?.activeId != parent.conversation || profile.value != parent.profile ||
+            book?.active?.messages?.lastOrNull() !== parent.card || draft.isNotBlank() ||
+            attachments.attachments.value.isNotEmpty()) return
+        if (settings.level == AutomationLevel.SMART.name && parent.origin == null) return
+        pendingStart = parent
     }
 
     fun load(restore: Boolean) {
@@ -207,7 +225,8 @@ internal class ChatViewModel(
         if (importing) return false
         val row = book?.active ?: return false
         val config = profile.value ?: return false
-        val effort = ReasoningEffort.from(runtime.options.value?.reasoningEffort.orEmpty())
+        val settings = runtime.options.value
+        val effort = ReasoningEffort.from(settings?.reasoningEffort.orEmpty())
         val retry = retryIndex != null
         val text = draft.trim()
         val files = if (retry) emptyList() else attachments.attachments.value.toList()
@@ -242,7 +261,7 @@ internal class ChatViewModel(
                 connection.tools.webEnabled = { runtime.options.value?.webTools == true && profile.value == config }
                 connection.tools.systemEnabled = {
                     val options = runtime.options.value
-                    options?.level == "FULL" && options.shizukuTools && profile.value == config
+                    options?.level == AutomationLevel.FULL.name && options.shizukuTools && profile.value == config
                 }
                 currentCoroutineContext().ensureActive()
                 if (connection.insecure) events.trySend(Notice(R.string.home_http_warning))
@@ -274,7 +293,9 @@ internal class ChatViewModel(
                     if (card != null && reply.handoff != null) {
                         val origin = if (!retry && reply.autoEligible && updated.isUser && updated.content.isNotBlank() &&
                             updated.attachments.isEmpty()) ReviewOrigin(updated.content, config) else null
-                        parents[row.id] = ParentTurn(row.id, card, config, plan, retry, images, effort, reply, origin)
+                        val parent = ParentTurn(row.id, card, config, plan, retry, images, effort, reply, origin, settings)
+                        parents[row.id] = parent
+                        offerAutoStart(parent)
                     }
                 }
             } catch (cancelled: CancellationException) {
@@ -311,11 +332,6 @@ internal class ChatViewModel(
         }
         book?.let { current ->
             change(current.update(id) { it.copy(messages = it.messages + messages, updatedAt = System.currentTimeMillis()) })
-            if (visible && current.activeId == id && draft.isBlank() && attachments.attachments.value.isEmpty()) {
-                countdownCandidate = messages.lastOrNull()?.takeIf {
-                    it.card != null && runtime.options.value?.countdown == true && reply.autoEligible
-                }
-            }
         }
         return messages.lastOrNull()?.takeIf { it.card != null }
     }
@@ -351,9 +367,7 @@ internal class ChatViewModel(
             change(updated.update(parent.conversation) {
                 it.copy(messages = it.messages + proposal, updatedAt = System.currentTimeMillis())
             })
-            if (visible && updated.activeId == parent.conversation && draft.isBlank() &&
-                attachments.attachments.value.isEmpty() && runtime.options.value?.countdown == true &&
-                parent.response.autoEligible) countdownCandidate = proposal
+            offerAutoStart(parent)
             return
         }
         parent.complete = true

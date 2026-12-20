@@ -330,7 +330,7 @@ enum class SettingsCommand(val raw: Int) {
   CONFIRM_FULL(7),
   CONFIRM_SMART(8),
   REASONING(9),
-  COUNTDOWN(10),
+  AUTO_START(10),
   WEB_TOOLS(11),
   SHIZUKU_TOOLS(12),
   OPEN_PERMISSIONS(13),
@@ -1455,7 +1455,7 @@ data class SettingsConnection (
 data class SettingsAutomation (
   val level: String,
   val reasoning: String,
-  val countdown: Boolean,
+  val autoStart: Boolean,
   val editable: Boolean,
   val webTools: Boolean,
   val shizukuTools: Boolean
@@ -1465,18 +1465,18 @@ data class SettingsAutomation (
     fun fromList(pigeonVar_list: List<Any?>): SettingsAutomation {
       val level = pigeonVar_list[0] as String
       val reasoning = pigeonVar_list[1] as String
-      val countdown = pigeonVar_list[2] as Boolean
+      val autoStart = pigeonVar_list[2] as Boolean
       val editable = pigeonVar_list[3] as Boolean
       val webTools = pigeonVar_list[4] as Boolean
       val shizukuTools = pigeonVar_list[5] as Boolean
-      return SettingsAutomation(level, reasoning, countdown, editable, webTools, shizukuTools)
+      return SettingsAutomation(level, reasoning, autoStart, editable, webTools, shizukuTools)
     }
   }
   fun toList(): List<Any?> {
     return listOf(
       level,
       reasoning,
-      countdown,
+      autoStart,
       editable,
       webTools,
       shizukuTools,
@@ -1490,14 +1490,14 @@ data class SettingsAutomation (
       return true
     }
     val other = other as SettingsAutomation
-    return TaskApiPigeonUtils.deepEquals(this.level, other.level) && TaskApiPigeonUtils.deepEquals(this.reasoning, other.reasoning) && TaskApiPigeonUtils.deepEquals(this.countdown, other.countdown) && TaskApiPigeonUtils.deepEquals(this.editable, other.editable) && TaskApiPigeonUtils.deepEquals(this.webTools, other.webTools) && TaskApiPigeonUtils.deepEquals(this.shizukuTools, other.shizukuTools)
+    return TaskApiPigeonUtils.deepEquals(this.level, other.level) && TaskApiPigeonUtils.deepEquals(this.reasoning, other.reasoning) && TaskApiPigeonUtils.deepEquals(this.autoStart, other.autoStart) && TaskApiPigeonUtils.deepEquals(this.editable, other.editable) && TaskApiPigeonUtils.deepEquals(this.webTools, other.webTools) && TaskApiPigeonUtils.deepEquals(this.shizukuTools, other.shizukuTools)
   }
 
   override fun hashCode(): Int {
     var result = javaClass.hashCode()
     result = 31 * result + TaskApiPigeonUtils.deepHash(this.level)
     result = 31 * result + TaskApiPigeonUtils.deepHash(this.reasoning)
-    result = 31 * result + TaskApiPigeonUtils.deepHash(this.countdown)
+    result = 31 * result + TaskApiPigeonUtils.deepHash(this.autoStart)
     result = 31 * result + TaskApiPigeonUtils.deepHash(this.editable)
     result = 31 * result + TaskApiPigeonUtils.deepHash(this.webTools)
     result = 31 * result + TaskApiPigeonUtils.deepHash(this.shizukuTools)
@@ -1520,9 +1520,9 @@ data class SettingsFrame (
   val checking: Boolean,
   val loading: SettingsLoading? = null,
   val accessibility: String? = null,
-  val countdown: Boolean? = null,
   val connection: SettingsConnection? = null,
   val appearance: SettingsAppearance? = null,
+  /** Home shows this read-only. Only the automation page can submit edits. */
   val automation: SettingsAutomation? = null
 )
  {
@@ -1541,11 +1541,10 @@ data class SettingsFrame (
       val checking = pigeonVar_list[10] as Boolean
       val loading = pigeonVar_list[11] as SettingsLoading?
       val accessibility = pigeonVar_list[12] as String?
-      val countdown = pigeonVar_list[13] as Boolean?
-      val connection = pigeonVar_list[14] as SettingsConnection?
-      val appearance = pigeonVar_list[15] as SettingsAppearance?
-      val automation = pigeonVar_list[16] as SettingsAutomation?
-      return SettingsFrame(revision, page, palette, embedded, provider, providerName, account, model, status, positive, checking, loading, accessibility, countdown, connection, appearance, automation)
+      val connection = pigeonVar_list[13] as SettingsConnection?
+      val appearance = pigeonVar_list[14] as SettingsAppearance?
+      val automation = pigeonVar_list[15] as SettingsAutomation?
+      return SettingsFrame(revision, page, palette, embedded, provider, providerName, account, model, status, positive, checking, loading, accessibility, connection, appearance, automation)
     }
   }
   fun toList(): List<Any?> {
@@ -1563,7 +1562,6 @@ data class SettingsFrame (
       checking,
       loading,
       accessibility,
-      countdown,
       connection,
       appearance,
       automation,
@@ -1577,7 +1575,7 @@ data class SettingsFrame (
       return true
     }
     val other = other as SettingsFrame
-    return TaskApiPigeonUtils.deepEquals(this.revision, other.revision) && TaskApiPigeonUtils.deepEquals(this.page, other.page) && TaskApiPigeonUtils.deepEquals(this.palette, other.palette) && TaskApiPigeonUtils.deepEquals(this.embedded, other.embedded) && TaskApiPigeonUtils.deepEquals(this.provider, other.provider) && TaskApiPigeonUtils.deepEquals(this.providerName, other.providerName) && TaskApiPigeonUtils.deepEquals(this.account, other.account) && TaskApiPigeonUtils.deepEquals(this.model, other.model) && TaskApiPigeonUtils.deepEquals(this.status, other.status) && TaskApiPigeonUtils.deepEquals(this.positive, other.positive) && TaskApiPigeonUtils.deepEquals(this.checking, other.checking) && TaskApiPigeonUtils.deepEquals(this.loading, other.loading) && TaskApiPigeonUtils.deepEquals(this.accessibility, other.accessibility) && TaskApiPigeonUtils.deepEquals(this.countdown, other.countdown) && TaskApiPigeonUtils.deepEquals(this.connection, other.connection) && TaskApiPigeonUtils.deepEquals(this.appearance, other.appearance) && TaskApiPigeonUtils.deepEquals(this.automation, other.automation)
+    return TaskApiPigeonUtils.deepEquals(this.revision, other.revision) && TaskApiPigeonUtils.deepEquals(this.page, other.page) && TaskApiPigeonUtils.deepEquals(this.palette, other.palette) && TaskApiPigeonUtils.deepEquals(this.embedded, other.embedded) && TaskApiPigeonUtils.deepEquals(this.provider, other.provider) && TaskApiPigeonUtils.deepEquals(this.providerName, other.providerName) && TaskApiPigeonUtils.deepEquals(this.account, other.account) && TaskApiPigeonUtils.deepEquals(this.model, other.model) && TaskApiPigeonUtils.deepEquals(this.status, other.status) && TaskApiPigeonUtils.deepEquals(this.positive, other.positive) && TaskApiPigeonUtils.deepEquals(this.checking, other.checking) && TaskApiPigeonUtils.deepEquals(this.loading, other.loading) && TaskApiPigeonUtils.deepEquals(this.accessibility, other.accessibility) && TaskApiPigeonUtils.deepEquals(this.connection, other.connection) && TaskApiPigeonUtils.deepEquals(this.appearance, other.appearance) && TaskApiPigeonUtils.deepEquals(this.automation, other.automation)
   }
 
   override fun hashCode(): Int {
@@ -1595,7 +1593,6 @@ data class SettingsFrame (
     result = 31 * result + TaskApiPigeonUtils.deepHash(this.checking)
     result = 31 * result + TaskApiPigeonUtils.deepHash(this.loading)
     result = 31 * result + TaskApiPigeonUtils.deepHash(this.accessibility)
-    result = 31 * result + TaskApiPigeonUtils.deepHash(this.countdown)
     result = 31 * result + TaskApiPigeonUtils.deepHash(this.connection)
     result = 31 * result + TaskApiPigeonUtils.deepHash(this.appearance)
     result = 31 * result + TaskApiPigeonUtils.deepHash(this.automation)

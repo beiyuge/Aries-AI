@@ -49,6 +49,11 @@ class _AutomationState extends State<_Automation> {
     }
     if (warning != null) return;
     final origin = widget.frame.revision;
+    final startup = widget.frame.automation?.autoStart != true
+        ? AutomationCopy.manualStartWarning
+        : smart
+        ? AutomationCopy.smartStartWarning
+        : AutomationCopy.fullStartWarning;
     final dialog = DialogRoute<bool>(
       context: context,
       builder: (context) {
@@ -62,8 +67,16 @@ class _AutomationState extends State<_Automation> {
           title: Text(
             smart ? AutomationCopy.smartTitle : AutomationCopy.warning,
           ),
-          content: Text(
-            smart ? AutomationCopy.smartBody : AutomationCopy.warningBody,
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            spacing: Expressive.gap * 3,
+            children: [
+              Text(startup, style: Theme.of(context).textTheme.titleSmall),
+              Text(
+                smart ? AutomationCopy.smartBody : AutomationCopy.warningBody,
+              ),
+            ],
           ),
           actions: [
             TextButton(
@@ -114,6 +127,7 @@ class _AutomationState extends State<_Automation> {
     if (options == null) {
       return const Center(child: CircularProgressIndicator());
     }
+    final (startTitle, startNote) = AutomationCopy.startOption(options.level);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       spacing: palette.gap,
@@ -238,20 +252,12 @@ class _AutomationState extends State<_Automation> {
             ),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
-              title: Text(
-                options.level == 'SMART'
-                    ? AutomationCopy.smartStart
-                    : AutomationCopy.countdown,
-              ),
-              subtitle: note(
-                options.level == 'SMART'
-                    ? AutomationCopy.smartStartNote
-                    : AutomationCopy.countdownNote,
-              ),
-              value: options.countdown,
+              title: Text(startTitle),
+              subtitle: note(startNote),
+              value: options.autoStart,
               onChanged: editable
                   ? (value) => widget.submit(
-                      SettingsCommand.countdown,
+                      SettingsCommand.autoStart,
                       value.toString(),
                     )
                   : null,

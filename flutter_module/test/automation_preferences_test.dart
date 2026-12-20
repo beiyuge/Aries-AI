@@ -12,12 +12,14 @@ import 'task_page_test.dart' show samplePalette;
 SettingsFrame preferences({
   int revision = 1,
   bool editable = true,
+  bool autoStart = false,
+  SettingsDestination page = SettingsDestination.automation,
   String level = 'BALANCED',
   bool local = false,
   bool dark = false,
 }) => SettingsFrame(
   revision: revision,
-  page: SettingsDestination.automation,
+  page: page,
   palette: samplePalette(dark: dark),
   embedded: true,
   provider: local ? SettingsProvider.local : SettingsProvider.official,
@@ -31,7 +33,7 @@ SettingsFrame preferences({
     editable: editable,
     level: level,
     reasoning: 'medium',
-    countdown: false,
+    autoStart: autoStart,
     webTools: true,
     shizukuTools: true,
   ),
@@ -63,6 +65,57 @@ Future<void> update(WidgetTester tester, SettingsFrame frame) async {
 
 void main() {
   testWidgets(
+    'overview describes actual startup and changes with the active mode',
+    (tester) async {
+      SettingsFrame overview(int revision, String level, bool autoStart) =>
+          preferences(
+            revision: revision,
+            level: level,
+            autoStart: autoStart,
+            editable: false,
+            page: SettingsDestination.home,
+          );
+      final host = SettingsTestHost(overview(1, 'BALANCED', true));
+      await show(tester, host);
+      expect(find.text('均衡 · 普通任务倒计时启动'), findsOneWidget);
+      await update(tester, overview(2, 'SMART', true));
+      expect(find.text('智能 · 审批通过后自动启动'), findsOneWidget);
+      await update(tester, overview(3, 'SMART', false));
+      expect(find.text('智能 · 手动启动任务'), findsOneWidget);
+      await update(tester, overview(4, 'FULL', true));
+      expect(find.text('完全 · 直接启动任务'), findsOneWidget);
+      expect(find.textContaining('倒计时'), findsNothing);
+      expect(find.byType(RadioListTile<String>), findsNothing);
+      expect(host.events, isEmpty);
+    },
+  );
+
+  testWidgets(
+    'confirmation discloses the selected auto-start behavior before opt-in',
+    (tester) async {
+      final host = SettingsTestHost(preferences(autoStart: true));
+      await show(tester, host);
+      await tap(tester, '智能');
+      expect(find.text(AutomationCopy.smartStartWarning), findsOneWidget);
+      expect(find.text(AutomationCopy.smartBody), findsOneWidget);
+      await tap(tester, '取消');
+      await tap(tester, '完全');
+      expect(find.text(AutomationCopy.fullStartWarning), findsOneWidget);
+      expect(find.text(AutomationCopy.warningBody), findsOneWidget);
+      await tap(tester, AutomationCopy.enable);
+      expect(host.events.single, (1, SettingsCommand.confirmFull, ''));
+      await update(
+        tester,
+        preferences(revision: 2, level: 'FULL', autoStart: true),
+      );
+      expect(find.text(AutomationCopy.immediate), findsOneWidget);
+      expect(find.text(AutomationCopy.countdown), findsNothing);
+      await tap(tester, AutomationCopy.immediate);
+      expect(host.events.last, (2, SettingsCommand.autoStart, 'false'));
+    },
+  );
+
+  testWidgets(
     'smart requires separate consent and keeps the manual start preference',
     (tester) async {
       final host = SettingsTestHost(preferences());
@@ -70,6 +123,8 @@ void main() {
       await tap(tester, '智能');
       expect(find.text(AutomationCopy.smartTitle), findsOneWidget);
       expect(find.text(AutomationCopy.warningBody), findsNothing);
+      expect(find.text(AutomationCopy.manualStartWarning), findsOneWidget);
+      expect(find.text(AutomationCopy.smartStartWarning), findsNothing);
       await tap(tester, '取消');
       expect(host.events, isEmpty);
       await tap(tester, '智能');
@@ -147,7 +202,7 @@ void main() {
   );
 
   testWidgets(
-    'level, reasoning and countdown have independent typed commands',
+    'level, reasoning and auto-start have independent typed commands',
     (tester) async {
       final host = SettingsTestHost(preferences());
       await show(tester, host);
@@ -169,7 +224,7 @@ void main() {
         (1, SettingsCommand.reasoning, 'high'),
         (1, SettingsCommand.level, 'CAUTIOUS'),
         (1, SettingsCommand.level, 'CONVENIENT'),
-        (1, SettingsCommand.countdown, 'true'),
+        (1, SettingsCommand.autoStart, 'true'),
       ]);
       await update(tester, preferences(revision: 2, local: true));
       expect(find.text(AutomationCopy.localNote), findsOneWidget);

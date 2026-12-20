@@ -107,7 +107,10 @@ class AutomationPreferencesDeviceTest {
                     }
                     return withTimeout(30_000) { ack.await() }
                 }
-                val home = displayed { it.page == SettingsDestination.HOME && it.countdown != null }
+                val home = displayed { it.page == SettingsDestination.HOME && it.automation != null }
+                assertEquals("BALANCED", home.automation?.level)
+                assertEquals(false, home.automation?.editable)
+                assertFalse(send(home, SettingsCommand.CONFIRM_SMART))
                 assertTrue(send(home, SettingsCommand.OPEN_AUTOMATION))
                 var frame = displayed { it.page == SettingsDestination.AUTOMATION && it.automation?.editable == true }
                 assertEquals("BALANCED", frame.automation?.level)
@@ -117,7 +120,7 @@ class AutomationPreferencesDeviceTest {
                 assertFalse(send(frame, SettingsCommand.LEVEL, "SMART"))
                 assertFalse(send(frame, SettingsCommand.CONFIRM_SMART, "FULL"))
                 assertFalse(send(frame, SettingsCommand.LEVEL, "UNKNOWN"))
-                assertFalse(send(frame, SettingsCommand.COUNTDOWN, "bad"))
+                assertFalse(send(frame, SettingsCommand.AUTO_START, "bad"))
                 assertFalse(send(frame, SettingsCommand.OPEN_MODEL))
                 for (name in listOf("CAUTIOUS", "CONVENIENT", "BALANCED")) {
                     assertTrue(send(frame, SettingsCommand.LEVEL, name))
@@ -138,10 +141,18 @@ class AutomationPreferencesDeviceTest {
                 assertFalse(send(preReview, SettingsCommand.CONFIRM_SMART))
                 assertFalse(send(frame, SettingsCommand.SHIZUKU_TOOLS, "true"))
                 capture("smart-settings")
+                assertTrue(send(frame, SettingsCommand.BACK))
+                val summary = displayed { it.page == SettingsDestination.HOME && it.automation?.level == "SMART" }
+                assertEquals(original.autoStart, summary.automation?.autoStart)
+                assertEquals(false, summary.automation?.editable)
+                assertFalse(send(summary, SettingsCommand.AUTO_START, (!original.autoStart).toString()))
+                capture("smart-summary")
+                assertTrue(send(summary, SettingsCommand.OPEN_AUTOMATION))
+                frame = displayed { it.page == SettingsDestination.AUTOMATION && it.automation?.level == "SMART" }
                 assertTrue(send(frame, SettingsCommand.CONFIRM_FULL))
                 frame = displayed { it.automation?.level == "FULL" }
-                assertTrue(send(frame, SettingsCommand.COUNTDOWN, (!original.countdown).toString()))
-                frame = displayed { it.automation?.countdown == !original.countdown }
+                assertTrue(send(frame, SettingsCommand.AUTO_START, (!original.autoStart).toString()))
+                frame = displayed { it.automation?.autoStart == !original.autoStart }
                 assertEquals("FULL", repo.automationSettings.first().level)
                 assertEquals(legacy, unrelated())
 
@@ -154,10 +165,11 @@ class AutomationPreferencesDeviceTest {
                 assertFalse(send(frame, SettingsCommand.CONFIRM_SMART))
                 assertFalse(runtime.changeOptions(baseline))
                 assertTrue(send(frame, SettingsCommand.BACK))
-                val returned = displayed { it.page == SettingsDestination.HOME && it.countdown == !original.countdown }
-                assertEquals(null, returned.automation)
+                val returned = displayed { it.page == SettingsDestination.HOME && it.automation?.autoStart == !original.autoStart }
+                assertEquals("FULL", returned.automation?.level)
+                assertEquals(false, returned.automation?.editable)
                 assertFalse(send(returned, SettingsCommand.CONFIRM_FULL))
-                assertFalse(send(returned, SettingsCommand.COUNTDOWN, "true"))
+                assertFalse(send(returned, SettingsCommand.AUTO_START, "true"))
                 capture("settings-root")
             }
         } finally {

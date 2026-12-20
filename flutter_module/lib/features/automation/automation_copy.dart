@@ -27,13 +27,16 @@ abstract final class AutomationCopy {
     'CAUTIOUS': ('谨慎', '首次进入敏感应用前也会询问。'),
     'BALANCED': ('均衡', '浏览、滚动和返回可直接执行，修改内容前询问。'),
     'CONVENIENT': ('便捷', '允许在普通输入框中编辑。发送、删除和交易仍需确认或接管。'),
-    'SMART': ('智能', '独立审批助手核对你的原话，自动批准目标明确的低风险操作。拿不准时会询问。'),
+    'SMART': ('智能', '独立助手根据你的原话批准低风险操作，拿不准时会询问。'),
     'FULL': ('完全', '直接执行已授权的操作，包括输入、发送、提交和删除。仅用于可信任务。'),
   };
   static const smartTitle = '启用智能审批？';
   static const smartBody =
       '审批助手使用当前自动化模型，以独立会话核对你的原话和本次提议。执行时可能提供目标应用、控件名称或待输入的原文。每次判断会额外调用模型，可能产生费用。'
       '\n\n只批准本次操作。涉及付款、发送、删除或隐私授权时仍由你处理。信息不足或审批不可用时转为手动确认。';
+  static const manualStartWarning = '需点按任务卡启动，执行中按新档位处理。';
+  static const smartStartWarning = '符合条件的任务卡经审批后会自动启动，没有倒计时。';
+  static const fullStartWarning = '符合条件的任务卡会立即启动，不经审批或倒计时。';
   static const smartEnable = '启用智能审批';
   static const smartStart = '审批通过后自动启动';
   static const smartStartNote = '关闭后仍由你点按任务卡启动。任务执行期间继续使用智能审批。';
@@ -42,6 +45,23 @@ abstract final class AutomationCopy {
       '后续任务可以直接读取私密应用、发送消息、提交订单、确认交易和删除内容。可能产生费用或无法撤销。使用云端模型时会将界面内容交给模型处理。\n\n系统授权、密码和验证码仍由你处理。信息缺失或上次操作结果不明时会暂停。可在任务结束后切回均衡。';
   static const enable = '启用完全执行';
   static const cancel = '取消';
+  static const immediate = '直接启动任务';
+  static const immediateNote = '开启后，主对话中符合条件的任务会立即启动，没有倒计时。关闭后需点按任务卡启动。';
   static const countdown = '普通任务倒计时启动';
   static const countdownNote = '倒计时结束后启动首页普通任务。执行中是否询问由上方档位决定。';
+
+  static (String, String) startOption(String level) => switch (level) {
+    'SMART' => (smartStart, smartStartNote),
+    'FULL' => (immediate, immediateNote),
+    _ => (countdown, countdownNote),
+  };
+
+  static String summary(String? level, bool? autoStart) {
+    final name = levels[level]?.$1;
+    if (level == null || name == null || autoStart == null) {
+      return '权限范围、思考强度与操作确认';
+    }
+    final start = autoStart ? startOption(level).$1 : '手动启动任务';
+    return '$name · $start';
+  }
 }

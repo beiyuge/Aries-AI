@@ -108,7 +108,7 @@ object FeedbackLogExporter {
             appendLine("app_version=${packageInfo.versionName.orEmpty()}")
             appendLine("device=${Build.MANUFACTURER} ${Build.MODEL}")
             appendLine("android=${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})")
-            appendLine("auto_approve=${VirtualDisplayConfigRepository(context).automationSettings.first().countdown}")
+            appendLine("task_auto_start=${VirtualDisplayConfigRepository(context).automationSettings.first().autoStart}")
             appendLine("last_result_time=$lastRunTime")
             appendLine("redaction=email,phone,token,api_key,cookie,authorization,password")
         }

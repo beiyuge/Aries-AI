@@ -120,9 +120,11 @@ internal fun projectSettings(
     val options = if (page == SettingsPage.Home || page == SettingsPage.Automation) {
         runtime.options.collectAsState().value
     } else null
-    val controls = if (page == SettingsPage.Automation && options != null) {
-        SettingsAutomation(options.level, options.reasoningEffort, options.countdown,
-            editable = !runtime.taskActive.collectAsState().value,
+    // The summary and the editor must describe the same start policy. The
+    // settings overview never accepts edits or subscribes to task progress.
+    val controls = if (options != null) {
+        SettingsAutomation(options.level, options.reasoningEffort, options.autoStart,
+            editable = page == SettingsPage.Automation && !runtime.taskActive.collectAsState().value,
             webTools = options.webTools, shizukuTools = options.shizukuTools)
     } else null
     val loading = when {
@@ -135,7 +137,7 @@ internal fun projectSettings(
         provider = viewModel.provider, providerName = viewModel.providerName,
         account = viewModel.account.takeIf { viewModel.unlocked }.orEmpty(),
         model = viewModel.model, status = viewModel.status, positive = viewModel.positive,
-        checking = viewModel.checking, countdown = options?.countdown?.takeIf { page == SettingsPage.Home },
+        checking = viewModel.checking,
         accessibility = accessibility?.takeIf { page == SettingsPage.Home }?.let { stringResource(it) },
         automation = controls,
         connection = if (page == SettingsPage.ModelApi && loading == null) viewModel.connection() else null,
@@ -192,7 +194,7 @@ internal fun AutomationSettings.edit(action: SettingsAction.Command, provider: S
             ?.takeUnless { provider == SettingsProvider.LOCAL }
         SettingsCommand.SHIZUKU_TOOLS -> action.value.toBooleanStrictOrNull()?.let { copy(shizukuTools = it) }
             ?.takeIf { level == AutomationLevel.FULL.name && provider != SettingsProvider.LOCAL }
-        SettingsCommand.COUNTDOWN -> action.value.toBooleanStrictOrNull()?.let { copy(countdown = it) }
+        SettingsCommand.AUTO_START -> action.value.toBooleanStrictOrNull()?.let { copy(autoStart = it) }
         else -> null
     }
 

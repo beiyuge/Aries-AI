@@ -33,6 +33,7 @@
 
 #### 需要持续检查的边界
 
+- **自动启动与执行审批。** `ChatViewModel.offerAutoStart` 对第一张和后续排队卡片复用同一份启动条件。用户修改档位后，先前请求不能套用新的自动启动设置。设置首页只读显示 `SettingsAutomation`，编辑只在自动化偏好页接受。`AlarmPickerDeviceTest` 用独立测试时钟核对智能审批后只保存一次，以及人工拒绝后不保存。
 - **连续查看与操作。** 主助手可一次委托两个指定应用的查看。首项返回摘录后，下一项也必须限定查看范围。同批随后要求点击、下单或其他通用操作时，返回未执行的回执。子 Agent 一轮混用读取和操作时，先纠正调用，避免只执行半组。见 `aries-model/src/delegation.rs` 的测试、`ChatViewModelTest` 和 `aries-agent/tests/`。
 - **结果可靠性。** 进度允许只显示最新帧，终态另行传递。前一项刚结束、下一项立即占用设备时，原卡仍须收到自己的结果。离线启动通知也保留本次运行的快照。见 `AutomationRuntimeTest`、`HomeRouterTest`、`AutomationResultIdentityTest`。
 - **接口差异。** 主助手走流式协议，设备规划通常走普通响应。两者共用单候选和助手身份检查。拒答、互相矛盾的结束原因或多个候选都不能驱动设备。见 `AutomationTransportTest`、`ChatStreamTest` 和 `aries-model/src/completion.rs`。

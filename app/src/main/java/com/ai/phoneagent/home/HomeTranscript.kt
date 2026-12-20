@@ -51,7 +51,7 @@ internal fun rememberTranscript(
     val options by runtime.options.collectAsState()
     val expanded by chat.expandThinking.collectAsState(initial = false)
     var stopping by remember(frame?.runId) { mutableStateOf(false) }
-    val candidate = chat.countdownCandidate
+    val candidate = chat.autoStartCandidate
     // A progress frame or a countdown tick must not re-parse goals or re-probe
     // Android permissions. Confirm and start both revalidate before dispatch.
     val device = remember(visible, window, running) { lazy { DeviceCapabilities.read(context) } }
@@ -65,7 +65,7 @@ internal fun rememberTranscript(
                 inspectApp = card.inspectApp, level = level) { device.value }
         }.toMap()
     }
-    val eligible = visible && !running && !chat.generating && options?.countdown == true
+    val eligible = visible && !running && !chat.generating && options?.autoStart == true
     val start = plans[row.messages.lastIndex]?.start ?: ExecutionPlan.Start.MANUAL
     val reviewing = eligible && start == ExecutionPlan.Start.REVIEW && candidate != null &&
         row.messages.lastOrNull() === candidate
@@ -90,13 +90,13 @@ internal fun rememberTranscript(
                 ensureActive()
                 policy
             } else null
-            if (chat.countdownCandidate === message && runtime.options.value == options &&
+            if (chat.autoStartCandidate === message && runtime.options.value == options &&
                 router.page == 1 && !router.pickerVisible && !router.automation.busy) {
                 router.confirm(row.id, row.messages.lastIndex, message, reviewed)
             }
         } finally {
             // Never retry a review or reinterpret a refused review as a countdown.
-            if (start == ExecutionPlan.Start.REVIEW && chat.countdownCandidate === message) chat.disarm()
+            if (start == ExecutionPlan.Start.REVIEW && chat.autoStartCandidate === message) chat.disarm()
         }
     }
 
@@ -152,7 +152,7 @@ internal fun rememberTranscript(
             CardAction.SETUP -> router.navigate(Routes.PermissionGuide.route)
             CardAction.CONFIRM, CardAction.RETRY -> router.confirm(row.id, index, msg)
             CardAction.STOP_REVIEW -> {
-                if (chat.countdownCandidate !== msg) return@HomeTranscript false
+                if (chat.autoStartCandidate !== msg) return@HomeTranscript false
                 chat.disarm()
             }
             CardAction.CANCEL -> {

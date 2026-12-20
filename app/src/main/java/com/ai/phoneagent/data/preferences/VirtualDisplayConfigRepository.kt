@@ -23,14 +23,15 @@ class VirtualDisplayConfigRepository(context: Context) {
         val height = intPreferencesKey("virtual_display_height")
         val webTools = booleanPreferencesKey("chat_web_tools")
         val shizukuTools = booleanPreferencesKey("chat_shizuku_tools")
-        val countdown = booleanPreferencesKey("auto_approve_automation")
+        // The original key controls startup, never in-task approval.
+        val autoStart = booleanPreferencesKey("auto_approve_automation")
         val approvalLevel = stringPreferencesKey("rust_preview_level")
         val reasoningEffort = stringPreferencesKey("automation_reasoning_effort")
     }
 
     data class AutomationSettings(
         val level: String = "BALANCED",
-        val countdown: Boolean = true,
+        val autoStart: Boolean = true,
         val reasoningEffort: String = ReasoningEffort.MEDIUM.wire,
         val webTools: Boolean = true,
         val shizukuTools: Boolean = true,
@@ -40,7 +41,7 @@ class VirtualDisplayConfigRepository(context: Context) {
     val automationSettings = store.data.map {
         AutomationSettings(
             level = it[Keys.approvalLevel] ?: "BALANCED",
-            countdown = it[Keys.countdown] ?: true,
+            autoStart = it[Keys.autoStart] ?: true,
             webTools = it[Keys.webTools] ?: true,
             shizukuTools = it[Keys.shizukuTools] ?: true,
             reasoningEffort = ReasoningEffort.selected(it[Keys.reasoningEffort].orEmpty()).wire,
@@ -50,7 +51,7 @@ class VirtualDisplayConfigRepository(context: Context) {
     suspend fun saveAutomationSettings(settings: AutomationSettings) {
         store.edit {
             it[Keys.approvalLevel] = settings.level
-            if ((it[Keys.countdown] ?: true) != settings.countdown) it[Keys.countdown] = settings.countdown
+            if ((it[Keys.autoStart] ?: true) != settings.autoStart) it[Keys.autoStart] = settings.autoStart
             if ((it[Keys.webTools] ?: true) != settings.webTools) it[Keys.webTools] = settings.webTools
             if ((it[Keys.shizukuTools] ?: true) != settings.shizukuTools) it[Keys.shizukuTools] = settings.shizukuTools
             val effort = ReasoningEffort.selected(settings.reasoningEffort)

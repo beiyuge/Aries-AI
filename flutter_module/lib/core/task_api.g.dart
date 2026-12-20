@@ -198,7 +198,7 @@ enum SettingsCommand {
   confirmFull,
   confirmSmart,
   reasoning,
-  countdown,
+  autoStart,
   webTools,
   shizukuTools,
   openPermissions,
@@ -1490,7 +1490,7 @@ class SettingsAutomation {
   SettingsAutomation({
     required this.level,
     required this.reasoning,
-    required this.countdown,
+    required this.autoStart,
     required this.editable,
     required this.webTools,
     required this.shizukuTools,
@@ -1500,7 +1500,7 @@ class SettingsAutomation {
 
   String reasoning;
 
-  bool countdown;
+  bool autoStart;
 
   bool editable;
 
@@ -1512,7 +1512,7 @@ class SettingsAutomation {
     return <Object?>[
       level,
       reasoning,
-      countdown,
+      autoStart,
       editable,
       webTools,
       shizukuTools,
@@ -1527,7 +1527,7 @@ class SettingsAutomation {
     return SettingsAutomation(
       level: result[0]! as String,
       reasoning: result[1]! as String,
-      countdown: result[2]! as bool,
+      autoStart: result[2]! as bool,
       editable: result[3]! as bool,
       webTools: result[4]! as bool,
       shizukuTools: result[5]! as bool,
@@ -1543,7 +1543,7 @@ class SettingsAutomation {
     if (identical(this, other)) {
       return true;
     }
-    return _deepEquals(level, other.level) && _deepEquals(reasoning, other.reasoning) && _deepEquals(countdown, other.countdown) && _deepEquals(editable, other.editable) && _deepEquals(webTools, other.webTools) && _deepEquals(shizukuTools, other.shizukuTools);
+    return _deepEquals(level, other.level) && _deepEquals(reasoning, other.reasoning) && _deepEquals(autoStart, other.autoStart) && _deepEquals(editable, other.editable) && _deepEquals(webTools, other.webTools) && _deepEquals(shizukuTools, other.shizukuTools);
   }
 
   @override
@@ -1566,7 +1566,6 @@ class SettingsFrame {
     required this.checking,
     this.loading,
     this.accessibility,
-    this.countdown,
     this.connection,
     this.appearance,
     this.automation,
@@ -1598,12 +1597,11 @@ class SettingsFrame {
 
   String? accessibility;
 
-  bool? countdown;
-
   SettingsConnection? connection;
 
   SettingsAppearance? appearance;
 
+  /// Home shows this read-only. Only the automation page can submit edits.
   SettingsAutomation? automation;
 
   List<Object?> _toList() {
@@ -1621,7 +1619,6 @@ class SettingsFrame {
       checking,
       loading,
       accessibility,
-      countdown,
       connection,
       appearance,
       automation,
@@ -1647,10 +1644,9 @@ class SettingsFrame {
       checking: result[10]! as bool,
       loading: result[11] as SettingsLoading?,
       accessibility: result[12] as String?,
-      countdown: result[13] as bool?,
-      connection: result[14] as SettingsConnection?,
-      appearance: result[15] as SettingsAppearance?,
-      automation: result[16] as SettingsAutomation?,
+      connection: result[13] as SettingsConnection?,
+      appearance: result[14] as SettingsAppearance?,
+      automation: result[15] as SettingsAutomation?,
     );
   }
 
@@ -1663,7 +1659,7 @@ class SettingsFrame {
     if (identical(this, other)) {
       return true;
     }
-    return _deepEquals(revision, other.revision) && _deepEquals(page, other.page) && _deepEquals(palette, other.palette) && _deepEquals(embedded, other.embedded) && _deepEquals(provider, other.provider) && _deepEquals(providerName, other.providerName) && _deepEquals(account, other.account) && _deepEquals(model, other.model) && _deepEquals(status, other.status) && _deepEquals(positive, other.positive) && _deepEquals(checking, other.checking) && _deepEquals(loading, other.loading) && _deepEquals(accessibility, other.accessibility) && _deepEquals(countdown, other.countdown) && _deepEquals(connection, other.connection) && _deepEquals(appearance, other.appearance) && _deepEquals(automation, other.automation);
+    return _deepEquals(revision, other.revision) && _deepEquals(page, other.page) && _deepEquals(palette, other.palette) && _deepEquals(embedded, other.embedded) && _deepEquals(provider, other.provider) && _deepEquals(providerName, other.providerName) && _deepEquals(account, other.account) && _deepEquals(model, other.model) && _deepEquals(status, other.status) && _deepEquals(positive, other.positive) && _deepEquals(checking, other.checking) && _deepEquals(loading, other.loading) && _deepEquals(accessibility, other.accessibility) && _deepEquals(connection, other.connection) && _deepEquals(appearance, other.appearance) && _deepEquals(automation, other.automation);
   }
 
   @override
