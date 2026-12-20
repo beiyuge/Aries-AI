@@ -21,9 +21,11 @@ internal object NativeAgent {
     external fun changeProviders(request: String): String?
     external fun discoverModels(listing: String): String?
     external fun providerPlan(profile: String): String?
-    external fun readCompletion(body: String, text: Boolean, preserveReasoning: Boolean): String?
+    external fun readCompletion(body: String, text: Boolean, preserveReasoning: Boolean, review: Boolean): String?
     external fun readStream(port: ChatPort, catalog: String, progress: String): String?
     external fun webData(raw: String, search: Boolean, html: Boolean): String?
+    external fun reviewProposal(input: String): String?
+    external fun reviewApproved(id: String, response: String): Boolean
     external fun nextDevice(batch: String): String?
     external fun toolReceipt(input: String): String?
     external fun localDelta(state: String, chunk: String, elapsed: Long, finish: Boolean): String?
@@ -79,7 +81,7 @@ internal data class StreamEnd(
     val preserveReasoning: Boolean = false,
 )
 
-enum class AutomationLevel { CAUTIOUS, BALANCED, CONVENIENT, FULL }
+enum class AutomationLevel { CAUTIOUS, BALANCED, CONVENIENT, SMART, FULL }
 
 internal class RunSpec(
     val runId: String,
@@ -95,8 +97,11 @@ internal class RunSpec(
     val clockGoal: ClockGoal? = null,
     val reasoningEffort: ReasoningEffort = ReasoningEffort.DEFAULT,
     val inspectApp: String? = null,
+    val userRequest: String? = null,
 ) {
     val modelRequired: Boolean get() = reviewedAlarm == null && clockGoal?.verifyList != true
+    val reviewEnabled: Boolean get() = level == AutomationLevel.SMART && !userRequest.isNullOrBlank() &&
+        reviewedAlarm == null && inspectApp == null
     val config = if (level == AutomationLevel.FULL) {
         config.copy(sensitiveKeywords = AgentConfiguration.credentials)
     } else config
@@ -104,6 +109,7 @@ internal class RunSpec(
     fun configJson() = buildJsonObject {
         put("runId", runId)
         put("goal", goal)
+        if (reviewEnabled) put("userRequest", userRequest)
         inspectApp?.let { put("inspectApp", it) }
         (reviewedAlarm?.goal ?: clockGoal)?.let { alarm ->
             put(if (reviewedAlarm != null) "reviewedAlarm" else "clockGoal", buildJsonObject {
@@ -119,7 +125,7 @@ internal class RunSpec(
         put("backgroundAvailable", config.screenMode != ScreenMode.ACCESSIBILITY)
         config.idleTimeoutMs?.let { put("idleTimeoutMs", it) }
         put("level", level.name)
-        put("cloud", modelRequired && !local)
+        put("cloud", (modelRequired || reviewEnabled) && !local)
         put("verifyAlarmList", clockGoal?.verifyList == true)
         put("reasoningEffort", reasoningEffort.wire)
     }

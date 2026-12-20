@@ -3,6 +3,7 @@
 //! dispatch receipt, but cannot decide what to retry, confirm or mark complete.
 pub mod alarm;
 mod alarm_scene;
+pub mod approval;
 pub mod chat;
 mod clock;
 mod device;
@@ -34,6 +35,7 @@ use tools::Read;
 enum Await {
     Start,
     Frame(bool),
+    Review(String),
     Model,
     Resolve(aries_core::apps::LaunchTarget),
     Dispatch(Action, bool),
@@ -48,6 +50,7 @@ impl Await {
         match effect {
             Effect::Observe { image } => Self::Frame(*image),
             Effect::Request { .. } => Self::Model,
+            Effect::Review { review } => Self::Review(review.id.clone()),
             Effect::Resolve { app } => Self::Resolve(app.clone()),
             Effect::Dispatch { action, swipe, .. } => Self::Dispatch(
                 action.clone(),
@@ -168,6 +171,7 @@ impl Agent {
             let state = std::mem::replace(&mut self.awaiting, Await::Start);
             self.awaiting = Await::Paused(Box::new(state));
             self.access.approved = None;
+            self.access.review = None;
             return Effect::Paused;
         }
         if matches!(self.awaiting, Await::Paused(_))
@@ -186,6 +190,12 @@ impl Agent {
             (_, Event::Cancel) => done(Terminal::Cancelled, "用户已停止任务"),
             (Await::Dispatch(..), Event::Timeout) => {
                 done(Terminal::Timeout, "设备操作超时，结果不明，未重放操作")
+            }
+            (Await::Review(id), Event::Reviewed { message }) => {
+                self.reviewed(&id, message.as_ref())
+            }
+            (Await::Review(id), Event::Timeout | Event::RequestFailed { .. }) => {
+                self.reviewed(&id, None)
             }
             (Await::Model, Event::Timeout) => {
                 done(Terminal::Timeout, "等待模型响应超时，未继续操作")

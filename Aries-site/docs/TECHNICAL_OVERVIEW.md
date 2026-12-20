@@ -25,6 +25,7 @@
 | 解析主助手回复 | `home/ChatStream` → `net/AutoGlmClient` → `aries-model` 的 `stream.rs`、`main_turn.rs`、`main_tools.rs` | Rust 组装流式分片，检查重复 ID、参数和当轮工具。每组至多 8 项，纯读取最多 4 轮。工具可用时，遇到完整但无效的工具请求可纠正一次，该组没有副作用。普通文字可以直接结束。 |
 | 读取与委托 | `ConversationTools.kt`、`aries-model/src/delegation.rs` | 时间来自设备。启用网页工具后只读取公共 HTTPS 页面，搜索还须匹配提供商和模型。Shizuku 查询要求完全档、独立开关和有效授权，仅执行固定查询。设备委托逐个生成任务卡。网页内容不能触发自动执行。 |
 | 选择入口 | `aries-agent/src/entry.rs` → `core/automation/ExecutionPlan.kt` → `viewmodel/AutomationViewModel.kt` | Rust 选择系统时钟、界面、核验列表或拒绝错误日期，决定启动方式。Android 核对本地日期、时钟应用、权限和设备占用。指定查看应用时禁用时钟快捷方式，显式后台请求不会启动前台时钟编辑器。 |
+| 智能审批 | `aries-agent/src/approval.rs` → `automation/ApprovalAgent.kt` → `aries-model/src/completion.rs` | 可选独立会话，仅核对本轮用户原话与单个提议。Rust 校验操作范围和一次性回执。Android 绑定有效卡片、当前提供商和设备。超时或不确定时转为手动确认。 |
 | 运行与操作 | `automation/AutomationRuntime` → `AndroidTaskHost` → `NativeAgent.run` → `aries-agent/src/runtime.rs`、`lib.rs` | Android 持有设备、命令队列和系统资源。Rust 会话处理模型轮次、限时、重试与状态转移。`planner.rs` 对多项读取、操作和混合调用分别处理。`device.rs` 协调策略、授权与派发。Android 在实际输入前复核窗口和目标。 |
 | 提取证据 | `frame.rs`、`procedures.rs`、`aries-model/src/completion.rs` | 观察、设备回执和模型回答有不同来源。指定应用的查看任务只能报告当前目标画面中的有效条目。读取返回 `OBSERVED`。交给系统时钟返回 `SUBMITTED`。模型自报完成单列，只有 `SUCCEEDED` 才设置 `verified=true`。 |
 | 返回原会话 | `AutomationRuntime.completions` → `ChatViewModel.receive` → `ConversationBook.receipt`、`Batch::next`、`Receipt::messages` | 运行标识和目标匹配后才能写回原卡。Rust 校验实际完成的任务是否按原调用顺序排列，并把每个结果配回原 ID。Android 复查提供商，再请求一次禁用工具的总结。进程恢复只还原显示内容。 |

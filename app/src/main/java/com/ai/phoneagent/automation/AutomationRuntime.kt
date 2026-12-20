@@ -6,6 +6,7 @@ import com.ai.phoneagent.AutomationOverlay
 import com.ai.phoneagent.PhoneAgentAccessibilityService
 import com.ai.phoneagent.R
 import com.ai.phoneagent.core.automation.AutomationModel
+import com.ai.phoneagent.core.automation.AutomationRequest
 import com.ai.phoneagent.core.automation.ScreenMode
 import com.ai.phoneagent.core.automation.TaskSnapshot
 import com.ai.phoneagent.core.automation.TaskStatus
@@ -272,6 +273,21 @@ class AutomationRuntime(
         }
     }
 
+    private suspend fun localRequest(request: AutomationRequest) = with(request) {
+        val coroutine = currentCoroutineContext()
+        val text = local.sendChatResult(context, asTextMessages()) { !coroutine.isActive }.getOrThrow()
+        buildJsonObject {
+            put("role", "assistant")
+            put("content", text)
+        }
+    }
+
+    internal fun reviewer(key: String, url: String, model: String, onDevice: Boolean, effort: ReasoningEffort) =
+        ApprovalAgent { request ->
+            // No reuse of the planner's adaptive profile or reasoning cache.
+            if (onDevice) localRequest(request) else AutomationToolClient(key, url, model, effort).request(request, review = true)
+        }
+
     private suspend fun execute(spec: RunSpec, initial: TaskSnapshot, queue: Channel<ControlEvent>): TaskSnapshot {
         val service = withTimeoutOrNull(6500L) {
             while (PhoneAgentAccessibilityService.instance == null && !isStopping()) delay(100)
@@ -287,17 +303,10 @@ class AutomationRuntime(
         )
         val model = AutomationModel { request ->
             check(spec.modelRequired)
-            if (client != null) {
-                client.request(request)
-            } else {
-                val coroutine = currentCoroutineContext()
-                val text = local.sendChatResult(context, request.asTextMessages()) { !coroutine.isActive }.getOrThrow()
-                buildJsonObject {
-                    put("role", "assistant")
-                    put("content", text)
-                }
-            }
+            client?.request(request) ?: localRequest(request)
         }
+        val reviewer = if (spec.reviewEnabled)
+            reviewer(spec.apiKey, spec.baseUrl, spec.model, spec.local, spec.reasoningEffort) else null
         fun modelNotices() = buildList {
             if (client?.reasoningUnsupported == true) add(R.string.automation_reasoning_unsupported)
             if (client?.reasoningToggleOnly == true) add(R.string.automation_reasoning_toggle_only)
@@ -305,7 +314,7 @@ class AutomationRuntime(
         }
         var savedStep = 0
         AndroidTaskDevice(context, service, spec, apps, overlay, guard, SystemClock.elapsedRealtime(), ::isStopping).use { device ->
-            return AndroidTaskHost(context.resources, spec, device, model, queue, ::modelNotices).run(initial) { frame ->
+            return AndroidTaskHost(context.resources, spec, device, model, queue, ::modelNotices, reviewer).run(initial) { frame ->
                 mutableTask.value = frame
                 if (frame.steps != savedStep) {
                     // A checkpoint contains progress, never a replayable prompt or the user's response.

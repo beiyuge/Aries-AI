@@ -164,6 +164,7 @@ enum CardAction {
   retry,
   setup,
   authorize,
+  stopReview,
 }
 
 enum SettingsDestination {
@@ -195,6 +196,7 @@ enum SettingsCommand {
   openAutomation,
   level,
   confirmFull,
+  confirmSmart,
   reasoning,
   countdown,
   webTools,

@@ -239,8 +239,12 @@ pub extern "system" fn Java_com_ai_phoneagent_automation_NativeAgent_readComplet
     body: JString,
     text: jboolean,
     preserve_reasoning: jboolean,
+    review: jboolean,
 ) -> jstring {
     json_reply(&mut env, body, |raw| {
+        if review != 0 {
+            return aries_model::completion::decode_review(raw, text != 0);
+        }
         aries_model::completion::decode(raw, text != 0, preserve_reasoning != 0)
     })
 }
@@ -341,6 +345,39 @@ pub extern "system" fn Java_com_ai_phoneagent_automation_NativeAgent_readStream<
     .ok()
     .flatten()
     .unwrap_or(ptr::null_mut())
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_ai_phoneagent_automation_NativeAgent_reviewProposal(
+    mut env: JNIEnv,
+    _object: JObject,
+    input: JString,
+) -> jstring {
+    json_reply(&mut env, input, |raw| {
+        serde_json::from_str::<aries_agent::approval::Proposal>(raw)
+            .ok()?
+            .review()
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_ai_phoneagent_automation_NativeAgent_reviewApproved(
+    mut env: JNIEnv,
+    _object: JObject,
+    id: JString,
+    response: JString,
+) -> jboolean {
+    catch_unwind(AssertUnwindSafe(|| {
+        let key: String = env.get_string(&id).ok()?.into();
+        let raw: String = env.get_string(&response).ok()?.into();
+        Some(aries_agent::approval::approved(
+            &key,
+            &serde_json::from_str(&raw).ok()?,
+        ))
+    }))
+    .ok()
+    .flatten()
+    .unwrap_or(false) as jboolean
 }
 
 #[unsafe(no_mangle)]

@@ -15,6 +15,8 @@ pub enum Level {
     #[default]
     Balanced,
     Convenient,
+    /// An independent review may grant one otherwise confirmable operation.
+    Smart,
     /// Explicit user opt-in for unattended operations during this run.
     Full,
 }
@@ -53,6 +55,8 @@ impl ReasoningEffort {
 pub struct Config {
     pub run_id: String,
     pub goal: String,
+    /// Only the original live user turn, never the planner's instruction or a restored proposal.
+    pub user_request: Option<String>,
     /// Optional scoped main-agent lookup. Resolve the exact label once before observing.
     pub inspect_app: Option<String>,
     pub clock_goal: Option<clock::ClockGoal>,
@@ -78,6 +82,7 @@ impl Default for Config {
         Self {
             run_id: String::new(),
             goal: String::new(),
+            user_request: None,
             inspect_app: None,
             clock_goal: None,
             reviewed_alarm: None,
@@ -98,7 +103,7 @@ impl Default for Config {
 
 /// Only displayable facts from accessibility nodes. No node paths, app views,
 /// raw resource IDs or arbitrary provider-defined fields are serialized.
-#[derive(Debug, Default, Clone, Deserialize)]
+#[derive(Debug, Default, Clone, Deserialize, PartialEq, Eq)]
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub struct Control {
     pub role: String,
@@ -227,6 +232,9 @@ pub enum Event {
     Model {
         message: Value,
     },
+    Reviewed {
+        message: Option<Value>,
+    },
     RequestFailed {
         retryable: bool,
         #[serde(rename = "retryAfterMs")]
@@ -293,9 +301,20 @@ impl Message {
     }
 }
 
+/// An isolated, single-exchange reviewer. The id belongs to this exchange only.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct Review {
+    pub id: String,
+    pub messages: Vec<Message>,
+    pub tools: Vec<Value>,
+}
+
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Effect {
+    Review {
+        review: Review,
+    },
     Prepare {
         background: bool,
     },

@@ -161,6 +161,37 @@ void main() {
     },
   );
 
+  testWidgets(
+    'smart review has a manual override but no auto-dispatching timer',
+    (t) async {
+      final host = _Host(
+        view(
+          revision: 1,
+          messages: feed(
+            cards: [
+              TranscriptCard(
+                index: 1,
+                rejected: false,
+                enabled: true,
+                details: false,
+                action: CardAction.stopReview,
+              ),
+            ],
+          ),
+        ),
+      )..proposal = (line(1, user: false, body: '查看时钟')..inspectApp = '时钟');
+      await show(t, host, width: 320, height: 820, scale: 1.3);
+      expect(find.text('正在核对你的要求'), findsOneWidget);
+      expect(find.textContaining('仅查看 时钟'), findsOneWidget);
+      expect(find.textContaining('立即执行'), findsNothing);
+      await t.pump(const Duration(seconds: 35));
+      expect(host.events, isEmpty);
+      await tap(t, find.text('改为手动确认'));
+      expect(host.events.single, (1, HomeCommand.taskAction, 1, ''));
+      expect(t.takeException(), isNull);
+    },
+  );
+
   testWidgets('typed card actions update without pulling history again', (
     t,
   ) async {

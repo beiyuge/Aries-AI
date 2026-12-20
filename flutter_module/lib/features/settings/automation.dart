@@ -42,7 +42,8 @@ class _AutomationState extends State<_Automation> {
     if (!editable || level == null || level == widget.frame.automation?.level) {
       return;
     }
-    if (level != 'FULL') {
+    final smart = level == 'SMART';
+    if (!smart && level != 'FULL') {
       await widget.submit(SettingsCommand.level, level);
       return;
     }
@@ -54,21 +55,32 @@ class _AutomationState extends State<_Automation> {
         final colors = Theme.of(context).colorScheme;
         return AlertDialog(
           scrollable: true,
-          icon: Icon(Icons.warning_amber_rounded, color: colors.error),
-          title: const Text(AutomationCopy.warning),
-          content: const Text(AutomationCopy.warningBody),
+          icon: Icon(
+            smart ? Icons.fact_check_outlined : Icons.warning_amber_rounded,
+            color: smart ? colors.primary : colors.error,
+          ),
+          title: Text(
+            smart ? AutomationCopy.smartTitle : AutomationCopy.warning,
+          ),
+          content: Text(
+            smart ? AutomationCopy.smartBody : AutomationCopy.warningBody,
+          ),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(context, false),
               child: const Text(AutomationCopy.cancel),
             ),
             FilledButton(
-              style: FilledButton.styleFrom(
-                backgroundColor: colors.error,
-                foregroundColor: legible(colors.onError, colors.error),
-              ),
+              style: smart
+                  ? null
+                  : FilledButton.styleFrom(
+                      backgroundColor: colors.error,
+                      foregroundColor: legible(colors.onError, colors.error),
+                    ),
               onPressed: () => Navigator.pop(context, true),
-              child: const Text(AutomationCopy.enable),
+              child: Text(
+                smart ? AutomationCopy.smartEnable : AutomationCopy.enable,
+              ),
             ),
           ],
         );
@@ -81,7 +93,9 @@ class _AutomationState extends State<_Automation> {
         confirmed == true &&
         origin == widget.frame.revision &&
         editable) {
-      await widget.submit(SettingsCommand.confirmFull);
+      await widget.submit(
+        smart ? SettingsCommand.confirmSmart : SettingsCommand.confirmFull,
+      );
     }
   }
 
@@ -224,8 +238,16 @@ class _AutomationState extends State<_Automation> {
             ),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
-              title: const Text(AutomationCopy.countdown),
-              subtitle: note(AutomationCopy.countdownNote),
+              title: Text(
+                options.level == 'SMART'
+                    ? AutomationCopy.smartStart
+                    : AutomationCopy.countdown,
+              ),
+              subtitle: note(
+                options.level == 'SMART'
+                    ? AutomationCopy.smartStartNote
+                    : AutomationCopy.countdownNote,
+              ),
               value: options.countdown,
               onChanged: editable
                   ? (value) => widget.submit(

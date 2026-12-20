@@ -25,11 +25,7 @@ impl Agent {
             Decision::Allow => self.dispatch(action),
             Decision::Manual(m) => self.manual(m),
             Decision::Deny(m) => failed(m),
-            Decision::Confirm(m) => self.ask(
-                Pending::Approve(Operation::Device(action)),
-                Prompt::Confirm,
-                m,
-            ),
+            Decision::Confirm(m) => self.confirm_device(action, m),
         }
     }
 

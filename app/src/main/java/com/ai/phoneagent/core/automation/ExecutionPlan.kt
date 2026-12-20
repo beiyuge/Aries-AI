@@ -62,7 +62,7 @@ private data class Route(val path: Path, val alarm: AlarmRequest.Parsed?, val st
 /** Rust selects the task, Android binds dates and checks actual driver availability.
  * Preparing a local handoff or rejecting an impossible date never probes permissions. */
 internal sealed interface ExecutionPlan {
-    enum class Start { MANUAL, COUNTDOWN, IMMEDIATE }
+    enum class Start { MANUAL, COUNTDOWN, REVIEW, IMMEDIATE }
     val start: Start get() = Start.MANUAL
     data class Alarm(val request: AlarmRequest, override val start: Start) : ExecutionPlan
     data class Screen(

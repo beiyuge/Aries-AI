@@ -41,7 +41,7 @@ internal class AutomationToolClient(
     // Never put this provider-only value in a device event, the task log or a saved chat.
     private val continuations = mutableMapOf<List<String>, String>()
 
-    suspend fun request(request: AutomationRequest): JsonObject {
+    suspend fun request(request: AutomationRequest, review: Boolean = false): JsonObject {
         val url = endpoint ?: throw IOException("Invalid model endpoint")
         while (true) {
             currentCoroutineContext().ensureActive()
@@ -55,7 +55,7 @@ internal class AutomationToolClient(
             } catch (_: IllegalArgumentException) {
                 throw IOException("Invalid model request")
             }
-            if (response.code in 200..299) return readMessage(response.body)
+            if (response.code in 200..299) return readMessage(response.body, review)
             if (!provider.rejected(response.code, response.body)) {
                 throw AutomationRequestFailure(false, message = "HTTP ${response.code}")
             }
@@ -90,8 +90,8 @@ internal class AutomationToolClient(
     @Serializable
     private class Reply(val message: JsonObject, val continuation: String?)
 
-    internal fun readMessage(body: String): JsonObject {
-        val data = NativeAgent.readCompletion(body, plan.text, plan.preserveReasoning)
+    internal fun readMessage(body: String, review: Boolean = false): JsonObject {
+        val data = NativeAgent.readCompletion(body, plan.text, plan.preserveReasoning, review)
             ?: throw IOException("Invalid model completion")
         val reply = Json.decodeFromString<Reply>(data)
         reply.continuation?.let { value ->

@@ -7,6 +7,9 @@ use serde_json::{Value, json};
 mod common;
 use common::call;
 
+#[path = "automation/approval.rs"]
+mod approval;
+
 #[path = "automation/recovery.rs"]
 mod recovery;
 

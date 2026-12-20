@@ -24,6 +24,8 @@ class ExecutionPlanTest {
         assertEquals(ExecutionPlan.Start.COUNTDOWN, resolve("打开设置", AutomationLevel.BALANCED).start)
         assertEquals(ExecutionPlan.Start.MANUAL, resolve("打开应用并转账", AutomationLevel.BALANCED).start)
         assertEquals(ExecutionPlan.Start.MANUAL, resolve("打开设置", AutomationLevel.FULL, none).start)
+        assertEquals(ExecutionPlan.Start.REVIEW, resolve("打开设置", AutomationLevel.SMART).start)
+        assertEquals(ExecutionPlan.Start.MANUAL, resolve("打开设置", AutomationLevel.SMART, none).start)
         assertEquals(ExecutionPlan.Start.IMMEDIATE, resolve("打开设置", AutomationLevel.FULL).start)
         assertEquals(ExecutionPlan.Start.MANUAL, resolve("定个闹钟", AutomationLevel.BALANCED).start)
         assertEquals(ExecutionPlan.Start.IMMEDIATE, resolve("定个闹钟", AutomationLevel.FULL).start)

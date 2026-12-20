@@ -114,6 +114,8 @@ class AutomationPreferencesDeviceTest {
                 assertEquals(null, frame.connection)
                 capture("task-settings")
                 assertFalse(send(frame, SettingsCommand.LEVEL, "FULL"))
+                assertFalse(send(frame, SettingsCommand.LEVEL, "SMART"))
+                assertFalse(send(frame, SettingsCommand.CONFIRM_SMART, "FULL"))
                 assertFalse(send(frame, SettingsCommand.LEVEL, "UNKNOWN"))
                 assertFalse(send(frame, SettingsCommand.COUNTDOWN, "bad"))
                 assertFalse(send(frame, SettingsCommand.OPEN_MODEL))
@@ -129,6 +131,13 @@ class AutomationPreferencesDeviceTest {
                     frame = displayed { it.automation?.reasoning == "high" }
                     assertEquals("high", repo.automationSettings.first().reasoningEffort)
                 }
+                val preReview = frame
+                assertTrue(send(frame, SettingsCommand.CONFIRM_SMART))
+                frame = displayed { it.automation?.level == "SMART" }
+                assertEquals("SMART", repo.automationSettings.first().level)
+                assertFalse(send(preReview, SettingsCommand.CONFIRM_SMART))
+                assertFalse(send(frame, SettingsCommand.SHIZUKU_TOOLS, "true"))
+                capture("smart-settings")
                 assertTrue(send(frame, SettingsCommand.CONFIRM_FULL))
                 frame = displayed { it.automation?.level == "FULL" }
                 assertTrue(send(frame, SettingsCommand.COUNTDOWN, (!original.countdown).toString()))
@@ -142,6 +151,7 @@ class AutomationPreferencesDeviceTest {
                 assertFalse(send(frame, SettingsCommand.LEVEL, "CAUTIOUS"))
                 frame = displayed { it.automation?.editable == false }
                 assertFalse(send(frame, SettingsCommand.CONFIRM_FULL))
+                assertFalse(send(frame, SettingsCommand.CONFIRM_SMART))
                 assertFalse(runtime.changeOptions(baseline))
                 assertTrue(send(frame, SettingsCommand.BACK))
                 val returned = displayed { it.page == SettingsDestination.HOME && it.countdown == !original.countdown }

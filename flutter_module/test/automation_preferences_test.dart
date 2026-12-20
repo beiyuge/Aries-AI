@@ -12,6 +12,7 @@ import 'task_page_test.dart' show samplePalette;
 SettingsFrame preferences({
   int revision = 1,
   bool editable = true,
+  String level = 'BALANCED',
   bool local = false,
   bool dark = false,
 }) => SettingsFrame(
@@ -28,7 +29,7 @@ SettingsFrame preferences({
   checking: false,
   automation: SettingsAutomation(
     editable: editable,
-    level: 'BALANCED',
+    level: level,
     reasoning: 'medium',
     countdown: false,
     webTools: true,
@@ -62,13 +63,41 @@ Future<void> update(WidgetTester tester, SettingsFrame frame) async {
 
 void main() {
   testWidgets(
+    'smart requires separate consent and keeps the manual start preference',
+    (tester) async {
+      final host = SettingsTestHost(preferences());
+      await show(tester, host);
+      await tap(tester, '智能');
+      expect(find.text(AutomationCopy.smartTitle), findsOneWidget);
+      expect(find.text(AutomationCopy.warningBody), findsNothing);
+      await tap(tester, '取消');
+      expect(host.events, isEmpty);
+      await tap(tester, '智能');
+      await tap(tester, AutomationCopy.smartEnable);
+      expect(host.events.single, (1, SettingsCommand.confirmSmart, ''));
+      await update(tester, preferences(revision: 2, level: 'SMART'));
+      await tester.ensureVisible(find.text(AutomationCopy.smartStart));
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<SwitchListTile>(
+              find.widgetWithText(SwitchListTile, AutomationCopy.smartStart),
+            )
+            .value,
+        isFalse,
+      );
+      expect(find.text(AutomationCopy.countdownNote), findsNothing);
+    },
+  );
+
+  testWidgets(
     'full needs explicit confirmation and cancel does not change policy',
     (tester) async {
       final host = SettingsTestHost(preferences());
       await show(tester, host);
       expect(host.seen, [1]);
       expect(find.text('执行模式'), findsNothing);
-      for (final name in ['自动执行', '模型思考强度', '谨慎', '均衡', '便捷', '完全']) {
+      for (final name in ['自动执行', '模型思考强度', '谨慎', '均衡', '便捷', '智能', '完全']) {
         expect(find.text(name), findsOneWidget);
       }
       await tap(tester, '完全');

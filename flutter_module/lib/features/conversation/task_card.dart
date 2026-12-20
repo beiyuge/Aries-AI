@@ -31,6 +31,7 @@ class TaskCard extends StatelessWidget {
     final phase = switch (card) {
       TranscriptCard(rejected: true) => 'REJECTED',
       TranscriptCard(blocker: != null) => 'BLOCKED',
+      TranscriptCard(action: CardAction.stopReview) => 'REVIEWING',
       TranscriptCard(action: CardAction.confirm) => 'PROPOSED',
       TranscriptCard(action: CardAction.cancel, enabled: false) => 'STOPPING',
       _ => card.status ?? 'STARTING',
@@ -39,12 +40,14 @@ class TaskCard extends StatelessWidget {
     final summary =
         card.blocker ??
         card.summary ??
-        (phase == 'PROPOSED' && line.inspectApp != null
+        ((phase == 'PROPOSED' || phase == 'REVIEWING') &&
+                line.inspectApp != null
             ? '仅查看 ${line.inspectApp} 当前页面，不点击或输入'
             : null);
     final (icon, label) = switch (phase) {
       'REJECTED' => (Icons.block_rounded, '已拒绝执行'),
       'PROPOSED' => (Icons.pan_tool_alt_outlined, '等待确认'),
+      'REVIEWING' => (Icons.fact_check_outlined, '正在核对你的要求'),
       'BLOCKED' => (Icons.lock_outline_rounded, '暂时无法执行'),
       'STARTING' => (Icons.hourglass_top_rounded, '正在启动'),
       'STOPPING' => (Icons.stop_circle_outlined, '正在停止任务'),
@@ -73,6 +76,7 @@ class TaskCard extends StatelessWidget {
       CardAction.setup => '检查权限',
       CardAction.authorize => '开启无障碍',
       CardAction.confirm => '立即执行',
+      CardAction.stopReview => '改为手动确认',
       CardAction.cancel => card.enabled ? '停止任务' : '正在停止',
       null => null,
     };

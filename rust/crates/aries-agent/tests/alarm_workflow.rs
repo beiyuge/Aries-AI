@@ -29,6 +29,7 @@ struct Phone {
     wrong_app: bool,
     isolated: bool,
     now: u64,
+    reviews: Vec<String>,
 }
 
 impl Default for Phone {
@@ -46,6 +47,7 @@ impl Default for Phone {
             wrong_app: false,
             isolated: false,
             now: 0,
+            reviews: vec![],
         }
     }
 }
@@ -177,6 +179,33 @@ impl Host for Phone {
                 }
                 Event::Executed { result }
             }
+            Effect::Review { review } => {
+                assert_eq!(t.progress, "smart_review");
+                assert_eq!(t.timeout_ms, Some(30_000));
+                assert_eq!(t.prompt_id, 0);
+                assert_eq!(review.tools.len(), 1);
+                assert_eq!(review.messages.len(), 2);
+                let input: serde_json::Value =
+                    serde_json::from_str(&review.messages[1].content).unwrap();
+                assert_eq!(input["user_request"], GOAL);
+                assert_eq!(input["proposal"]["package"], CLOCK);
+                let op = input["proposal"]["operation"].as_str().unwrap();
+                if op == "tap" {
+                    assert_eq!(input["proposal"]["target"]["label"], "添加闹钟");
+                } else {
+                    assert_eq!(
+                        input["proposal"]["target"],
+                        json!({"time":"10:00","once":true})
+                    );
+                }
+                self.reviews.push(op.to_string());
+                Event::Reviewed {
+                    message: Some(json!({"role":"assistant",
+                    "content":json!({"name":"review_action","arguments":{
+                        "request_id":review.id,"decision":"approve"
+                    }}).to_string()})),
+                }
+            }
             Effect::Request { .. } => panic!("exact local workflow leaked to the model"),
             other => panic!("{other:?}"),
         })
@@ -230,4 +259,24 @@ fn a_preexisting_target_is_never_reported_as_a_new_alarm() {
     assert_eq!(phone.run().status, Status::End(Terminal::Stop));
     assert_eq!(phone.page, Page::List);
     assert_eq!(phone.saves, 0);
+}
+
+#[test]
+fn smart_verification_reviews_each_decision_not_each_wheel_tick_and_never_plans() {
+    for isolated in [false, true] {
+        let mut phone = Phone {
+            isolated,
+            ..Default::default()
+        };
+        let task: Task = serde_json::from_value(json!({
+            "runId":"alarm","goal":GOAL,"userRequest":GOAL,"level":"SMART","verifyAlarmList":true,
+            "clockGoal":{"package":CLOCK,"time":{"hour":10,"minute":0}},
+            "background":isolated,"backgroundAvailable":isolated,
+        }))
+        .unwrap();
+        let end = runtime::run(task, &mut phone).unwrap();
+        assert_eq!(end.status, Status::End(Terminal::Succeeded));
+        assert_eq!((phone.saves, phone.reads), (1, 3));
+        assert_eq!(phone.reviews, ["tap", "set_time", "save_alarm"]);
+    }
 }

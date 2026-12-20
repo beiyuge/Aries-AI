@@ -29,6 +29,7 @@ enum Path {
 enum Start {
     Manual,
     Countdown,
+    Review,
     Immediate,
 }
 
@@ -72,6 +73,7 @@ impl Request {
         let start = match path {
             Path::WrongOccurrence => Start::Manual,
             _ if self.level == Level::Full => Start::Immediate,
+            _ if self.level == Level::Smart => Start::Review,
             Path::Screen if alarm.is_none() && aries_policy::can_use_countdown(&self.goal) => {
                 Start::Countdown
             }

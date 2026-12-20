@@ -1,6 +1,6 @@
 //! Validation shared by the streaming parent and the non-streaming device
 //! client. Transport metadata is never interpreted as a tool instruction.
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 pub(crate) fn single_choice(response: &Value) -> Option<&Value> {
@@ -67,12 +67,109 @@ pub fn decode(raw: &str, text: bool, preserve_reasoning: bool) -> Option<Reply> 
     })
 }
 
+/// Approval is a single exchange. Validate the original envelope before
+/// dropping prose or adding the default assistant role used by the planner.
+/// Typed fields also reject duplicate decisions, messages and call arguments.
+pub fn decode_review(raw: &str, text: bool) -> Option<Reply> {
+    #[derive(Deserialize)]
+    struct Envelope {
+        error: Option<Value>,
+        choices: [Choice; 1],
+    }
+    #[derive(Deserialize)]
+    struct Choice {
+        index: Option<u32>,
+        delta: Option<Value>,
+        finish_reason: Option<String>,
+        message: Message,
+    }
+    #[derive(Deserialize)]
+    struct Message {
+        role: String,
+        refusal: Option<Value>,
+        function_call: Option<Value>,
+        content: Option<String>,
+        tool_calls: Option<Vec<Tool>>,
+    }
+    #[derive(Deserialize, Serialize)]
+    struct Tool {
+        id: String,
+        r#type: String,
+        function: Function,
+    }
+    #[derive(Deserialize, Serialize)]
+    struct Function {
+        name: String,
+        arguments: String,
+    }
+
+    let Envelope {
+        error,
+        choices: [choice],
+    } = serde_json::from_str(raw).ok()?;
+    let m = choice.message;
+    if error.is_some()
+        || choice.index.unwrap_or(0) != 0
+        || choice.delta.is_some()
+        || m.role != "assistant"
+        || m.refusal.is_some()
+        || m.function_call.is_some()
+    {
+        return None;
+    }
+    let reason = choice.finish_reason.as_deref();
+    let calls = m.tool_calls.unwrap_or_default();
+    let message = if text && calls.is_empty() && matches!(reason, None | Some("stop")) {
+        json!({"role":"assistant","content":m.content?})
+    } else if !text
+        && calls.len() == 1
+        && m.content.is_none_or(|c| c.is_empty())
+        && matches!(reason, None | Some("tool_calls"))
+    {
+        json!({"role":"assistant","tool_calls":calls})
+    } else {
+        return None;
+    };
+    Some(Reply {
+        message,
+        continuation: None,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn wire(choice: Value) -> String {
         json!({"choices":[choice]}).to_string()
+    }
+
+    #[test]
+    fn reviews_require_unambiguous_single_channel_replies() {
+        let m = json!({"role":"assistant","reasoning_content":"private", "tool_calls":[{
+            "id":"r","type":"function","function":{"name":"review_action","arguments":"{}"}}]});
+        let raw = wire(json!({"message":m,"finish_reason":"tool_calls"}));
+        let review = decode_review(&raw, false).unwrap();
+        assert!(review.continuation.is_none());
+        assert!(!review.message.to_string().contains("private"));
+        assert!(decode_review(&raw, true).is_none());
+        for bad in [
+            raw.replace("\"assistant\"", "\"user\""),
+            raw.replace("\"role\":", "\"content\":\"ask\",\"role\":"),
+            raw.replace("\"role\":", "\"role\":\"user\",\"role\":"),
+            raw.replace("\"role\":\"assistant\",", ""),
+            raw.replace("\"arguments\":", "\"arguments\":\"ask\",\"arguments\":"),
+            raw.replace(
+                "\"finish_reason\":\"tool_calls\"",
+                "\"finish_reason\":\"length\"",
+            ),
+            json!({"choices":[{"message":m},{"message":m}]}).to_string(),
+        ] {
+            assert!(decode_review(&bad, false).is_none(), "{bad}");
+        }
+        let text = wire(json!({"message":{"role":"assistant","content":"{}"}}));
+        assert!(decode_review(&text, true).is_some());
+        assert!(decode_review(&text, false).is_none());
     }
 
     #[test]

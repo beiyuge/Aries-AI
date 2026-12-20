@@ -134,6 +134,7 @@ void main() {
         ('CAUTIOUS', '谨慎'),
         ('BALANCED', '均衡'),
         ('CONVENIENT', '便捷'),
+        ('SMART', '智能'),
         ('FULL', '完全'),
       ]) {
         await tester.pumpWidget(

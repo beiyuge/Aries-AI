@@ -57,6 +57,7 @@ class AndroidTaskHostDeviceTest {
         var surface: Boolean? = null
         var revision = 0
         var advanceOnDispatch = true
+        var label = "提交"
         var packageName = "example.fixture"
         var protectedPage = false
         var result = "DISPATCHED"
@@ -98,7 +99,7 @@ class AndroidTaskHostDeviceTest {
                     put("hasImage", image)
                     put("targets", buildJsonObject {
                         put("1", "详情")
-                        put("2", "提交")
+                        put("2", label)
                     })
                     lists?.invoke()?.let { put("lists", it) }
                 })
@@ -194,9 +195,10 @@ class AndroidTaskHostDeviceTest {
         background: Boolean? = mode == ScreenMode.VIRTUAL,
         idle: Long = 180_000L,
         effort: ReasoningEffort = ReasoningEffort.DEFAULT,
+        original: String? = null,
     ) = RunSpec(
         "jni-fixture", goal, AgentConfiguration(screenMode = mode, idleTimeoutMs = idle),
-        level, "", "", "offline-script", false, background = background, reasoningEffort = effort,
+        level, "", "", "offline-script", false, background = background, reasoningEffort = effort, userRequest = original,
     )
 
     private suspend fun task(
@@ -204,6 +206,7 @@ class AndroidTaskHostDeviceTest {
         run: RunSpec = spec(),
         controls: Channel<ControlEvent> = Channel(4),
         notices: () -> List<Int> = { emptyList() },
+        reviewer: ApprovalAgent? = null,
         onFrame: suspend (TaskSnapshot) -> Unit = { assertEquals(TaskStatus.RUNNING, it.status) },
         respond: suspend Turn.() -> JsonObject,
     ): TaskSnapshot = withTimeout(15_000) {
@@ -212,7 +215,7 @@ class AndroidTaskHostDeviceTest {
         val initial = TaskSnapshot(run.runId, run.goal, 1L, sequence = 7L, level = run.level.name)
         var sequence = initial.sequence
         val terminal = device.use {
-            AndroidTaskHost(strings, run, it, model, controls, notices).run(initial) { frame ->
+            AndroidTaskHost(strings, run, it, model, controls, notices, reviewer).run(initial) { frame ->
                 assertFalse(device.closed)
                 assertEquals(run.runId, frame.runId)
                 assertEquals(++sequence, frame.sequence)
@@ -381,6 +384,53 @@ class AndroidTaskHostDeviceTest {
         assertEquals(0, device.images)
         assertEquals(0, result.steps)
         assertTrue(device.actions.isEmpty())
+    }
+
+    @Test fun smartApprovalIsIsolatedAndRequiresTheOriginalTargetAfterTheReply(): Unit = runBlocking {
+        for (mode in listOf("approved", "offline", "stale")) {
+            val device = Device().apply { label = "收藏" }
+            val controls = Channel<ControlEvent>(4)
+            var reviews = 0
+            var confirmations = 0
+            val reviewer = ApprovalAgent { request ->
+                val review = Turn(request, ++reviews)
+                assertEquals(listOf("review_action"), review.tools)
+                assertEquals(2, review.messages.size)
+                val facts = Json.parseToJsonElement(review.messages.last().string("content")).jsonObject
+                assertEquals("收藏文章", facts.string("user_request"))
+                assertFalse("private-" in request.toString())
+                if (mode == "offline") throw java.io.IOException("private-provider-response")
+                if (mode == "stale") device.revision++
+                review.call("review_action", buildJsonObject {
+                    put("request_id", facts.string("request_id"))
+                    put("decision", "approve")
+                }.toString())
+            }
+            val result = task(device, spec(level = AutomationLevel.SMART, original = "收藏文章"),
+                controls, reviewer = reviewer, onFrame = { frame ->
+                    if (frame.status == TaskStatus.WAITING_CONFIRM) {
+                        confirmations++
+                        controls.send(ControlEvent("reject", token = frame.promptId))
+                    }
+                }) {
+                assertFalse("review_action" in tools || "收藏文章" in messages.toString())
+                when (number) {
+                    1 -> call("read_screen")
+                    2 -> tap(2)
+                    3 -> {
+                        if (mode == "stale") receipt("stale", false) else receipt("dispatched")
+                        call("read_screen")
+                    }
+                    4 -> { receipt("screen"); finish() }
+                    else -> error("Unexpected planner retry")
+                }
+            }
+            assertEquals(1, reviews)
+            assertEquals(if (mode == "offline") 1 else 0, confirmations)
+            assertEquals(if (mode == "approved") 1 else 0, device.actions.size)
+            assertEquals(device.actions.size, result.steps)
+            assertEquals(if (mode == "offline") TaskStatus.CANCELLED else TaskStatus.MODEL_REPORTED_COMPLETE, result.status)
+        }
     }
 
     @Test fun approvalIsInvalidatedIfThePageChangesBeforeDispatch(): Unit = runBlocking {

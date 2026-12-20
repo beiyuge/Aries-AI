@@ -22,6 +22,7 @@ import com.ai.phoneagent.data.preferences.MainUiPreferencesRepository
 import com.ai.phoneagent.helper.AttachmentManager
 import com.ai.phoneagent.home.AttachmentIntake
 import com.ai.phoneagent.home.AttachmentUnavailable
+import com.ai.phoneagent.automation.ReviewOrigin
 import com.ai.phoneagent.home.ChatArchive
 import com.ai.phoneagent.home.ChatClient
 import com.ai.phoneagent.home.ChatProtocol
@@ -110,6 +111,7 @@ internal class ChatViewModel(
         val images: Boolean,
         val effort: ReasoningEffort,
         val response: ChatReply,
+        val origin: ReviewOrigin?,
     ) {
         var runId: String? = null
         val results = mutableListOf<ChildResult>()
@@ -117,6 +119,16 @@ internal class ChatViewModel(
         var complete = false
     }
     private val parents = mutableMapOf<Long, ParentTurn>()
+
+    // Never infer the user's intent from a proposed instruction, a restored
+    // message, a previous conversation or a model's tool arguments.
+    internal fun reviewOrigin(rowId: Long, message: StoredMessageRecord): ReviewOrigin? {
+        val parent = parents[rowId] ?: return null
+        if (parent.card !== message || parent.runId != null || parent.complete ||
+            book?.activeId != rowId || book?.active?.messages?.lastOrNull() !== message ||
+            profile.value != parent.profile) return null
+        return parent.origin
+    }
 
     fun load(restore: Boolean) {
         if (book != null || loading?.isActive == true) return
@@ -260,7 +272,9 @@ internal class ChatViewModel(
                 else {
                     val card = finish(row.id, reply, SystemClock.elapsedRealtime() - now)
                     if (card != null && reply.handoff != null) {
-                        parents[row.id] = ParentTurn(row.id, card, config, plan, retry, images, effort, reply)
+                        val origin = if (!retry && reply.autoEligible && updated.isUser && updated.content.isNotBlank() &&
+                            updated.attachments.isEmpty()) ReviewOrigin(updated.content, config) else null
+                        parents[row.id] = ParentTurn(row.id, card, config, plan, retry, images, effort, reply, origin)
                     }
                 }
             } catch (cancelled: CancellationException) {

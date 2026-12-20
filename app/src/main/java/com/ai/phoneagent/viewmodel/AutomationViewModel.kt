@@ -16,6 +16,7 @@ import com.ai.phoneagent.R
 import com.ai.phoneagent.automation.AutomationLevel
 import com.ai.phoneagent.automation.AutomationRuntime
 import com.ai.phoneagent.automation.RunSpec
+import com.ai.phoneagent.automation.ReviewOrigin
 import com.ai.phoneagent.core.automation.DeviceCapabilities
 import com.ai.phoneagent.core.automation.ExecutionPlan
 import com.ai.phoneagent.core.automation.TaskSnapshot
@@ -38,6 +39,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.android.awaitFrame
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
@@ -88,6 +91,8 @@ class AutomationViewModel(
         val draft: HomeDraft? = null,
         val inspectApp: String? = null,
         val expectedProfile: com.ai.phoneagent.data.preferences.ChatProfile? = null,
+        val origin: ReviewOrigin? = null,
+        val reviewedUnder: AutomationSettings? = null,
     )
 
     private val appContext: Context = application.applicationContext
@@ -110,6 +115,27 @@ class AutomationViewModel(
 
     fun attachHostActivity(activity: Activity?) {
         hostActivityRef = activity?.let { WeakReference(it) }
+    }
+
+    internal suspend fun reviewStart(origin: ReviewOrigin, instruction: String, background: Boolean,
+        inspectApp: String?, settings: AutomationSettings): Boolean {
+        if (!settings.countdown || settings.level != AutomationLevel.SMART.name || busy ||
+            runtime.options.value != settings) return false
+        return try {
+            withContext(Dispatchers.IO) {
+                val profile = origin.profile
+                val key = appPrefsRepository.providers.credential(profile) ?: return@withContext false
+                val reviewer = runtime.reviewer(key, profile.remoteEndpoint(), profile.resolvedModel(automation = true),
+                    profile.local, ReasoningEffort.from(settings.reasoningEffort))
+                reviewer.approvesStart(origin.user, instruction, background, inspectApp) &&
+                    appPrefsRepository.chatProfileFlow.first() == profile
+            }
+        } catch (_: Exception) {
+            currentCoroutineContext().ensureActive()
+            false
+        } catch (_: LinkageError) {
+            false
+        }
     }
 
     internal fun consumeLaunchArgs(args: LaunchArgs) {
@@ -142,9 +168,15 @@ class AutomationViewModel(
         val settings = runtime.options.filterNotNull().first()
         val level = AutomationLevel.entries.find { it.name == settings.level } ?: AutomationLevel.BALANCED
         val plan = ExecutionPlan.resolve(goal, args.background, inspectApp = args.inspectApp, level = level) { DeviceCapabilities.read(appContext) }
-        val initial = TaskSnapshot(runId, goal, System.currentTimeMillis(), level = level.name)
+        val reviewed = args.reviewedUnder != null
+        if (reviewed && (args.reviewedUnder != settings || !settings.countdown ||
+            level != AutomationLevel.SMART || plan.start != ExecutionPlan.Start.REVIEW ||
+            args.origin == null || args.expectedProfile != args.origin.profile ||
+            appPrefsRepository.chatProfileFlow.first() != args.origin.profile)) return
+        val initial = TaskSnapshot(runId, goal, System.currentTimeMillis(), level = level.name,
+            log = if (reviewed) appContext.getString(R.string.automation_smart_started) else "")
         when (plan) {
-            is ExecutionPlan.Alarm -> runAlarm(initial, plan, level, settings, args.draft)
+            is ExecutionPlan.Alarm -> runAlarm(initial, plan, level, settings, args.draft, reviewed)
             is ExecutionPlan.Unavailable -> {
                 toast(plan.reason)
                 if (plan.reason == R.string.automation_engine_service_error ||
@@ -158,15 +190,26 @@ class AutomationViewModel(
                     val profile = if (plan.modelRequired || args.expectedProfile != null)
                         appPrefsRepository.chatProfileFlow.first() else null
                     if (args.expectedProfile != null && args.expectedProfile != profile) return@withContext null
-                    if (!plan.modelRequired) {
+                    val user = args.origin?.takeIf { level == AutomationLevel.SMART && it.profile == profile }?.user
+                    // An exact clock procedure has no planner. A live chat turn may still
+                    // authorize an independent reviewer. Offline drafts stay model-free.
+                    val credential = if (profile != null && (plan.modelRequired || user != null)) {
+                        try {
+                            appPrefsRepository.providers.credential(profile)
+                        } catch (e: java.io.IOException) {
+                            if (plan.modelRequired) throw e
+                            null
+                        }
+                    } else null
+                    if (profile == null || credential == null || (!profile.local && credential.isBlank() && !plan.modelRequired)) {
+                        if (plan.modelRequired) return@withContext null
                         return@withContext RunSpec(runId, goal, plan.config, level, "", "", "", local = true,
                             background = args.background, clockGoal = clock)
                     }
-                    checkNotNull(profile)
-                    val key = appPrefsRepository.providers.credential(profile) ?: return@withContext null
                     val model = profile.resolvedModel(automation = true)
-                    RunSpec(runId, goal, plan.config, level, key, profile.remoteEndpoint(), model, profile.local,
+                    RunSpec(runId, goal, plan.config, level, credential, profile.remoteEndpoint(), model, profile.local,
                         args.background, clockGoal = clock, inspectApp = args.inspectApp,
+                        userRequest = user,
                         reasoningEffort = if (profile.local) ReasoningEffort.DEFAULT else ReasoningEffort.from(settings.reasoningEffort))
                 } ?: return toast(R.string.home_profile_changed)
                 if (!plan.modelRequired && spec.clockGoal?.verifyList != true) {
@@ -190,10 +233,10 @@ class AutomationViewModel(
     // Android only acknowledges an intent handoff. Never retry a write or claim the clock saved it.
     private suspend fun runAlarm(
         initial: TaskSnapshot, plan: ExecutionPlan.Alarm, level: AutomationLevel, settings: AutomationSettings,
-        draft: HomeDraft?,
+        draft: HomeDraft?, reviewed: Boolean,
     ) {
         val request = plan.request
-        val direct = request.initialTime.takeIf { plan.start == ExecutionPlan.Start.IMMEDIATE }
+        val direct = request.initialTime.takeIf { plan.start == ExecutionPlan.Start.IMMEDIATE || reviewed }
         val frame = if (direct == null) initial.copy(status = TaskStatus.WAITING_INPUT, sequence = 1, promptId = 1) else initial
         val run = runtime.reserve(frame, controls = null, expected = settings)
             ?: return toast(R.string.automation_engine_busy)
@@ -242,7 +285,7 @@ class AutomationViewModel(
                 else -> appContext.getString(R.string.automation_engine_log_error, result.message)
             }
             Toast.makeText(appContext, result.message, Toast.LENGTH_LONG).show()
-            runtime.finishSystemAction(initial.copy(status = status, sequence = frame.sequence + 1, message = result.message, log = line,
+            runtime.finishSystemAction(initial.copy(status = status, sequence = frame.sequence + 1, message = result.message, log = listOf(initial.log, line).filter(String::isNotEmpty).joinToString("\n"),
                 steps = if (result.sent) 1 else 0))
         } finally {
             dialog.dismiss()

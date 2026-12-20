@@ -64,6 +64,7 @@ internal class AndroidTaskHost(
     private val model: AutomationModel,
     private val controls: ReceiveChannel<ControlEvent>,
     private val modelNotices: () -> List<Int> = { emptyList() },
+    private val reviewer: ApprovalAgent? = null,
 ) {
     private val shownNotices = mutableSetOf<Int>()
     private var modelUsed = false
@@ -160,6 +161,9 @@ internal class AndroidTaskHost(
         "image" -> R.string.automation_engine_log_image
         "read" -> R.string.automation_engine_log_read
         "retry" -> R.string.automation_engine_log_retry
+        "smart_review" -> R.string.automation_smart_review
+        "smart_approved" -> R.string.automation_smart_approved
+        "smart_manual" -> R.string.automation_smart_manual
         "model" -> R.string.automation_engine_log_model
         "inspect" -> R.string.automation_engine_log_inspect
         "report" -> R.string.automation_engine_log_report
@@ -234,6 +238,13 @@ internal class AndroidTaskHost(
             // A transport exception can arrive after the device accepted the input.
             // The next effect must re-observe and verify, never retry the write.
             dispatchEvent("OUTCOME_UNKNOWN")
+        }
+        "review" -> {
+            val reply = reviewer?.respond(effect.getValue("review").jsonObject)
+            buildJsonObject {
+                put("type", "reviewed")
+                reply?.let { put("message", it) }
+            }
         }
         "request" -> request(effect)
         else -> error("Bad effect")

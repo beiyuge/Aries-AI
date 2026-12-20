@@ -76,6 +76,7 @@ fn status(effect: &Effect) -> Status {
 #[derive(Clone, Copy)]
 enum Trigger {
     User,
+    Review,
     Retry,
     Tool,
     Executed(Dispatch),
@@ -84,12 +85,18 @@ enum Trigger {
 }
 
 impl Trigger {
-    fn from_event(event: &Event) -> Self {
+    fn from_event(event: &Event, agent: &Agent) -> Self {
         match event {
+            Event::Timeout | Event::RequestFailed { .. }
+                if matches!(agent.awaiting, super::Await::Review(_)) =>
+            {
+                Self::Review
+            }
             Event::Answer { accepted: true, .. } | Event::Resume => Self::User,
             Event::RequestFailed { .. } => Self::Retry,
             Event::Blocked { .. } => Self::Blocked,
             Event::Model { .. } => Self::Tool,
+            Event::Reviewed { .. } => Self::Review,
             Event::Executed { result } => Self::Executed(*result),
             _ => Self::Other,
         }
@@ -100,6 +107,9 @@ impl Trigger {
 /// model output, user input, coordinates or application identifiers.
 fn progress(effect: &Effect, trigger: Trigger, session: &Session) -> &'static str {
     match effect {
+        Effect::Review { .. } => "smart_review",
+        Effect::Observe { .. } if matches!(trigger, Trigger::Review) => "smart_approved",
+        Effect::Ask { .. } if matches!(trigger, Trigger::Review) => "smart_manual",
         Effect::Request { .. } if matches!(trigger, Trigger::Retry) => "retry",
         Effect::Request { .. } if matches!(session.phase, Phase::Select) => "route",
         Effect::Request { .. } => session.agent.planner.notice().unwrap_or(
@@ -184,6 +194,7 @@ impl Deadlines {
         match effect {
             Effect::Paused | Effect::Done { .. } => None,
             Effect::Ask { .. } => Some(300_000),
+            Effect::Review { .. } => Some(idle.min(30_000)),
             Effect::Request { .. } => {
                 let end = self
                     .decision
@@ -403,13 +414,16 @@ pub fn run<H: Host>(task: Task, host: &mut H) -> Result<Turn, H::Error> {
         sequence += 1;
         // Drop the observation, model text or private user input as soon as
         // the reducer consumes it. Scheduling only needs the type of event.
-        let trigger = Trigger::from_event(&event);
+        let mut trigger = Trigger::from_event(&event, &session.agent);
         let mut effect = session.advance(event);
         let background = session.route.as_ref().map(|r| r.background);
         let mut timeout_ms = deadlines.budget(host.now_ms(), trigger, &effect);
         if timeout_ms == Some(0) {
+            trigger = Trigger::from_event(&Event::Timeout, &session.agent);
             effect = session.advance(Event::Timeout);
-            timeout_ms = None;
+            // A reviewer that never got a budget still falls back to a
+            // bounded human prompt. All other timeout paths are terminal.
+            timeout_ms = deadlines.budget(host.now_ms(), trigger, &effect);
         }
         let settling = background == Some(false) && matches!(trigger, Trigger::User);
         let turn = Turn {

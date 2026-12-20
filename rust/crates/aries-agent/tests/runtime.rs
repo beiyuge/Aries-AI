@@ -732,3 +732,53 @@ fn inspection_never_falls_back_to_an_unrelated_app_or_display() {
         ));
     }
 }
+
+#[test]
+fn review_timeout_yields_one_human_prompt_without_dispatch_or_planner_retry() {
+    for idle in [20_000, 180_000] {
+        let mut task = request(Some(false), false);
+        task.config.level = aries_core::Level::Smart;
+        task.config.user_request = Some("打开文章列表".into());
+        task.idle_timeout_ms = idle;
+        let events = vec![
+            ready(),
+            frame(false),
+            read(),
+            frame(false),
+            call("tap", json!({"id":1})),
+            Event::Timeout,
+            Event::Cancel,
+        ];
+        let (turns, end) = script(task, events);
+        assert_eq!(turns[5]["progress"], "smart_review");
+        assert_eq!(turns[5]["timeoutMs"], idle.min(30_000));
+        assert_eq!(turns[6]["progress"], "smart_manual");
+        assert_eq!(turns[6]["status"], "WAITING_CONFIRM");
+        assert_eq!(turns[6]["timeoutMs"], 300_000);
+        assert_eq!(end.steps, 0);
+        assert_eq!(end.status, Status::End(Terminal::Cancelled));
+    }
+}
+
+#[test]
+fn expired_budget_before_a_clock_review_still_bounds_the_user_prompt() {
+    let goal = "打开手机的时钟应用，进入闹钟页面，新建一个闹钟，时间设置为明天上午10点，重复方式设为仅一次（不重复），保存后返回闹钟列表并确认该闹钟已创建";
+    let task: Task = serde_json::from_value(json!({
+        "runId":"r","goal":goal,"userRequest":goal,"level":"SMART","verifyAlarmList":true,
+        "clockGoal":{"package":"com.android.deskclock","time":{"hour":10,"minute":0}},
+        "background":false,"idleTimeoutMs":150,
+    }))
+    .unwrap();
+    let list = serde_json::from_value(json!({"type":"observed","observation":{
+        "key":"clock", "package":"com.android.deskclock","width":1080,"height":2400,
+        "targets":{"3":"添加闹钟"}, "alarmCells":[
+            {"id":2,"text":"闹钟","selected":true,"path":[0]},
+            {"id":3,"text":"添加闹钟","clickable":true,"anchor":true,"path":[1]}]
+    }}))
+    .unwrap();
+    let (turns, end) = script(task, vec![ready(), list, Event::Cancel]);
+    assert_eq!(turns[2]["progress"], "smart_manual");
+    assert_eq!(turns[2]["timeoutMs"], 300_000);
+    assert_eq!(turns[2]["status"], "WAITING_CONFIRM");
+    assert_eq!(end.steps, 0);
+}

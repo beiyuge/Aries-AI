@@ -292,6 +292,7 @@ class ChatViewModelTest {
     private fun delegation(
         multi: Boolean = false,
         inspectCount: Int = 0,
+        originalRequest: String = "打开时钟",
         block: suspend (List<JsonObject>, StoredMessageRecord) -> Unit,
     ) = runBlocking {
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
@@ -322,20 +323,28 @@ class ChatViewModelTest {
             coEvery { client.connect(profile, false) } returns connection
             coEvery { client.history(any(), any(), false) } returns listOf(ChatRequestMessage("user", "打开时钟"))
             vm.load(true)
-            vm.replaceDraft("打开时钟")
+            assertNull(vm.reviewOrigin(1, card))
+            vm.replaceDraft(originalRequest)
             assertTrue(vm.generate())
             idle()
             val last = vm.book!!.active.messages.last()
             assertEquals("打开时钟", last.card?.instruction)
             assertEquals(false, last.automationBackground)
             assertEquals(1, requests.size)
+            assertEquals(originalRequest, vm.reviewOrigin(1, last)?.user)
+            assertNull(vm.reviewOrigin(2, last))
+            assertNull(vm.reviewOrigin(1, last.copy()))
             assertTrue(vm.bindRun(1, vm.book!!.active.messages.lastIndex, last, "run-12"))
+            assertNull(vm.reviewOrigin(1, last))
             block(requests, last)
             idle()
         } finally {
             server.stop(0)
         }
     }
+
+    @Test fun reviewSourceOnlyBelongsToTheLiveOriginalTurn() =
+        delegation(originalRequest = "请看我的时钟，别创建闹钟") { _, _ -> }
 
     @Test fun terminalReceiptReturnsOnceToOriginalParentWithoutLogsOrNestedTools() = delegation { requests, _ ->
         vm.select(2)

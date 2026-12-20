@@ -1,6 +1,7 @@
 package com.ai.phoneagent.home
 
 import android.content.Context
+import com.ai.phoneagent.data.preferences.VirtualDisplayConfigRepository.AutomationSettings
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
@@ -138,16 +139,19 @@ internal class HomeRouter(
         ))
     }
 
-    fun confirm(rowId: Long, index: Int, message: StoredMessageRecord) {
+    fun confirm(rowId: Long, index: Int, message: StoredMessageRecord, reviewedUnder: AutomationSettings? = null) {
         val instruction = message.card?.instruction ?: return
         val plan = ExecutionPlan.resolve(instruction, message.automationBackground, inspectApp = message.card.inspectApp) { DeviceCapabilities.read(context) }
         if (plan is ExecutionPlan.Unavailable) return toast(plan.reason)
         if (automation.busy) return toast(R.string.automation_engine_busy)
+        val origin = chat.reviewOrigin(rowId, message)
+        if (reviewedUnder != null && (origin == null || automation.runtime.options.value != reviewedUnder)) return
         val id = UUID.randomUUID().toString()
         if (!chat.bindRun(rowId, index, message, id)) return
         val accepted = open(LaunchArgs(
             runId = id, automationTask = instruction, background = message.automationBackground,
             expectedProfile = chat.profile.value, inspectApp = message.card.inspectApp,
+            origin = origin, reviewedUnder = reviewedUnder,
             automationAutoStart = true,
         ))
         if (!accepted) chat.launchFailed(id)

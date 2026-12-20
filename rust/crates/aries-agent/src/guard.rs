@@ -8,6 +8,7 @@ use std::collections::HashSet;
 pub(super) struct Access {
     pub pending: Option<Pending>,
     pub approved: Option<Operation>,
+    pub review: Option<(Operation, String)>,
     pub consent: HashSet<String>,
     pub visited: HashSet<String>,
 }
@@ -57,6 +58,10 @@ impl Operation {
                     && (!matches!(a.name.as_str(), "set_time" | "save_alarm")
                         || before.picker == now.picker)
                     && before.targets.get(a.field("id")) == now.targets.get(a.field("id"))
+                    && before.controls.get(a.field("id")) == now.controls.get(a.field("id"))
+                    && (a.name != "type"
+                        || !a.field("id").is_empty()
+                        || (before.controls == now.controls && before.targets == now.targets))
             }
             Self::Query(_) => true,
         }

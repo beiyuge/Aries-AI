@@ -84,4 +84,8 @@
     <string name="automation_isolated_running">后台执行中</string>
     <string name="automation_options_not_saved">设置未保存，请检查当前任务状态后重试</string>
     <string name="automation_virtual_welcome">Aries 隔离屏幕</string>
+    <string name="automation_smart_review">智能审批正在核对你的要求</string>
+    <string name="automation_smart_approved">本次操作已通过智能审批，正在复核目标</string>
+    <string name="automation_smart_manual">未自动批准，等待你确认</string>
+    <string name="automation_smart_started">任务已通过智能审批</string>
 </resources>

@@ -179,10 +179,13 @@ internal fun projectSettings(
     }
 }
 
-/** Full automation requires its own confirmed action from the current settings frame. */
+/** Automatic approvals require a dedicated confirmation from the current settings frame. */
 internal fun AutomationSettings.edit(action: SettingsAction.Command, provider: SettingsProvider): AutomationSettings? =
     when (action.type) {
-        SettingsCommand.LEVEL -> copy(level = action.value).takeUnless { it.level == AutomationLevel.FULL.name }
+        SettingsCommand.LEVEL -> copy(level = action.value).takeUnless {
+            it.level == AutomationLevel.FULL.name || it.level == AutomationLevel.SMART.name
+        }
+        SettingsCommand.CONFIRM_SMART -> copy(level = AutomationLevel.SMART.name).takeIf { action.value.isEmpty() }
         SettingsCommand.CONFIRM_FULL -> copy(level = AutomationLevel.FULL.name).takeIf { action.value.isEmpty() }
         SettingsCommand.REASONING -> copy(reasoningEffort = action.value).takeUnless { provider == SettingsProvider.LOCAL }
         SettingsCommand.WEB_TOOLS -> action.value.toBooleanStrictOrNull()?.let { copy(webTools = it) }

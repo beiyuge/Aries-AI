@@ -98,6 +98,117 @@ pub fn reportable(label: &str) -> bool {
             .any(|part| part.len() >= 6)
 }
 
+/// An explicit request for human review takes precedence even over a
+/// matching proposal. The reviewer must also check natural-language variants.
+pub fn manual_requested(request: &str) -> bool {
+    let compact: String = request
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .map(|c| c.to_ascii_lowercase())
+        .collect();
+    [
+        "先问我",
+        "先询问",
+        "先征得",
+        "先让我确认",
+        "等我确认",
+        "我来确认",
+        "手动确认",
+        "手动批准",
+        "别自动",
+        "不要自动",
+        "禁止自动",
+        "不要执行",
+        "不要操作",
+        "不要动手",
+        "只做计划",
+        "只给方案",
+        "askmefirst",
+        "askbefore",
+        "waitformy",
+        "donotexecute",
+        "donotautomatically",
+        "don'tautomatically",
+        "manualconfirmation",
+    ]
+    .iter()
+    .any(|marker| compact.contains(marker))
+}
+
+/// A reviewer can reduce ordinary confirmation prompts, never expand the
+/// authority of a planner or substitute for a private-data consent prompt.
+pub fn reviewable(text: &str) -> bool {
+    let s = text.to_ascii_lowercase();
+    reportable(text)
+        && ![
+            "支付",
+            "付款",
+            "转账",
+            "充值",
+            "授权",
+            "权限",
+            "发给",
+            "发送",
+            "转发",
+            "发布",
+            "分享",
+            "删除",
+            "移除",
+            "清空",
+            "注销",
+            "卸载",
+            "安装",
+            "下单",
+            "购买",
+            "拨号",
+            "拨打",
+            "提交",
+            "同意",
+            "登录",
+            "确认订单",
+            "结账",
+            "结算",
+            "买入",
+            "卖出",
+            "清除",
+            "恢复出厂",
+            "抹掉",
+            "格式化",
+            "签约",
+            "订阅",
+            "发红包",
+            "提现",
+            "开通",
+            "免密",
+            "修改密码",
+            "purchase",
+            "buy",
+            "pay",
+            "transfer",
+            "checkout",
+            "order",
+            "install",
+            "delete",
+            "remove",
+            "erase",
+            "submit",
+            "post ",
+            "publish",
+            "send",
+            "share",
+            "call",
+            "agree",
+            "grant",
+            "permission",
+            "authorize",
+            "sign in",
+            "login",
+            "subscribe",
+        ]
+        .iter()
+        .any(|marker| s.contains(marker))
+}
+
 /// The legacy preference can only opt ordinary, read-only goals into a home countdown.
 /// It never supplies the answer to an in-run prompt.
 pub fn can_use_countdown(goal: &str) -> bool {

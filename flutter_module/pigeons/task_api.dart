@@ -230,7 +230,7 @@ class TranscriptLine {
   int? thinkingMs;
 }
 
-enum CardAction { confirm, cancel, retry, setup, authorize }
+enum CardAction { confirm, cancel, retry, setup, authorize, stopReview }
 
 /// Only mutable facts are republished when a task progresses. The device
 /// authorizes a single action and owns its timer. Flutter displays time left.
@@ -362,6 +362,7 @@ enum SettingsCommand {
   openAutomation,
   level,
   confirmFull,
+  confirmSmart,
   reasoning,
   countdown,
   webTools,

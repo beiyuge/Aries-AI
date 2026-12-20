@@ -25,6 +25,7 @@ import com.ai.phoneagent.automation.HomeCommand
 import com.ai.phoneagent.automation.TranscriptCard
 import com.ai.phoneagent.automation.TranscriptFrame
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 
 private const val COUNTDOWN_MS = 10_000L
 
@@ -66,6 +67,8 @@ internal fun rememberTranscript(
     }
     val eligible = visible && !running && !chat.generating && options?.countdown == true
     val start = plans[row.messages.lastIndex]?.start ?: ExecutionPlan.Start.MANUAL
+    val reviewing = eligible && start == ExecutionPlan.Start.REVIEW && candidate != null &&
+        row.messages.lastOrNull() === candidate
     val countdownEnd = remember(candidate, eligible, row.id, options, start) {
         if (candidate != null && eligible && start == ExecutionPlan.Start.COUNTDOWN)
             System.currentTimeMillis() + COUNTDOWN_MS else null
@@ -76,13 +79,28 @@ internal fun rememberTranscript(
         // Only the display deadline crosses Pigeon. Elapsed time, not the
         // device's adjustable wall clock or a Flutter callback, releases a run.
         if (start == ExecutionPlan.Start.COUNTDOWN) delay(COUNTDOWN_MS)
-        if (chat.countdownCandidate === message && runtime.options.value == options &&
-            router.page == 1 && !router.pickerVisible && !router.automation.busy) {
-            router.confirm(row.id, row.messages.lastIndex, message)
+        try {
+            val reviewed = if (start == ExecutionPlan.Start.REVIEW) {
+                val source = chat.reviewOrigin(row.id, message) ?: return@LaunchedEffect
+                val plan = message.card ?: return@LaunchedEffect
+                val mode = message.automationBackground ?: return@LaunchedEffect
+                val policy = options ?: return@LaunchedEffect
+                if (!router.automation.reviewStart(source, plan.instruction, mode, plan.inspectApp, policy))
+                    return@LaunchedEffect
+                ensureActive()
+                policy
+            } else null
+            if (chat.countdownCandidate === message && runtime.options.value == options &&
+                router.page == 1 && !router.pickerVisible && !router.automation.busy) {
+                router.confirm(row.id, row.messages.lastIndex, message, reviewed)
+            }
+        } finally {
+            // Never retry a review or reinterpret a refused review as a countdown.
+            if (start == ExecutionPlan.Start.REVIEW && chat.countdownCandidate === message) chat.disarm()
         }
     }
 
-    val cards = remember(window, frame, countdownEnd, candidate, stopping, plans, device, running, chat.generating) {
+    val cards = remember(window, frame, countdownEnd, candidate, reviewing, stopping, plans, device, running, chat.generating) {
         window.cardIndexes.mapNotNull { index ->
             val msg = row.messages[index]
             val current = frame?.takeIf { it.runId == msg.runId && it.goal == msg.card?.instruction }
@@ -90,7 +108,7 @@ internal fun rememberTranscript(
             context.taskCard(index, msg, current, unavailable,
                 unavailable?.reason == R.string.automation_engine_service_error && device.value.shizukuReady,
                 running || chat.generating,
-                stopping && current != null, countdownEnd.takeIf { candidate === msg })
+                stopping && current != null, countdownEnd.takeIf { candidate === msg }, reviewing && candidate === msg)
         }
     }
     val live = chat.stream?.display?.takeIf { it.conversationId == row.id }
@@ -133,6 +151,10 @@ internal fun rememberTranscript(
             CardAction.AUTHORIZE -> router.automation.enableAccessibility()
             CardAction.SETUP -> router.navigate(Routes.PermissionGuide.route)
             CardAction.CONFIRM, CardAction.RETRY -> router.confirm(row.id, index, msg)
+            CardAction.STOP_REVIEW -> {
+                if (chat.countdownCandidate !== msg) return@HomeTranscript false
+                chat.disarm()
+            }
             CardAction.CANCEL -> {
                 if (current == null || !runtime.submit(current.runId, current.sequence, ControlEvent("cancel"))) {
                     return@HomeTranscript false
@@ -149,7 +171,7 @@ internal fun rememberTranscript(
 private fun Context.taskCard(
     index: Int, msg: StoredMessageRecord, current: TaskSnapshot?, unavailable: ExecutionPlan.Unavailable?,
     canAuthorize: Boolean,
-    busy: Boolean, stopping: Boolean, countdownEnd: Long?,
+    busy: Boolean, stopping: Boolean, countdownEnd: Long?, reviewing: Boolean,
 ): TranscriptCard? {
     val card = msg.card ?: return null
     val result = card.outcome?.let(TaskStatus::restoredOutcome) ?: current?.status
@@ -161,6 +183,7 @@ private fun Context.taskCard(
         canAuthorize -> CardAction.AUTHORIZE
         unavailable?.reason == R.string.automation_engine_service_error ||
             unavailable?.reason == R.string.automation_isolation_unavailable -> CardAction.SETUP
+        pending && reviewing -> CardAction.STOP_REVIEW
         pending && unavailable == null -> CardAction.CONFIRM
         current != null -> CardAction.CANCEL
         else -> null
