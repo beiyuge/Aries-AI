@@ -350,7 +350,7 @@ class _ProviderEditorState extends State<_ProviderEditor> {
                 return null;
               },
             ),
-            const Text('密钥加密保存在设备上。启用后将自动向该服务请求模型列表。'),
+            const Text('密钥加密保存在设备上。保存后会自动获取模型列表，你可以搜索并勾选要启用的模型。'),
           ],
           if (create || widget.edit == _Edit.model)
             TextFormField(
@@ -360,7 +360,7 @@ class _ProviderEditorState extends State<_ProviderEditor> {
               enableSuggestions: false,
               decoration: field(
                 '模型 ID',
-                create ? '可留空，保存后从列表选择' : '填写服务商提供的模型 ID',
+                create ? '可留空，保存后搜索并启用模型' : '填写服务商提供的模型 ID',
               ),
               validator: (value) {
                 final text = value?.trim() ?? '';

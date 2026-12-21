@@ -48,6 +48,8 @@ data class ScreenElement(
     val checked: Boolean? = null,
     val visible: Boolean = true,
     val selected: Boolean = false,
+    val focused: Boolean = false,
+    val pager: Boolean = false,
 ) {
     val fingerprint get() = listOf(bounds, role, label, viewId, enabled, checked, selected)
 }
@@ -99,6 +101,8 @@ internal fun buildScreenSnapshot(
         actionIdentity = actions, scrollRegions = walker.scrollRegions,
         alarmPicker = picker)
 }
+
+private val pagerClasses = setOf("ViewPager", "ViewPager2", "HorizontalScrollView")
 
 private val clockWithSeconds = Regex("""(?:[01]?\d|2[0-3])[:：][0-5]\d[:：][0-5]\d""")
 private val clockDisplay = Regex(
@@ -271,6 +275,9 @@ private class TreeWalker(
             nodePath = if (digest == null) emptyList() else path.toList(),
             checked = if (child.isCheckable) child.checkState() == 1 else null,
             selected = child.isSelected, scrollable = child.isScrollable,
+            focused = child.isEditable && child.isFocused,
+            pager = child.isScrollable && !child.isEditable && child.rangeInfo == null &&
+                child.className?.toString()?.substringAfterLast('.') in pagerClasses,
             viewId = child.viewIdResourceName, enabled = child.isEnabled,
             actionAnchor = child.isEnabled && !child.isPassword &&
                 (child.isClickable || child.isLongClickable || child.isCheckable || child.isEditable),
@@ -281,7 +288,8 @@ private class TreeWalker(
         listOfNotNull(node.text, node.contentDescription).joinToString(" ")
 
     private fun labelText(node: AccessibilityNodeInfo): String =
-        listOfNotNull(node.text?.toString(), node.contentDescription?.toString()).firstOrNull { it.isNotBlank() } ?: ""
+        listOfNotNull(node.text?.toString(), node.contentDescription?.toString(),
+            if (node.isEditable) node.hintText?.toString() else null).firstOrNull { it.isNotBlank() } ?: ""
 
     private fun roleOf(node: AccessibilityNodeInfo): String = when {
         node.isPassword || node.isEditable -> "输入框"

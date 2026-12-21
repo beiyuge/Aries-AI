@@ -97,6 +97,8 @@ enum HomeCommand {
   insertAttachment,
   removeAttachment,
   model,
+  chooseModel,
+  manageModels,
   reasoning,
   microphone,
   keyboard,
@@ -150,6 +152,26 @@ class FilePreview {
   bool image;
 }
 
+/// Display labels only. Android retains endpoints and key handles and
+/// resolves each selection against the exact provider revision.
+class ModelGroup {
+  ModelGroup({required this.name, required this.models, required this.active});
+  String name;
+  List<String> models;
+  bool active;
+}
+
+class ComposerModels {
+  ComposerModels({
+    required this.revision,
+    required this.groups,
+    required this.loading,
+  });
+  int revision;
+  List<ModelGroup> groups;
+  bool loading;
+}
+
 class ComposerFrame {
   ComposerFrame({
     required this.empty,
@@ -164,6 +186,7 @@ class ComposerFrame {
     required this.amplitude,
     required this.local,
     required this.editable,
+    this.modelMenu,
     this.reasoning,
   });
   bool empty;
@@ -178,6 +201,7 @@ class ComposerFrame {
   double amplitude;
   bool local;
   bool editable;
+  ComposerModels? modelMenu;
   String? reasoning;
 }
 
@@ -462,6 +486,7 @@ class SettingsConnection {
     required this.canDownload,
     required this.signingIn,
     this.selectedModel,
+    this.enabledModels,
     this.models,
     required this.loadingModels,
     this.modelCount,
@@ -479,6 +504,7 @@ class SettingsConnection {
   bool canDownload;
   bool signingIn;
   String? selectedModel;
+  List<String>? enabledModels;
   List<String>? models;
   bool loadingModels;
   int? modelCount;
@@ -563,6 +589,8 @@ abstract class SettingsHost {
   );
   @async
   bool saveKey(int revision, String? id, String label, String? credential);
+  @async
+  bool saveEnabledModels(int revision, List<String> models);
 }
 
 /// Only the current page crosses this channel. Downloads use an index into the

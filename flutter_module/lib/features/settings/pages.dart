@@ -111,7 +111,7 @@ class _Page extends StatelessWidget {
                       semanticsLabel: '关闭模型选择',
                       onDismiss: () => submit(SettingsCommand.dismissModels),
                     ),
-                    _ModelPicker(frame.connection!, models, submit),
+                    _ModelPicker(frame.connection!, models, submit, save),
                   ],
                 ),
         ),
@@ -147,10 +147,13 @@ class _Home extends StatelessWidget {
               ),
             ),
             _Status(frame),
-            FilledButton.icon(
-              onPressed: () => submit(SettingsCommand.openModel),
-              icon: const Icon(Icons.tune_rounded),
-              label: const Text('模型与 API'),
+            RepaintBoundary(
+              child: FilledButton.icon(
+                key: const ValueKey('open-model-settings'),
+                onPressed: () => submit(SettingsCommand.openModel),
+                icon: const Icon(Icons.tune_rounded),
+                label: const Text('模型与 API'),
+              ),
             ),
           ],
         ),

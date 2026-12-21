@@ -107,6 +107,10 @@ internal class HomeFlutterFragment : VersionedFlutterFragment<HomeFrame, HomeAct
         credential: String?, callback: (Result<Boolean>) -> Unit,
     ) = dispatch(revision, HomeAction.Settings(SettingsAction.Service(id, name, endpoint, model, label, credential)), callback)
 
+    override fun saveEnabledModels(
+        revision: Long, models: List<String>, callback: (Result<Boolean>) -> Unit,
+    ) = dispatch(revision, HomeAction.Settings(SettingsAction.EnabledModels(models)), callback)
+
     override fun saveKey(
         revision: Long, id: String?, label: String, credential: String?, callback: (Result<Boolean>) -> Unit,
     ) = dispatch(revision, HomeAction.Settings(SettingsAction.Key(id, label, credential)), callback)

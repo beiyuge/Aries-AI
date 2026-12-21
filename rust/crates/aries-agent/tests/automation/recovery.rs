@@ -334,3 +334,130 @@ fn unknown_outcomes_require_verification_even_when_capture_fails() {
     rejected(a.advance(tap(1)), "replay_blocked");
     assert_eq!(a.steps, 1);
 }
+
+const MISSING_TOOLS: &str = "已打开 Chrome 浏览器，但本次会话仅提供 launch/wait/note/interact/take_over，缺少读取屏幕（read_screen/observe_image）和点击（tap/long_press）等工具。请人工接管。";
+
+#[test]
+fn launch_refreshes_the_catalog_and_false_handoff_rechecks_without_an_input() {
+    for isolated in [false, true] {
+        let start = Observation {
+            host: true,
+            ..screen("host")
+        };
+        let target = Observation {
+            package: "com.android.chrome".into(),
+            has_image: isolated,
+            ..screen("chrome")
+        };
+        let mut a = requested(
+            Config {
+                isolated,
+                ..config()
+            },
+            start,
+        );
+        assert!(matches!(
+            a.advance(call("launch", json!({"app":"com.android.chrome"}))),
+            Effect::Resolve { .. }
+        ));
+        dispatched(
+            a.advance(Event::Resolved {
+                package: target.package.clone(),
+            }),
+            "launch",
+        );
+        reobserve(a.advance(executed(Dispatch::Dispatched)));
+        let page = result(a.advance(observed(target.clone())), true, "dispatched");
+        for name in ["read_screen", "observe_image", "tap", "long_press"] {
+            assert!(
+                page["data"]["available_tools"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&json!(name))
+            );
+        }
+        reobserve(a.advance(call("take_over", json!({"message":MISSING_TOOLS}))));
+        let out = request(a.advance(observed(target.clone())), false);
+        let state: Value = serde_json::from_str(&out[1].content).unwrap();
+        assert_eq!(state["previous_result"]["code"], "retry_tools");
+        assert!(state["status"].as_str().unwrap().contains("read_screen"));
+        assert!(
+            state["available_tools"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("long_press"))
+        );
+        assert!(
+            !out.iter()
+                .any(|m| m.content.contains("请人工接管") || m.content.contains("文章列表"))
+        );
+        assert_eq!(a.steps, 1);
+        read(&mut a, target);
+        dispatched(a.advance(tap(1)), "tap");
+    }
+}
+
+#[test]
+fn stale_catalog_recovery_is_bounded_and_does_not_publish_the_host_or_answer_real_prompts() {
+    for tool in ["take_over", "interact"] {
+        let host = Observation {
+            host: true,
+            ..screen("host")
+        };
+        let mut a = requested(config(), host.clone());
+        reobserve(a.advance(call(tool, json!({"message":"没有可用的点击工具，请接管"}))));
+        let out = request(a.advance(observed(host)), false);
+        let current: Value = serde_json::from_str(&out[1].content).unwrap();
+        assert!(current["surface"].is_null());
+        assert!(
+            !out.iter()
+                .any(|m| m.content.contains("sample.reader") || m.content.contains("read_screen"))
+        );
+        prompt(
+            a.advance(call(tool, json!({"message":MISSING_TOOLS}))),
+            if tool == "take_over" {
+                Prompt::TakeOver
+            } else {
+                Prompt::Input
+            },
+        );
+        assert_eq!(a.steps, 0);
+    }
+    let mut a = ready();
+    prompt(
+        a.advance(call(
+            "take_over",
+            json!({"message":"验证码需要手动处理，工具没有权限读取"}),
+        )),
+        Prompt::TakeOver,
+    );
+    let mut a = ready();
+    prompt(
+        a.advance(call(
+            "interact",
+            json!({"message":"缺少下载目录，要保存到哪里？"}),
+        )),
+        Prompt::Input,
+    );
+}
+
+#[test]
+fn returning_to_host_briefly_after_launch_does_not_downgrade_the_tool_list() {
+    let mut a = ready();
+    assert!(matches!(
+        a.advance(call("wait", json!({"duration_ms":50}))),
+        Effect::Wait { .. }
+    ));
+    reobserve(a.advance(Event::Wake));
+    frame_retry(
+        &mut a,
+        Observation {
+            host: true,
+            ..screen("host")
+        },
+        100,
+    );
+    let out = request(a.advance(observed(screen("chrome"))), false);
+    assert!(out[1].content.contains("read_screen"));
+    assert_eq!(a.steps, 1);
+}

@@ -22,6 +22,7 @@ pub(super) struct Planner {
     last_error: Option<&'static str>,
     failures: u8,
     calls_without_progress: u8,
+    refreshed: bool,
 }
 
 impl Planner {
@@ -68,6 +69,7 @@ impl Planner {
         self.failures = 0;
         self.calls_without_progress = 0;
         self.read.progress();
+        self.refreshed = false;
     }
     pub fn invalidate(&mut self) {
         self.read.invalidate();
@@ -182,6 +184,21 @@ impl Agent {
         self.request(0)
     }
 
+    // Recheck the current display once. No input, read result, screenshot or
+    // approval is fabricated for a model that thinks it still has start tools.
+    pub(super) fn refreshed_tools(&mut self) -> Effect {
+        let p = &mut self.planner;
+        let reason = if self.observation.host || self.observation.package.is_empty() {
+            "当前屏幕还未进入目标应用。请用 launch 打开指定应用，或用 wait 等待窗口就绪"
+        } else {
+            "已更新工具列表。请先调用 read_screen 核对当前界面，无障碍内容不足再调用 observe_image。无需用户代操作"
+        };
+        p.status = reason.into();
+        p.last_error = Some("retry_tools");
+        p.conversation.retry(reason);
+        self.request(0)
+    }
+
     pub(super) fn choose_tool(&mut self, message: &Value) -> Effect {
         self.planner.retries = 0;
         let scope = self
@@ -230,6 +247,16 @@ impl Agent {
             self.flow = Workflow::Read(reads);
             return self.observe(image);
         };
+        if matches!(a.name.as_str(), "take_over" | "interact" | "finish")
+            && !bounded
+            && !self.planner.refreshed
+            && missing_tools(a.message())
+        {
+            self.planner.refreshed = true;
+            self.planner.invalidate();
+            self.flow = Workflow::RefreshTools;
+            return self.observe(false);
+        }
         if a.name != "wait" {
             self.planner.read.end_streak();
         }
@@ -322,7 +349,9 @@ impl Agent {
 
     pub(super) fn query(&mut self, reads: Vec<Read>) -> Effect {
         let o = &self.observation;
-        if self.config.level == Level::Full {
+        // The package, dimensions and element count are already in this
+        // turn's surface. Still bind the whole batch to a fresh observation.
+        if self.config.level == Level::Full || self.smart_request().is_some() {
             self.access.approved = Some(Operation::Query(reads));
             return self.observe(o.has_image);
         }
@@ -398,4 +427,52 @@ impl Agent {
         }
         done(Terminal::ModelReportedComplete, a.message())
     }
+}
+
+/// This can only defer a handoff. It never grants a capability or changes
+/// policy. An actual login, challenge or Android permission still needs help.
+fn missing_tools(message: &str) -> bool {
+    let text = message.to_ascii_lowercase();
+    let mentions = |items: &[&str]| items.iter().any(|item| text.contains(item));
+    !mentions(&[
+        "验证码",
+        "登录",
+        "支付",
+        "系统权限",
+        "无障碍服务",
+        "人机验证",
+        "captcha",
+        "sign in",
+        "password",
+    ]) && mentions(&[
+        "工具",
+        "tool",
+        "read_screen",
+        "observe_image",
+        "long_press",
+        "take_over",
+    ]) && mentions(&[
+        "缺少",
+        "找不到",
+        "未提供",
+        "未开放",
+        "没有",
+        "未启用",
+        "不可用",
+        "无法调用",
+        "仅提供",
+        "只能调用",
+        "无可用",
+        "不支持",
+        "无权限",
+        "only have",
+        "only available",
+        "not available",
+        "unavailable",
+        "no tool",
+        "missing",
+        "not provided",
+        "don't have",
+        "do not have",
+    ])
 }

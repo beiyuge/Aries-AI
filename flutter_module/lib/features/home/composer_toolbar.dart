@@ -30,7 +30,10 @@ class ComposerToolbar extends StatelessWidget {
     final name = model.model.isEmpty ? HomeCopy.model : model.model;
     final chooseModel = Expanded(
       child: TextButton(
-        onPressed: active ? () => act!(HomeCommand.model) : null,
+        key: const ValueKey('composer-model'),
+        onPressed: active && model.editable
+            ? () => act!(HomeCommand.model)
+            : null,
         style: TextButton.styleFrom(
           alignment: AlignmentDirectional.centerStart,
           padding: EdgeInsets.symmetric(horizontal: gap / 2),
@@ -41,7 +44,11 @@ class ComposerToolbar extends StatelessWidget {
             Flexible(
               child: Text(name, overflow: TextOverflow.ellipsis, maxLines: 1),
             ),
-            const Icon(Icons.expand_more_rounded, size: 18),
+            AnimatedRotation(
+              turns: model.modelMenu == null ? 0 : .5,
+              duration: AriesMotion.time(context, AriesMotion.effects),
+              child: const Icon(Icons.expand_less_rounded, size: 18),
+            ),
           ],
         ),
       ),

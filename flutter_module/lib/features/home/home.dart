@@ -24,6 +24,7 @@ class _AriesHomeState extends AndroidSurface<AriesHome, HomeFrame>
   late final settingsHost = widget.settingsHost ?? SettingsHost();
   final live = ValueNotifier<LiveReply?>(null);
   final amplitude = ValueNotifier<double>(0);
+  bool retainSettingsHome = false;
 
   @override
   void dispose() {
@@ -75,6 +76,13 @@ class _AriesHomeState extends AndroidSurface<AriesHome, HomeFrame>
   @override
   void beforeChange(HomeFrame next) {
     final old = frame;
+    if (next.settings case final settings?) {
+      // The root has no credential editor. Never park a provider form offstage.
+      retainSettingsHome =
+          settings.page == SettingsDestination.home &&
+          settings.loading == null &&
+          settings.connection == null;
+    }
     final changedPage = old != null && section(old) != section(next);
     if (changedPage ||
         !next.visible ||
@@ -105,9 +113,7 @@ class _AriesHomeState extends AndroidSurface<AriesHome, HomeFrame>
     final tab = section(current);
     return MotionPages(
       index: tab,
-      // Preserve reading position and the IME controller. Credential editors
-      // are discarded as soon as settings leaves the screen.
-      keep: const {0, 1},
+      keep: retainSettingsHome ? const {0, 1, 2} : const {0, 1},
       child: _Viewport(tab: tab, frame: current, child: page(current)),
     );
   }

@@ -113,6 +113,114 @@ Future<void> _tap(WidgetTester tester, String label) async {
 }
 
 void main() {
+  testWidgets(
+    'enabled-model search remains usable on a narrow screen above the keyboard',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(320, 600);
+      tester.platformDispatcher.textScaleFactorTestValue = 1.25;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+        tester.view.resetViewInsets();
+        tester.platformDispatcher.clearTextScaleFactorTestValue();
+      });
+      final frame = _frame(models: List.generate(180, (i) => 'name-$i'));
+      frame.connection!.enabledModels = ['name-1'];
+      final host = await _show(tester, frame);
+      final search = find.byKey(const ValueKey('model-search'));
+      await tester.enterText(search, '179');
+      tester.view.viewInsets = const FakeViewPadding(bottom: 283);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(tester.getBottomLeft(search).dy, lessThan(317));
+      await _tap(tester, 'name-179');
+      await _tap(tester, '保存 (2)');
+      expect(host.enabled.single.$2, ['name-1', 'name-179']);
+    },
+  );
+
+  testWidgets(
+    'the settings home button stays mounted when returning from a different tab',
+    (tester) async {
+      final host = await _show(tester, _frame(page: SettingsDestination.home));
+      final button = find.byKey(const ValueKey('open-model-settings'));
+      final element = tester.element(button);
+      final origin = tester.getRect(button);
+      final home = HomeFrame(
+        revision: 2,
+        palette: samplePalette(),
+        activeId: 0,
+        visible: true,
+        history: [],
+      );
+      (tester.state(find.byType(AriesHome)) as HomeListener).changed(home);
+      await tester.pumpAndSettle();
+      expect(button, findsNothing);
+      expect(element.mounted, isTrue);
+      await _change(
+        tester,
+        host,
+        _frame(revision: 3, page: SettingsDestination.home),
+      );
+      expect(tester.element(button), same(element));
+      expect(tester.getRect(button), origin);
+      await _tap(tester, '模型与 API');
+      expect(host.events.single, (3, SettingsCommand.openModel, ''));
+      await _change(tester, host, _frame(revision: 4));
+      (tester.state(find.byType(AriesHome)) as HomeListener).changed(
+        home..revision = 5,
+      );
+      await tester.pumpAndSettle();
+      expect(element.mounted, isFalse);
+    },
+  );
+
+  testWidgets(
+    'enable models with search, preserve hidden checks and save the current revision',
+    (tester) async {
+      SettingsFrame selection(int revision) {
+        final frame = _frame(
+          revision: revision,
+          models: ['first', 'deepseek-flash', 'Vision-Large'],
+        );
+        frame.connection!.enabledModels = ['first'];
+        return frame;
+      }
+
+      final host = await _show(tester, selection(1));
+      final search = find.byKey(const ValueKey('model-search'));
+      expect(find.text('启用模型'), findsOneWidget);
+      await tester.enterText(search, '  FLASH ');
+      await tester.pumpAndSettle();
+      await _tap(tester, 'deepseek-flash');
+      await _change(tester, host, selection(2));
+      expect(
+        tester
+            .widget<EditableText>(
+              find.descendant(of: search, matching: find.byType(EditableText)),
+            )
+            .controller
+            .text,
+        '  FLASH ',
+      );
+      await tester.enterText(search, 'vision');
+      await tester.pumpAndSettle();
+      await _tap(tester, 'Vision-Large');
+      expect(host.events, isEmpty);
+      await _tap(tester, '保存 (3)');
+      expect(host.enabled.single.$1, 2);
+      expect(host.enabled.single.$2, [
+        'first',
+        'deepseek-flash',
+        'Vision-Large',
+      ]);
+      await _tap(tester, '取消');
+      expect(host.events.single, (2, SettingsCommand.dismissModels, ''));
+      expect(host.enabled, hasLength(1));
+    },
+  );
+
   testWidgets('failed startup retries through the visible settings surface', (
     t,
   ) async {

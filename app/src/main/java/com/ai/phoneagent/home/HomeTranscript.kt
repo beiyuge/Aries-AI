@@ -91,7 +91,7 @@ internal fun rememberTranscript(
                 policy
             } else null
             if (chat.autoStartCandidate === message && runtime.options.value == options &&
-                router.page == 1 && !router.pickerVisible && !router.automation.busy) {
+                router.page == 1 && !router.menuVisible && !router.automation.busy) {
                 router.confirm(row.id, row.messages.lastIndex, message, reviewed)
             }
         } finally {

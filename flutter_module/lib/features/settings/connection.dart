@@ -206,6 +206,8 @@ class _ConnectionState extends State<_Connection> {
                 const Text('正在获取当前密钥可见的模型…'),
               ] else if (connection.discoveryHint case final hint?)
                 Text(hint, style: TextStyle(color: colors.onSurfaceVariant))
+              else if (connection.enabledModels case final enabled?)
+                Text('已启用 ${enabled.length} 个模型，可在聊天输入框上方切换')
               else if (connection.modelCount case final count?)
                 Text('发现 $count 个模型'),
               if (service.endpoint.startsWith('http://'))
@@ -222,7 +224,9 @@ class _ConnectionState extends State<_Connection> {
                         ? () => submit(SettingsCommand.showModels)
                         : null,
                     icon: const Icon(Icons.manage_search_rounded),
-                    label: const Text('选择模型'),
+                    label: Text(
+                      connection.enabledModels == null ? '选择模型' : '管理启用模型',
+                    ),
                   ),
                   IconButton.filledTonal(
                     tooltip: '刷新模型列表',

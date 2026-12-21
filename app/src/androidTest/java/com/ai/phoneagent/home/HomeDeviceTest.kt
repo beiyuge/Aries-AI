@@ -100,8 +100,16 @@ class HomeDeviceTest {
                     return withTimeout(30_000) { reply.await() }
                 }
                 try {
-                    val first = painted { it.composer?.let { model -> model.editable && model.empty } == true }
+                    val initial = painted { it.composer?.let { model -> model.editable && model.empty } == true }
                     capture("home-flutter")
+                    assertTrue(send(initial, HomeCommand.MODEL))
+                    val choosing = painted { it.composer?.modelMenu?.loading == false }
+                    assertNull(choosing.settings)
+                    capture("home-model-menu")
+                    assertFalse(send(choosing, HomeCommand.CHOOSE_MODEL, "not-enabled", Long.MAX_VALUE))
+                    assertTrue(send(choosing, HomeCommand.MODEL))
+                    val first = painted { it.composer?.modelMenu == null && it.composer?.editable == true }
+                    assertEquals(initial.activeId, first.activeId)
                     assertNull(first.history)
                     assertFalse(send(first, HomeCommand.DELETE, token = id))
                     assertFalse(send(first, HomeCommand.REASONING, "invalid"))

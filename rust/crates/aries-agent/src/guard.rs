@@ -59,9 +59,11 @@ impl Operation {
                         || before.picker == now.picker)
                     && before.targets.get(a.field("id")) == now.targets.get(a.field("id"))
                     && before.controls.get(a.field("id")) == now.controls.get(a.field("id"))
-                    && (a.name != "type"
-                        || !a.field("id").is_empty()
-                        || (before.controls == now.controls && before.targets == now.targets))
+                    // With an implicit editor or a point, a different control
+                    // can become the target even when the ID field is empty.
+                    && (!a.field("id").is_empty()
+                        || !matches!(a.name.as_str(), "type" | "tap" | "longpress" | "doubletap" | "swipe")
+                        || (before.controls == now.controls && before.targets == now.targets && before.focused == now.focused))
             }
             Self::Query(_) => true,
         }
@@ -113,7 +115,7 @@ pub(super) fn validate(a: &Action, o: &Observation) -> Result<(), (&'static str,
 fn validate_target(a: &Action, o: &Observation) -> Result<(), &'static str> {
     // Do not let a second selector override the target evaluated by policy.
     let fields: &[&str] = match a.name.as_str() {
-        "tap" if a.fields.contains_key("id") => &["id"],
+        "tap" | "longpress" if a.fields.contains_key("id") => &["id"],
         "tap" | "longpress" | "doubletap" => &["element"],
         "set_time" => &["hour", "minute"],
         "save_alarm" => &["key"],
@@ -134,9 +136,17 @@ fn validate_target(a: &Action, o: &Observation) -> Result<(), &'static str> {
         return Err("目标 ID 不存在");
     }
     match a.name.as_str() {
-        "tap" if !a.field("id").is_empty() => {
-            if a.field("id").parse::<u32>().is_err() {
+        "tap" | "longpress" if !a.field("id").is_empty() => {
+            if !a.field("id").parse::<u32>().is_ok_and(|id| id > 0) {
                 return Err("目标 ID 无效");
+            }
+            if a.name == "longpress"
+                && !o
+                    .controls
+                    .get(a.field("id"))
+                    .is_some_and(|node| node.long_clickable && !node.disabled)
+            {
+                return Err("该元素不支持长按，请核对当前元素，必要时先查看截图");
             }
         }
         "tap" | "longpress" | "doubletap" => {

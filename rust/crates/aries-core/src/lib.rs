@@ -110,6 +110,11 @@ pub struct Control {
     pub clickable: bool,
     pub long_clickable: bool,
     pub editable: bool,
+    // Host-only facts. Never pass node geometry, hints or paths through
+    // read_screen or accept them as arguments to a model tool.
+    pub bounds: Option<[i32; 4]>,
+    pub focused: bool,
+    pub pager: bool,
     pub disabled: bool,
     pub selected: bool,
     pub checked: Option<bool>,

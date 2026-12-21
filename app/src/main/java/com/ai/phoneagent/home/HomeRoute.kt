@@ -67,10 +67,10 @@ internal fun HomeRoute(
     val book = chat.book
     val failed by chat.saveFailed.collectAsState()
     val visible = resumed && router.page == 1
-    val reading = visible && !router.pickerVisible && alarm == null
+    val reading = visible && !router.menuVisible && alarm == null
     LaunchedEffect(alarm) {
         if (alarm != null) {
-            router.pickerVisible = false
+            router.dismissMenu()
             voice.keyboard()
         }
     }
@@ -84,14 +84,15 @@ internal fun HomeRoute(
     }
     Column(Modifier.fillMaxSize()) {
         Box(Modifier.weight(1f)) {
-            val settings = if (router.page == 2) koinViewModel<SettingsViewModel>() else null
+            val provider = if (router.page == 2 || router.choosingModel) koinViewModel<SettingsViewModel>() else null
+            val settings = provider.takeIf { router.page == 2 }
             val atRoot = settings == null || settings.currentPage == SettingsViewModel.SettingsPage.Home
             HomeScreen(
                 selectedPage = router.page, settingsAtRoot = atRoot, composerModal = alarm != null,
                 onPageSelected = { page ->
                     if (!voice.active && alarm == null) {
                         if (page != 1) {
-                            router.pickerVisible = false
+                            router.dismissMenu()
                             chat.homeVisible(false)
                             voice.keyboard()
                         }
@@ -109,12 +110,12 @@ internal fun HomeRoute(
                     }
                     projectSettings(nav, it, embedded = true)
                 }
-                HomeBody(router, voice, book, resumed, alarm, style, reading, top, projection)
+                HomeBody(router, voice, book, resumed, alarm, style, reading, top, projection, provider)
             }
         }
         if (failed) StorageError(R.string.home_storage_write_error, chat::retrySave)
     }
-    BackHandler(visible && router.pickerVisible) { router.pickerVisible = false }
+    BackHandler(visible && router.menuVisible) { router.dismissMenu() }
 }
 
 @Composable
@@ -133,7 +134,7 @@ private fun ConversationBook.historyRows() =
 @Composable
 private fun HomeBody(
     router: HomeRouter, voice: HomeVoice, book: ConversationBook, resumed: Boolean, alarm: AlarmPrompt?,
-    style: MessageStyle, reading: Boolean, top: Double, settings: SettingsProjection?,
+    style: MessageStyle, reading: Boolean, top: Double, settings: SettingsProjection?, provider: SettingsViewModel?,
 ) {
     val page = router.page
     val history = if (page == 0) remember(book.rows) { book.historyRows() } else null
@@ -157,6 +158,7 @@ private fun HomeBody(
             voice = voice.phase, amplitude = 0.0, local = profile?.local == true,
             editable = profile != null && options != null && !running && !chat.generating && !chat.importing && !voice.active,
             reasoning = options?.reasoningEffort,
+            modelMenu = if (router.choosingModel) provider?.composerModels() else null,
         )
     } else null
     val frame = HomeFrame(0, flutterPalette(), book.activeId, resumed, history = history,
@@ -178,20 +180,35 @@ private fun HomeBody(
         when (command) {
             HomeCommand.EDIT_MESSAGE, HomeCommand.RETRY_MESSAGE, HomeCommand.TASK_ACTION,
             HomeCommand.TASK_DETAILS, HomeCommand.OPEN_LINK -> transcript?.act?.invoke(command, token, value) == true
-            else -> router.composeAction(voice, input, options, command, token, value)
+            else -> router.composeAction(voice, input, options, command, token, value, provider)
         }
     }
 }
 
 private suspend fun HomeRouter.composeAction(
     voice: HomeVoice, frame: ComposerFrame, options: AutomationSettings?,
-    command: HomeCommand, token: Long, value: String,
+    command: HomeCommand, token: Long, value: String, provider: SettingsViewModel?,
 ): Boolean {
     if (command == HomeCommand.RELEASE || command == HomeCommand.CANCEL) {
         return voice.end(token, command == HomeCommand.CANCEL)
     }
     if (voice.active || frame.version != chat.draftVersion) return false
-    if (frame.picking != pickerVisible && command != HomeCommand.INPUT) return false
+    if (command != HomeCommand.INPUT && (frame.picking != pickerVisible || (frame.modelMenu != null) != choosingModel)) return false
+    if (choosingModel && command != HomeCommand.INPUT) {
+        val menu = frame.modelMenu ?: return false
+        when (command) {
+            HomeCommand.MODEL -> dismissMenu()
+            HomeCommand.MANAGE_MODELS -> models()
+            HomeCommand.CHOOSE_MODEL -> {
+                if (!frame.editable || chat.generating || chat.importing || automation.busy ||
+                    menu.revision != chat.profile.value?.revision || provider == null ||
+                    !provider.activateModel(menu.revision, token, value)) return false
+                dismissMenu()
+            }
+            else -> return false
+        }
+        return true
+    }
     if (command == HomeCommand.INSERT_ATTACHMENT || command == HomeCommand.REMOVE_ATTACHMENT) {
         if (voice.phase != VoicePhase.KEYBOARD || frame.files.none { it.token == token }) return false
         return chat.editAttachment(token, command == HomeCommand.REMOVE_ATTACHMENT)
@@ -210,7 +227,11 @@ private suspend fun HomeRouter.composeAction(
             if (!frame.picking || chat.generating || voice.phase != VoicePhase.KEYBOARD) return false
             return picker.open(command)
         }
-        HomeCommand.MODEL -> models()
+        HomeCommand.MODEL -> {
+            if (!frame.editable || chat.generating || chat.importing || automation.busy) return false
+            chat.disarm()
+            choosingModel = true
+        }
         HomeCommand.REASONING -> {
             if (!frame.editable || frame.local || options == null || chat.profile.value?.local != false) return false
             val saved = automation.runtime.changeOptions(options.copy(reasoningEffort = value), options)

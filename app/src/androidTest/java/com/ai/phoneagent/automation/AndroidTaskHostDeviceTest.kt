@@ -77,6 +77,7 @@ class AndroidTaskHostDeviceTest {
             resolved += target
             return when (target) {
                 "地图", "example.maps" -> "example.maps"
+                "com.android.chrome" -> target
                 else -> ""
             }
         }
@@ -90,6 +91,13 @@ class AndroidTaskHostDeviceTest {
                 put("type", "observed")
                 put("observation", buildJsonObject {
                     put("package", packageName)
+                    if (packageName == "com.ai.phoneagent") put("host", true)
+                    if (packageName == "com.android.chrome") {
+                        put("windowKey", "chrome-window")
+                        put("controls", buildJsonObject {
+                            put("2", buildJsonObject { put("longClickable", true) })
+                        })
+                    }
                     put("text", "private-page-text")
                     put("protected", protectedPage)
                     put("key", lastKey)
@@ -431,6 +439,55 @@ class AndroidTaskHostDeviceTest {
             assertEquals(device.actions.size, result.steps)
             assertEquals(if (mode == "offline") TaskStatus.CANCELLED else TaskStatus.MODEL_REPORTED_COMPLETE, result.status)
         }
+    }
+
+    @Test fun chromeReceivesFreshToolsInsteadOfHandingAStaleCatalogToTheUser(): Unit = runBlocking {
+        val device = Device().apply {
+            packageName = "com.ai.phoneagent"
+            label = "雷军图片"
+        }
+        val goal = "在浏览器搜索雷军并长按图片查看菜单"
+        var reviews = 0
+        val reviewer = ApprovalAgent { request ->
+            val review = Turn(request, ++reviews)
+            val facts = Json.parseToJsonElement(review.messages.last().string("content")).jsonObject
+            assertEquals(goal, facts.string("user_request"))
+            assertFalse("private-page-text" in request.toString())
+            assertEquals("雷军图片", facts.getValue("proposal").jsonObject.getValue("target").jsonObject.string("label"))
+            review.call("review_action", buildJsonObject {
+                put("request_id", facts.string("request_id"))
+                put("decision", "approve")
+            }.toString())
+        }
+        val result = task(device, spec(level = AutomationLevel.SMART, original = goal, goal = goal), reviewer = reviewer) {
+            when (number) {
+                1 -> {
+                    assertEquals(listOf("launch", "wait", "note", "interact", "take_over"), tools)
+                    call("launch", """{"app":"com.android.chrome"}""")
+                }
+                2 -> {
+                    receipt("dispatched")
+                    call("take_over", """{"message":"已打开 Chrome，但仅提供 launch/wait/note/interact/take_over，缺少 read_screen 和 long_press 工具。请人工接管。"}""")
+                }
+                3 -> {
+                    assertTrue(tools.containsAll(listOf("read_screen", "observe_image", "tap", "long_press")))
+                    assertFalse("请人工接管" in messages.toString())
+                    call("get_page_info")
+                }
+                4 -> { receipt("metadata"); call("read_screen") }
+                5 -> {
+                    assertTrue("long_press" in receipt("screen").toString())
+                    call("long_press", """{"id":2}""")
+                }
+                6 -> { receipt("dispatched"); call("read_screen") }
+                7 -> { receipt("screen"); finish() }
+                else -> error("unexpected planner retry")
+            }
+        }
+        assertEquals(TaskStatus.MODEL_REPORTED_COMPLETE, result.status)
+        assertEquals(1, reviews)
+        assertEquals(listOf("launch", "longpress"), device.actions.map { it.getValue("action").jsonObject.string("name") })
+        assertEquals(2, result.steps)
     }
 
     @Test fun approvalIsInvalidatedIfThePageChangesBeforeDispatch(): Unit = runBlocking {

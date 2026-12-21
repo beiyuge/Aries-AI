@@ -34,6 +34,8 @@ import kotlinx.serialization.json.put
     val model: String,
     val active: String,
     val keys: List<KeyHandle>,
+    val enabledModels: List<String> = listOf(model).filter(String::isNotBlank),
+    val inactiveModels: Map<String, List<String>> = emptyMap(),
 )
 
 @Serializable internal data class ProviderBook(

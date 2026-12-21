@@ -123,8 +123,8 @@ pub fn decode_review(raw: &str, text: bool) -> Option<Reply> {
         json!({"role":"assistant","content":m.content?})
     } else if !text
         && calls.len() == 1
-        && m.content.is_none_or(|c| c.is_empty())
-        && matches!(reason, None | Some("tool_calls"))
+        && m.content.is_none_or(|c| c.trim().is_empty())
+        && matches!(reason, None | Some("tool_calls" | "stop"))
     {
         json!({"role":"assistant","tool_calls":calls})
     } else {
@@ -153,6 +153,13 @@ mod tests {
         assert!(review.continuation.is_none());
         assert!(!review.message.to_string().contains("private"));
         assert!(decode_review(&raw, true).is_none());
+        let mut wrapped = m.clone();
+        wrapped["content"] = json!(" \n");
+        let compatible = wire(json!({"message":wrapped,"finish_reason":"stop"}));
+        assert_eq!(
+            decode_review(&compatible, false).unwrap().message,
+            review.message
+        );
         for bad in [
             raw.replace("\"assistant\"", "\"user\""),
             raw.replace("\"role\":", "\"content\":\"ask\",\"role\":"),

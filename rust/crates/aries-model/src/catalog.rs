@@ -264,7 +264,9 @@ impl Tool {
         }
         let has = |key: &str| call.arguments.contains_key(key);
         match self.name {
-            "tap" if has("id") == has("element") => return Err("点击只选 id 或 element 之一"),
+            "tap" | "long_press" if has("id") == has("element") => {
+                return Err("点击或长按只选 id 或 element 之一");
+            }
             "swipe" if has("start") != has("end") || has("start") == has("direction") => {
                 return Err("手指方向和完整坐标轨迹二选一");
             }
@@ -326,7 +328,8 @@ const CATALOG: &[Tool] = &[
     tool!(Clock,"set_time","逐列调整到指定时间并回读，不保存。","hour": Integer(0,23) => true,"minute": Integer(0,59) => true),
     tool!(Screen,"tap","单击。优先用本屏元素 id，否则用 [x,y] 坐标，两者只选一个。",
         "id": ID => false, "element": Point => false),
-    tool!(Screen,"long_press","长按坐标。","element": Point => true),
+    tool!(Screen,"long_press","长按。优先用 read_screen 返回支持 long_press 的元素 id。否则先看截图，再用 [x,y] 坐标。只能选一个。",
+        "id": INDEX => false, "element": Point => false),
     tool!(Screen,"double_tap","双击坐标。","element": Point => true),
     tool!(Screen,"type","向已聚焦的输入框输入文字。","text": Text(4096) => true, "id": ID => false),
     tool!(Browse,"swipe","按手指方向滑动一次，或提供 start 和 end 两点，时长为毫秒。",

@@ -123,13 +123,16 @@ impl Agent {
         if o.key.is_empty() || (o.package.is_empty() && !self.config.isolated) {
             return self.retry_frame("暂时无法读取目标窗口，请确认目标应用已打开并可见");
         }
-        if o.package.is_empty()
+        // During an activity transition Android can briefly report our own
+        // window even though the target app has already been launched. Do not
+        // publish a startup-only catalog for a transient gap.
+        if (o.host || o.package.is_empty())
             && self.had_target
             && let Some(millis) = self.recovery.frame_delay()
         {
             return Effect::Wait { millis };
         }
-        self.had_target = !o.package.is_empty();
+        self.had_target = !o.host && !o.package.is_empty();
         match self.read_policy() {
             Decision::Deny(m) => return failed(m),
             Decision::Manual(m) => return self.manual(m),
@@ -149,7 +152,10 @@ impl Agent {
             let image_tool = matches!(&self.flow, Workflow::Read(reads) if reads.iter().any(|r|matches!(r,Read::Image(p) if p == &o.package)));
             let needs_binding = self.config.isolated
                 && (o.window_key.is_empty()
-                    || !matches!(self.flow, Workflow::Read(_) | Workflow::Idle));
+                    || !matches!(
+                        self.flow,
+                        Workflow::Read(_) | Workflow::RefreshTools | Workflow::Idle
+                    ));
             // Ordinary tasks may next need an exact pixel comparison, even
             // for a target without a clickable node. Preserve that local
             // preflight, but do not discard readable text on a lost frame.
@@ -173,6 +179,7 @@ impl Agent {
                 }
                 return self.return_reads(reads);
             }
+            Workflow::RefreshTools => return self.refreshed_tools(),
             Workflow::Clock(edit) => return self.drive_time(edit),
             Workflow::List(nav) => return self.drive_list(nav),
             Workflow::SingleSwipe { package, confirmed } => {

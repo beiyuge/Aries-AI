@@ -9,6 +9,8 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.ai.phoneagent.R
+import com.ai.phoneagent.automation.ComposerModels
+import com.ai.phoneagent.automation.ModelGroup
 import com.ai.phoneagent.automation.ProviderKey
 import com.ai.phoneagent.automation.ProviderOption
 import com.ai.phoneagent.automation.SettingsConnection
@@ -34,6 +36,8 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.put
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -59,6 +63,7 @@ class SettingsViewModel(
 
     private fun testOptions(chat: ChatProfile): List<String> = buildSet {
         if (chat.model.isNotBlank()) add(chat.model)
+        addAll(snapshot?.book?.service?.enabledModels.orEmpty())
         addAll(directory.listing?.ids.orEmpty())
     }.toList()
     internal var loadFailed by mutableStateOf(false)
@@ -122,9 +127,10 @@ class SettingsViewModel(
             }) else null,
             canDownload = local && !downloading && !pendingFiles && !localReady,
             signingIn = signingIn, selectedModel = snapshot?.chat?.resolvedModel(),
+            enabledModels = book.service?.enabledModels,
             models = when {
                 testing -> snapshot?.chat?.let(::testOptions)
-                showingModels -> listing?.ids.orEmpty()
+                showingModels -> (book.service?.enabledModels.orEmpty() + listing?.ids.orEmpty()).distinct()
                 else -> null
             },
             testing = testing, testModel = testModel, testPassed = testPassed,
@@ -257,16 +263,21 @@ class SettingsViewModel(
             return edit("update") { put("name", name.trim()); put("endpoint", url) }
         }
         if ((label == null) != (credential == null)) return false
-        return edit("create", credential, label) {
+        val saved = edit("create", credential, label) {
             put("name", name.trim())
             put("endpoint", url)
             put("model", model.trim())
         }
+        if (saved && credential != null && currentPage == SettingsPage.ModelApi) showModels()
+        return saved
     }
 
     internal suspend fun saveKey(id: String?, label: String, credential: String?): Boolean {
         if (id == null && credential == null) return false
-        return edit("save_key", credential, label, id)
+        val active = id == null || id == snapshot?.chat?.keyId
+        val saved = edit("save_key", credential, label, id)
+        if (saved && active && credential != null && currentPage == SettingsPage.ModelApi) showModels()
+        return saved
     }
 
     internal suspend fun removeProvider(id: String) =
@@ -341,6 +352,42 @@ class SettingsViewModel(
     }
 
     internal fun dismissModels() { directory.picker = null }
+
+    internal suspend fun enableModels(models: List<String>): Boolean {
+        if (directory.picker != ProviderDirectory.Picker.SELECT || directory.loading) return false
+        val service = snapshot?.book?.service ?: return false
+        val offered = (service.enabledModels + directory.listing?.ids.orEmpty()).toHashSet()
+        if (models.size > 2048 || models.any { it !in offered }) return false
+        if (models != service.enabledModels && !edit("set_enabled_models") {
+                put("models", Json.encodeToJsonElement(models))
+            }) return false
+        dismissModels()
+        return true
+    }
+
+    private fun menuServices() = snapshot?.book?.services.orEmpty().filter {
+        it.active.isNotEmpty() && it.endpoint.isNotEmpty() && it.enabledModels.isNotEmpty()
+    }
+
+    internal fun composerModels(): ComposerModels {
+        val book = snapshot?.book
+        return ComposerModels(
+            revision = book?.revision ?: -1L, loading = !loaded && !loadFailed,
+            groups = menuServices().map { ModelGroup(it.name, it.enabledModels, it.id == book?.selected) },
+        )
+    }
+
+    internal suspend fun activateModel(revision: Long, index: Long, model: String): Boolean {
+        val book = snapshot?.book ?: return false
+        if (revision != book.revision || index !in 0L until book.services.size.toLong()) return false
+        val provider = menuServices().getOrNull(index.toInt()) ?: return false
+        if (model !in provider.enabledModels) return false
+        if (provider.id == book.selected && model == provider.model) return true
+        return edit("activate_model") {
+            put("id", provider.id)
+            put("model", model)
+        }
+    }
 
     internal suspend fun selectModel(id: String): Boolean {
         if (directory.picker != ProviderDirectory.Picker.SELECT || id !in directory.listing?.ids.orEmpty()) return false

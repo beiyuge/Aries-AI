@@ -20,12 +20,16 @@ package com.ai.phoneagent.core.executor
 import android.accessibilityservice.AccessibilityService
 import android.content.Context
 import android.content.Intent
+import android.graphics.Rect
+import android.view.accessibility.AccessibilityNodeInfo
 import com.ai.phoneagent.LaunchProxyActivity
 import com.ai.phoneagent.PhoneAgentAccessibilityService
 import com.ai.phoneagent.ShizukuBridge
 import com.ai.phoneagent.VirtualDisplayController
 import com.ai.phoneagent.core.automation.DeviceAction
 import com.ai.phoneagent.core.automation.DispatchResult
+import com.ai.phoneagent.core.automation.SCREEN_TEXT_LIMIT
+import com.ai.phoneagent.core.automation.ScreenElement
 import com.ai.phoneagent.core.automation.ScreenMode
 import com.ai.phoneagent.core.automation.ScreenObservation
 import com.ai.phoneagent.core.automation.ScreenPoint
@@ -72,9 +76,11 @@ internal class ActionExecutor(
             }
             "tap", "longpress", "doubletap" -> {
                 val point = if ("id" in fields) {
-                    if ("element" in fields || action.point != null || action.name != "tap") return DispatchResult.INVALID_ARGUMENT
+                    if ("element" in fields || action.point != null || action.name == "doubletap") return DispatchResult.INVALID_ARGUMENT
                     val id = fields["id"]?.toIntOrNull()?.takeIf { it > 0 } ?: return DispatchResult.INVALID_ARGUMENT
-                    val bounds = screen.snapshot?.element(id)?.bounds ?: return DispatchResult.TARGET_NOT_FOUND
+                    val element = screen.snapshot?.element(id) ?: return DispatchResult.TARGET_NOT_FOUND
+                    if (action.name == "longpress") return longClick(element, displayId, target.window, target.packageName, guard)
+                    val bounds = element.bounds ?: return DispatchResult.TARGET_NOT_FOUND
                     val x = bounds.centerX()
                     val y = bounds.centerY()
                     if (x !in 0 until screen.width || y !in 0 until screen.height) return DispatchResult.TARGET_NOT_FOUND
@@ -115,6 +121,23 @@ internal class ActionExecutor(
             }
             else -> DispatchResult.UNSUPPORTED
         }
+    }
+
+    // A semantic long press must use the exact same node, never fall through
+    // to coordinates when the view is gone or Android returns no receipt.
+    private fun longClick(
+        element: ScreenElement, displayId: Int, window: Int, pkg: String, guard: () -> Boolean,
+    ): DispatchResult {
+        if (!element.longClickable || !element.enabled || element.password) return DispatchResult.UNSUPPORTED
+        var node = service.targetRoot(displayId) ?: return DispatchResult.STALE
+        if (node.windowId != window || node.packageName?.toString() != pkg) return DispatchResult.STALE
+        for (index in element.nodePath) node = node.getChild(index) ?: return DispatchResult.STALE
+        if (node.windowId != window || node.packageName?.toString() != pkg ||
+            node.viewIdResourceName != element.viewId || !node.isLongClickable || !node.isVisibleToUser ||
+            !node.isEnabled || node.isPassword || Rect().also(node::getBoundsInScreen) != element.bounds ||
+            listOfNotNull(node.text, node.contentDescription).joinToString(" ").take(SCREEN_TEXT_LIMIT) != element.fullText ||
+            !guard()) return DispatchResult.STALE
+        return node.performAction(AccessibilityNodeInfo.ACTION_LONG_CLICK).outcome()
     }
 
     private fun Boolean.outcome() = if (this) DispatchResult.DISPATCHED else DispatchResult.UNKNOWN

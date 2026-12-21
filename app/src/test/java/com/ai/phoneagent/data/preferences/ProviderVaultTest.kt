@@ -8,6 +8,8 @@ import com.ai.phoneagent.net.resolvedModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.put
 import org.junit.Assert.*
 import org.junit.Test
@@ -50,6 +52,38 @@ class ProviderVaultTest {
         assertNull(vault.credential(official.chat))
         assertEquals(1, back.book.services.size)
         assertEquals(1, secrets.value.asMap().keys.count { it.name.startsWith("provider_key_") })
+    }
+
+    @Test fun enabledModelsPersistPerActiveCredentialAndStaleMenusCannotChangeThem() = runBlocking {
+        val store = vault()
+        val first = store.change(store.snapshots.first().book, "create", "local-test-one", "个人") {
+            put("name", "测试服务")
+            put("endpoint", "https://example.org/v1/")
+            put("model", "chat")
+        }
+        val enabled = store.change(first.book, "set_enabled_models") {
+            put("models", Json.encodeToJsonElement(listOf("chat", "vision")))
+        }
+        val active = store.change(enabled.book, "activate_model") {
+            put("id", enabled.chat.providerId)
+            put("model", "vision")
+        }
+        val spare = store.change(active.book, "save_key", "local-test-two", "工作")
+        assertTrue(spare.book.service!!.enabledModels.isEmpty())
+        assertTrue(spare.chat.model.isEmpty())
+        assertTrue(runCatching {
+            store.change(enabled.book, "activate_model") {
+                put("id", enabled.chat.providerId)
+                put("model", "chat")
+            }
+        }.exceptionOrNull() is InvalidProvider)
+        val restarted = vault()
+        val restored = restarted.change(restarted.snapshots.first().book, "select_key") { put("id", first.chat.keyId) }
+        assertEquals(listOf("vision", "chat"), restored.book.service!!.enabledModels)
+        assertEquals("vision", restored.chat.resolvedModel())
+        assertEquals("vision", restored.chat.resolvedModel(automation = true))
+        assertEquals("local-test-one", restarted.credential(restored.chat))
+        assertFalse(secrets.value.toString().contains("local-test-"))
     }
 
     @Test fun failedEncryptionStaleActionsAndCrossDestinationChangesAreAtomic() = runBlocking {

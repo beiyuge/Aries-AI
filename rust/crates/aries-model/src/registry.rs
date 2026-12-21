@@ -2,7 +2,7 @@
 //! random handles and labels, and never chooses an alternate key after a failure.
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -19,6 +19,16 @@ struct Service {
     name: String,
     endpoint: String,
     model: String,
+    #[serde(default, rename = "enabledModels")]
+    enabled: Vec<String>,
+    // Inactive keys may have different entitlements on the same endpoint.
+    // Store only their model IDs, with the last selection first.
+    #[serde(
+        default,
+        rename = "inactiveModels",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    inactive: BTreeMap<String, Vec<String>>,
     active: String,
     keys: Vec<Key>,
 }
@@ -61,6 +71,13 @@ enum Edit {
     SetModel {
         model: String,
     },
+    SetEnabledModels {
+        models: Vec<String>,
+    },
+    ActivateModel {
+        id: String,
+        model: String,
+    },
 }
 
 #[derive(Deserialize)]
@@ -85,6 +102,47 @@ fn model_id(s: &str) -> bool {
         ])
 }
 
+fn valid_list(items: &[String]) -> bool {
+    let mut ids = HashSet::new();
+    items.len() <= 2048 && items.iter().all(|id| model_id(id) && ids.insert(id))
+}
+
+impl Service {
+    fn valid_models(&self) -> bool {
+        valid_list(&self.enabled)
+            && (self.model.is_empty() && self.enabled.is_empty()
+                || self.enabled.contains(&self.model))
+            && self.inactive.iter().all(|(key, models)| {
+                *key != self.active && self.keys.iter().any(|k| k.id == *key) && valid_list(models)
+            })
+    }
+
+    fn activate_key(&mut self, id: String) {
+        if self.active == id {
+            return;
+        }
+        if !self.active.is_empty() && !self.enabled.is_empty() {
+            let mut models = std::mem::take(&mut self.enabled);
+            models.retain(|item| item != &self.model);
+            models.insert(0, std::mem::take(&mut self.model));
+            self.inactive.insert(self.active.clone(), models);
+        }
+        if let Some(models) = self.inactive.remove(&id) {
+            self.model = models.first().cloned().unwrap_or_default();
+            self.enabled = models;
+        }
+        self.active = id;
+    }
+
+    // A legacy service's active ID is the only model the user has chosen.
+    // A subsequent discovery must never silently enable the whole directory.
+    fn migrate(&mut self) {
+        if self.enabled.is_empty() && !self.model.is_empty() {
+            self.enabled.push(self.model.clone());
+        }
+    }
+}
+
 impl Registry {
     fn valid(&self) -> bool {
         let mut ids = HashSet::from(["local", "aries"]);
@@ -101,7 +159,7 @@ impl Registry {
                             && (s.endpoint.starts_with("https://")
                                 || s.endpoint.starts_with("http://"))))
                     && !s.endpoint.contains(['?', '#', '@'])
-                    && (s.model.is_empty() || model_id(&s.model))
+                    && s.valid_models()
                     && s.keys.len() <= 64
                     && s.keys.iter().all(|key| {
                         valid_id(&key.id)
@@ -124,6 +182,9 @@ impl Registry {
 impl Change {
     pub fn apply(self) -> Option<Registry> {
         let mut r = self.registry;
+        for service in &mut r.services {
+            service.migrate();
+        }
         if !r.valid() {
             return None;
         }
@@ -141,7 +202,13 @@ impl Change {
                     id,
                     name,
                     endpoint,
+                    enabled: if model.is_empty() {
+                        Vec::new()
+                    } else {
+                        vec![model.clone()]
+                    },
                     model,
+                    inactive: BTreeMap::new(),
                     active: key.as_ref().map(|k| k.id.clone()).unwrap_or_default(),
                     keys: key.into_iter().collect(),
                 });
@@ -157,6 +224,7 @@ impl Change {
                 if s.endpoint != endpoint {
                     s.endpoint = endpoint;
                     s.model.clear();
+                    s.enabled.clear();
                 }
             }
             Edit::Remove => {
@@ -170,12 +238,17 @@ impl Change {
                 let s = r.current()?;
                 if let Some(old) = previous {
                     let target = s.keys.iter_mut().find(|k| k.id == old)?;
-                    if s.active == old {
-                        s.active.clone_from(&key.id);
+                    if old != key.id {
+                        s.inactive.remove(&old);
+                        if s.active == old {
+                            s.active.clone_from(&key.id);
+                            s.model.clear();
+                            s.enabled.clear();
+                        }
                     }
                     *target = key;
                 } else {
-                    s.active.clone_from(&key.id);
+                    s.activate_key(key.id.clone());
                     s.keys.push(key);
                 }
             }
@@ -183,21 +256,46 @@ impl Change {
                 if id.is_empty() {
                     return None;
                 }
-                r.current()?.active = id;
+                r.current()?.activate_key(id);
             }
             Edit::RemoveKey { id } => {
                 let s = r.current()?;
                 let index = s.keys.iter().position(|k| k.id == id)?;
                 s.keys.remove(index);
+                s.inactive.remove(&id);
                 if s.active == id {
                     s.active.clear();
+                    s.model.clear();
+                    s.enabled.clear();
                 }
             }
             Edit::SetModel { model } => {
                 if !model_id(&model) {
                     return None;
                 }
-                r.current()?.model = model;
+                let service = r.current()?;
+                if !service.enabled.contains(&model) {
+                    service.enabled.push(model.clone());
+                }
+                service.model = model;
+            }
+            Edit::SetEnabledModels { models } => {
+                let service = r.current()?;
+                if !models.contains(&service.model) {
+                    service.model = models.first().cloned().unwrap_or_default();
+                }
+                service.enabled = models;
+            }
+            Edit::ActivateModel { id, model } => {
+                let service = r.services.iter_mut().find(|s| s.id == id)?;
+                if service.active.is_empty()
+                    || service.endpoint.is_empty()
+                    || !service.enabled.contains(&model)
+                {
+                    return None;
+                }
+                service.model = model;
+                r.selected = id;
             }
         }
         r.revision = r.revision.checked_add(1)?;

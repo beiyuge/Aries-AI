@@ -127,11 +127,11 @@ class ProviderDeviceTest {
                 val one = painted { it.connection?.modelCount == 2L }
                 assertFalse(one.toString().contains("example-first"))
                 assertFalse(send { saveKey(first.revision, null, "过期页面", "example-second", it) })
-                assertTrue(command(one, SettingsCommand.SHOW_MODELS))
-                val picker = painted { it.connection?.models != null }
-                assertEquals(listOf("chat-a", "common"), picker.connection!!.models)
-                assertFalse(command(picker, SettingsCommand.SELECT_MODEL, "chat-b"))
-                assertTrue(command(picker, SettingsCommand.SELECT_MODEL, "common"))
+                // Storing a credential opens the searchable picker automatically.
+                assertEquals(listOf("chat-a", "common"), one.connection!!.models)
+                assertEquals(emptyList<String>(), one.connection!!.enabledModels)
+                assertFalse(send { saveEnabledModels(one.revision, listOf("chat-b"), it) })
+                assertTrue(send { saveEnabledModels(one.revision, listOf("common","chat-a"), it) })
                 val selected = painted { it.model == "common" && it.connection?.models == null }
                 assertTrue(command(selected, SettingsCommand.VERIFY_CONNECTION))
                 val test = painted { it.connection?.testing == true && it.connection.models != null }
@@ -150,10 +150,11 @@ class ProviderDeviceTest {
                 val two = painted { it.connection?.keys?.size == 2 && it.connection.modelCount == 2L }
                 assertNull(two.connection!!.testModel)
                 capture("provider-keys")
-                assertTrue(command(two, SettingsCommand.SHOW_MODELS))
-                val secondList = painted { it.connection?.models?.firstOrNull() == "chat-b" }
+                assertEquals("chat-b", two.connection!!.models?.firstOrNull())
+                assertEquals(emptyList<String>(), two.connection!!.enabledModels)
                 capture("provider-models")
-                assertTrue(command(secondList, SettingsCommand.SELECT_MODEL, "chat-b"))
+                assertFalse(send { saveEnabledModels(one.revision, listOf("common"), it) })
+                assertTrue(send { saveEnabledModels(two.revision, listOf("chat-b"), it) })
                 val second = painted { it.model == "chat-b" && it.connection?.models == null }
                 val chat = prefs.chatProfileFlow.first()
                 assertEquals("chat-b", chat.resolvedModel())
@@ -163,6 +164,8 @@ class ProviderDeviceTest {
                 assertTrue(command(second, SettingsCommand.SELECT_KEY, oldKey))
                 val restored = painted { it.connection?.activeKey == oldKey && it.connection.modelCount == 2L }
                 assertEquals(listOf("chat-a","chat-b","chat-a"), calls.toList())
+                assertEquals("common", restored.model)
+                assertEquals(listOf("common","chat-a"), restored.connection!!.enabledModels)
                 assertTrue(command(restored, SettingsCommand.REMOVE_PROVIDER, restored.connection!!.activeProvider))
                 val remaining = painted { it.provider == SettingsProvider.OFFICIAL }
                 assertTrue(remaining.connection!!.activeKey.isEmpty())

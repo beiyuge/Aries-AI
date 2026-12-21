@@ -46,7 +46,9 @@ fn switching_preserves_models_and_never_reuses_another_credential() {
     let b = apply(&b, json!({"op":"select","id":"second"})).unwrap();
     let b = apply(&b, json!({"op":"remove"})).unwrap();
     assert_eq!(b["selected"], "official");
-    assert_eq!(b["services"], initial()["services"]);
+    let mut expected = initial();
+    expected["services"][0]["enabledModels"] = json!(["model"]);
+    assert_eq!(b["services"], expected["services"]);
 }
 
 #[test]
@@ -130,4 +132,125 @@ fn model_listing_limits_untrusted_response_and_keeps_valid_order() {
     assert!(discover(&" ".repeat(2_097_153)).is_none());
     let many: Vec<_> = (0..2500).map(|i| i.to_string()).collect();
     assert_eq!(discover(&json!(many).to_string()).unwrap().len(), 2048);
+}
+
+#[test]
+fn enabling_models_preserves_the_selection_and_switches_provider_atomically() {
+    let book = second();
+    assert_eq!(book["services"][0]["enabledModels"], json!(["model"]));
+    let enable = |items: Value| json!({"op":"set_enabled_models","models":items});
+    let book = apply(&book, enable(json!(["flash", "vision"]))).unwrap();
+    assert_eq!(book["services"][1]["model"], "flash");
+    let book = apply(&book, enable(json!(["vision", "flash"]))).unwrap();
+    assert_eq!(book["services"][1]["model"], "flash");
+    let book = apply(
+        &book,
+        json!({"op":"activate_model","id":"official","model":"model"}),
+    )
+    .unwrap();
+    assert_eq!(book["selected"], "official");
+    assert!(
+        apply(
+            &book,
+            json!({"op":"activate_model","id":"official","model":"vision"})
+        )
+        .is_none()
+    );
+    let book = apply(
+        &book,
+        json!({"op":"activate_model","id":"second","model":"vision"}),
+    )
+    .unwrap();
+    assert_eq!(book["selected"], "second");
+    assert_eq!(book["services"][1]["model"], "vision");
+    assert_eq!(book["services"][1]["active"], "work");
+    assert_eq!(book["services"][0]["active"], "first");
+    let book = apply(&book, enable(json!(["flash"]))).unwrap();
+    assert_eq!(book["services"][1]["model"], "flash");
+    assert!(
+        apply(
+            &book,
+            json!({"op":"activate_model","id":"second","model":"vision"})
+        )
+        .is_none()
+    );
+    let book = apply(&book, enable(json!([]))).unwrap();
+    assert_eq!(book["services"][1]["model"], "");
+    let book = apply(&book, json!({"op":"set_model","model":"manual"})).unwrap();
+    assert_eq!(book["services"][1]["enabledModels"], json!(["manual"]));
+}
+
+#[test]
+fn model_picker_rejects_invalid_lists_and_cannot_reactivate_a_removed_key_or_old_endpoint() {
+    let book = second();
+    for invalid in [
+        json!(["one", "one"]),
+        json!([""]),
+        json!(["a\nb"]),
+        json!(["<bad>"]),
+        json!(["a".repeat(257)]),
+    ] {
+        assert!(apply(&book, json!({"op":"set_enabled_models","models":invalid})).is_none());
+    }
+    let book = apply(&book, json!({"op":"set_model","model":"old"})).unwrap();
+    let book = apply(&book, json!({"op":"remove_key","id":"work"})).unwrap();
+    assert!(
+        apply(
+            &book,
+            json!({"op":"activate_model","id":"second","model":"old"})
+        )
+        .is_none()
+    );
+    let book = apply(
+        &book,
+        json!({"op":"update","name":"other","endpoint":"https://other.example/"}),
+    )
+    .unwrap();
+    assert_eq!(book["services"][1]["enabledModels"], json!([]));
+}
+
+#[test]
+fn enabled_models_follow_the_active_key_and_replacements_are_fresh() {
+    let first = apply(
+        &second(),
+        json!({"op":"set_enabled_models","models":["a","common"]}),
+    )
+    .unwrap();
+    let first = apply(&first, json!({"op":"set_model","model":"common"})).unwrap();
+    let spare = apply(
+        &first,
+        json!({"op":"save_key","key":{"id":"spare","name":"备用"}}),
+    )
+    .unwrap();
+    assert_eq!(spare["services"][1]["enabledModels"], json!([]));
+    let spare = apply(&spare, json!({"op":"set_enabled_models","models":["b"]})).unwrap();
+    let original = apply(&spare, json!({"op":"select_key","id":"work"})).unwrap();
+    assert_eq!(
+        original["services"][1]["enabledModels"],
+        json!(["common", "a"])
+    );
+    assert_eq!(original["services"][1]["model"], "common");
+    assert!(
+        apply(
+            &original,
+            json!({"op":"activate_model","id":"second","model":"b"})
+        )
+        .is_none()
+    );
+    let renamed = apply(
+        &original,
+        json!({"op":"save_key","previous":"work","key":{"id":"work","name":"改名"}}),
+    )
+    .unwrap();
+    assert_eq!(renamed["services"][1]["model"], "common");
+    let back = apply(&renamed, json!({"op":"select_key","id":"spare"})).unwrap();
+    assert_eq!(back["services"][1]["model"], "b");
+    let replaced = apply(
+        &back,
+        json!({"op":"save_key","previous":"spare","key":{"id":"new","name":"备用"}}),
+    )
+    .unwrap();
+    assert_eq!(replaced["services"][1]["enabledModels"], json!([]));
+    let removed = apply(&replaced, json!({"op":"remove_key","id":"work"})).unwrap();
+    assert!(removed["services"][1].get("inactiveModels").is_none());
 }

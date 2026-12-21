@@ -13,6 +13,13 @@ class SettingsTestHost extends SettingsHost {
   final seen = <int>[];
   final events = <(int, SettingsCommand, String)>[];
   final keys = <(int, String?, String, String?)>[];
+  final enabled = <(int, List<String>)>[];
+  @override
+  Future<bool> saveEnabledModels(int revision, List<String> models) async {
+    enabled.add((revision, models));
+    return accept;
+  }
+
   final services = <(int, String?, String, String, String, String?, String?)>[];
   bool accept = true;
   bool offline = false;

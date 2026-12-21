@@ -55,6 +55,7 @@ internal sealed interface SettingsAction {
         val id: String?, val name: String, val endpoint: String, val model: String,
         val label: String?, val credential: String?,
     ) : SettingsAction
+    class EnabledModels(val models: List<String>) : SettingsAction
     class Key(val id: String?, val label: String, val credential: String?) : SettingsAction
 }
 
@@ -199,6 +200,7 @@ internal fun AutomationSettings.edit(action: SettingsAction.Command, provider: S
     }
 
 private suspend fun SettingsViewModel.modelAction(activity: Activity, action: SettingsAction): Boolean {
+    if (action is SettingsAction.EnabledModels) return enableModels(action.models)
     if (action is SettingsAction.Service) {
         return !showingModels && saveProvider(action.id, action.name, action.endpoint, action.model, action.label, action.credential)
     }

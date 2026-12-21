@@ -36,7 +36,7 @@ fn element(o: &Observation, id: u32, label: &str) -> Value {
         } else {
             let actions: Vec<_> = [
                 (info.clickable, "tap"),
-                (info.long_clickable, "longpress"),
+                (info.long_clickable, "long_press"),
                 (info.editable, "type"),
             ]
             .into_iter()

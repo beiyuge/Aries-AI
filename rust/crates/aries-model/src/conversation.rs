@@ -18,7 +18,7 @@ fn instructions(scope: Scope, lists: bool) -> String {
             "本次观察已经结束。只用提供的可见元素 ID 调用 report_visible 汇报与问题相关的原文。若没有所求内容，用 finish 说明看到了什么、哪些信息不足。不能猜测或声称做过其他操作。"
         }
         Scope::Start => {
-            "尚未进入可操作的目标应用。已知应用名就调用 launch 打开。应用名不明确时用 interact 询问。若刚切换应用，可用 wait 等待刷新。"
+            "尚未进入可操作的目标应用。启动阶段只有少量工具，进入后工具会自动更新，不能据此要求用户接管。已知应用名就调用 launch 打开。应用名不明确时用 interact 询问。若刚切换应用，可用 wait 等待刷新。"
         }
         Scope::Picker => {
             "时间编辑页用 read_clock 核实选中时间，set_time 调整后回读。禁止重复保存。"
@@ -30,7 +30,7 @@ fn instructions(scope: Scope, lists: bool) -> String {
         Scope::Route => unreachable!("routing has its own conversation"),
     };
     let screen = if matches!(scope, Scope::Surface | Scope::Picker) {
-        "先用 read_screen 或 find_element 读取界面，操作后重新定位。元素 ID 仅本次画面有效。坐标操作前先调用 observe_image，坐标按屏幕左上至右下 0 到 1000 计，禁止猜测。仅查看页面时，读到所需文字就用 report_visible 返回可见元素 ID，不重复启动或整页读取。只有最新证据表明目标已完成才调用 finish。"
+        "当前已提供读屏和操作工具，以本轮列表为准，不沿用启动时的工具限制。先用 read_screen 或 find_element 读取界面，操作后重新定位。元素 ID 仅本次画面有效。坐标操作前先调用 observe_image，坐标按屏幕左上至右下 0 到 1000 计，禁止猜测。仅查看页面时，读到所需文字就用 report_visible 返回可见元素 ID，不重复启动或整页读取。只有最新证据表明目标已完成才调用 finish。"
     } else {
         ""
     };
@@ -234,7 +234,13 @@ impl Conversation {
             let mut cost = 0;
             for (call, result) in turn {
                 let wire = call.wire();
-                let payload = result.json(i > 0).to_string();
+                let mut payload = result.json(i > 0);
+                // Keep the catalog change adjacent to the launch, including on
+                // text-only providers. Never cache old tools in the transcript.
+                if i == 0 && call.name == "launch" && result.ok && scope.offers("read_screen") {
+                    payload["data"] = json!({"available_tools":current["available_tools"]});
+                }
+                let payload = payload.to_string();
                 cost += wire.to_string().chars().count() + payload.chars().count();
                 messages[0].tool_calls.push(wire);
                 let mut tool = Message::text("tool", payload);

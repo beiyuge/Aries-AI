@@ -38,6 +38,7 @@ class ScreenDriverFixtureTest {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
         val clicks = AtomicInteger()
+        val longClicks = AtomicInteger()
         val shizukuMain = InstrumentationRegistry.getArguments().getString("shizukuMain") == "true"
         if (shizukuMain) {
             assertTrue("Shizuku binder or permission unavailable", withTimeoutOrNull(8_000) {
@@ -52,6 +53,11 @@ class ScreenDriverFixtureTest {
                     content.addView(Button(activity).apply {
                         isAllCaps = false
                         text = "Fixture target $index"
+                        if (index == 0) setOnLongClickListener {
+                            longClicks.incrementAndGet()
+                            text = "Menu opened"
+                            true
+                        }
                         setOnClickListener {
                             clicks.incrementAndGet()
                             text = if (text.toString().contains("completed")) "Fixture target $index" else "Fixture completed $index"
@@ -110,6 +116,15 @@ class ScreenDriverFixtureTest {
                     assertTrue(requireNotNull(driver.observe().snapshot).elements.any { it.label.contains("Fixture target $index", ignoreCase = true) })
                 }
                 assertEquals(12, clicks.get())
+                val beforeLongClick = driver.observe()
+                val image = requireNotNull(beforeLongClick.snapshot).elements.single { it.label == "Fixture target 0" }
+                assertTrue(image.longClickable)
+                val press = DeviceAction("longpress", mapOf("id" to image.id.toString()))
+                assertEquals(DispatchResult.DISPATCHED, driver.execute(press, beforeLongClick) { true })
+                assertEquals(DispatchResult.STALE, driver.execute(press, beforeLongClick) { true })
+                assertEquals(1, longClicks.get())
+                assertEquals(12, clicks.get())
+                assertTrue(requireNotNull(driver.observe().snapshot).elements.any { it.label == "Menu opened" })
 
                 lateinit var field: EditText
                 scenario.onActivity { activity ->

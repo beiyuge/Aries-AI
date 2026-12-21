@@ -117,7 +117,7 @@ internal data class ScreenObservation(
         // Coordinate taps and precise drags cannot inherit approval across changed images.
         if (!hasControls || target == null) return false
         return when (action.name) {
-            "tap" -> action.fields["id"]?.toIntOrNull()?.let { id -> snapshot?.element(id)?.actionAnchor } == true
+            "tap", "longpress" -> action.fields["id"]?.toIntOrNull()?.let { id -> snapshot?.element(id)?.actionAnchor } == true
             "type" -> target.inputFocused && target.focusKey != null
             "back", "home" -> true
             else -> false

@@ -5,6 +5,7 @@ import '../../design_system/expressive.dart';
 import 'package:flutter/services.dart';
 import '../../core/task_api.g.dart';
 import 'composer_toolbar.dart';
+import 'model_menu.dart';
 import 'attachments.dart';
 import '../conversation/timeline.dart';
 import 'home_actions.dart';
@@ -311,35 +312,70 @@ class _ComposerPageState extends State<ComposerPage> {
     builder: (context, box) => Column(
       mainAxisAlignment: MainAxisAlignment.end,
       children: [
-        if (model.empty)
-          Expanded(
-            child: Welcome(
-              palette: p,
-              suggest: keyboard && !model.generating && !submitting
-                  ? suggest
-                  : null,
-            ),
-          )
-        else if (widget.frame.transcript case final transcript?)
-          Expanded(
-            child: ChatTimeline(
-              key: ValueKey(widget.frame.activeId),
-              host: widget.host,
-              frame: transcript,
-              live: widget.live,
-              conversationId: widget.frame.activeId,
-              palette: p,
-              save: (extension, bytes) =>
-                  widget.host.saveFile(widget.frame.revision, extension, bytes),
-              active: widget.frame.visible && widget.frame.alarm == null,
-              busy: model.importing || model.generating || !idle || submitting,
-              send: widget.send,
-            ),
+        Expanded(
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              ExcludeSemantics(
+                excluding: model.modelMenu != null,
+                child: model.empty
+                    ? Welcome(
+                        palette: p,
+                        suggest: keyboard && !model.generating && !submitting
+                            ? suggest
+                            : null,
+                      )
+                    : widget.frame.transcript == null
+                    ? const SizedBox.shrink()
+                    : ChatTimeline(
+                        key: ValueKey(widget.frame.activeId),
+                        host: widget.host,
+                        frame: widget.frame.transcript!,
+                        live: widget.live,
+                        conversationId: widget.frame.activeId,
+                        palette: p,
+                        save: (extension, bytes) => widget.host.saveFile(
+                          widget.frame.revision,
+                          extension,
+                          bytes,
+                        ),
+                        active:
+                            widget.frame.visible && widget.frame.alarm == null,
+                        busy:
+                            model.importing ||
+                            model.generating ||
+                            !idle ||
+                            submitting,
+                        send: widget.send,
+                      ),
+              ),
+              ModelMenu(
+                frame: model,
+                inset: p.padding * .75,
+                choose: (group, id) =>
+                    act(HomeCommand.chooseModel, token: group, value: id),
+                manage: () => act(HomeCommand.manageModels),
+                dismiss: () => act(HomeCommand.model),
+              ),
+            ],
           ),
+        ),
         ConstrainedBox(
           constraints: BoxConstraints(maxHeight: box.maxHeight),
-          child: RepaintBoundary(
-            child: SingleChildScrollView(reverse: true, child: panel(context)),
+          child: GestureDetector(
+            onTap: model.modelMenu == null
+                ? null
+                : () => act(HomeCommand.model),
+            behavior: HitTestBehavior.opaque,
+            child: IgnorePointer(
+              ignoring: model.modelMenu != null,
+              child: RepaintBoundary(
+                child: SingleChildScrollView(
+                  reverse: true,
+                  child: panel(context),
+                ),
+              ),
+            ),
           ),
         ),
       ],

@@ -155,6 +155,89 @@ HomeFrame alarm({
 
 void main() {
   testWidgets(
+    'model picker grows above the unchanged draft and commits one enabled provider option',
+    (t) async {
+      final host = FakeHome(composer(draft: '写到这里', model: 'deepseek-flash'));
+      await show(t, host, width: 360, height: 680);
+      final button = find.byKey(const ValueKey('composer-model'));
+      final location = t.getTopLeft(button);
+      final editor = t.widget<TextField>(field).controller;
+      await tap(t, button);
+      expect(host.events.single, (1, HomeCommand.model, 0, ''));
+      final shown = composer(
+        revision: 2,
+        draft: 'ignored',
+        model: 'deepseek-flash',
+      );
+      shown.composer!.modelMenu = ComposerModels(
+        revision: 9,
+        loading: false,
+        groups: [
+          ModelGroup(
+            name: '个人',
+            active: true,
+            models: ['deepseek-flash', 'reasoning'],
+          ),
+          ModelGroup(
+            name: '工作',
+            active: false,
+            models: ['deepseek-flash', 'vision'],
+          ),
+        ],
+      );
+      await update(t, host, shown);
+      final menu = find.byKey(const ValueKey('enabled-models'));
+      expect(t.getBottomLeft(menu).dy, lessThanOrEqualTo(location.dy));
+      expect(t.getTopLeft(button), location);
+      expect(find.text('个人'), findsOneWidget);
+      expect(find.text('工作'), findsOneWidget);
+      expect(find.text('deepseek-flash'), findsNWidgets(3));
+      expect(find.byIcon(Icons.check_rounded), findsOneWidget);
+      await tap(t, find.text('vision'));
+      expect(host.events.last, (2, HomeCommand.chooseModel, 1, 'vision'));
+      await update(t, host, composer(revision: 3, model: 'vision'));
+      expect(menu, findsNothing);
+      expect(find.text('vision'), findsOneWidget);
+      expect(t.widget<TextField>(field).controller, same(editor));
+      expect(editor!.text, '写到这里');
+    },
+  );
+
+  testWidgets(
+    'compact model menu has a working empty state and a scrollable list',
+    (t) async {
+      HomeFrame frame(int rev, List<String> models) {
+        final next = composer(revision: rev, model: '模型', empty: false);
+        next.composer!.modelMenu = ComposerModels(
+          revision: 1,
+          loading: false,
+          groups: [
+            if (models.isNotEmpty)
+              ModelGroup(name: '提供商', active: true, models: models),
+          ],
+        );
+        return next;
+      }
+
+      final host = FakeHome(frame(1, []));
+      await show(t, host, width: 320, height: 464, scale: 1.35);
+      expect(find.textContaining('还没有启用模型'), findsOneWidget);
+      await tap(t, find.text('管理模型'));
+      expect(host.events.last.$2, HomeCommand.manageModels);
+      await update(t, host, frame(2, List.generate(250, (i) => 'model-$i')));
+      final menu = find.byKey(const ValueKey('enabled-models'));
+      final list = find.descendant(of: menu, matching: find.byType(ListView));
+      await t.drag(list, const Offset(0, -310));
+      await t.pumpAndSettle();
+      expect(t.takeException(), isNull);
+      expect(find.text('管理模型'), findsOneWidget);
+      await t.tapAt(t.getCenter(find.byKey(const ValueKey('composer-model'))));
+      await t.pumpAndSettle();
+      expect(host.events.last.$2, HomeCommand.model);
+    },
+  );
+
+  testWidgets(
     'the alarm waits for a matching Android preview and confirms only once',
     (t) async {
       final host = FakeHome(alarm());

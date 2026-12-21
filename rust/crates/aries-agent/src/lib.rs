@@ -71,6 +71,7 @@ enum Workflow {
     #[default]
     Idle,
     Read(Vec<Read>),
+    RefreshTools,
     List(Navigation),
     Clock(clock::Edit),
     SingleSwipe {

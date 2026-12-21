@@ -37,6 +37,13 @@ internal class HomeRouter(
     var page by mutableIntStateOf(initialPage.coerceIn(0, 2))
     var showModels by mutableStateOf(false)
     var pickerVisible by mutableStateOf(false)
+    var choosingModel by mutableStateOf(false)
+    val menuVisible get() = pickerVisible || choosingModel
+
+    fun dismissMenu() {
+        pickerVisible = false
+        choosingModel = false
+    }
     private var navigation: NavHostController? = null
     private var pending: (() -> Unit)? = null
 
@@ -46,6 +53,7 @@ internal class HomeRouter(
     }
 
     fun navigate(route: String) {
+        dismissMenu()
         val nav = navigation
         if (nav == null) {
             pending = { navigate(route) }

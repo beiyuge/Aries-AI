@@ -319,3 +319,189 @@ fn explicit_manual_requirements_and_mismatched_clock_requests_stay_manual() {
         assert!(make(want, "设置明天上午10点的闹钟").is_none(), "{want}");
     }
 }
+
+fn chrome() -> Observation {
+    let mut page = reader();
+    page.package = "com.android.chrome".into();
+    page.targets.insert("4".into(), "雷军照片".into());
+    page.controls.insert(
+        "4".into(),
+        aries_core::Control {
+            role: "图片".into(),
+            clickable: true,
+            long_clickable: true,
+            bounds: Some([0, 0, 300, 500]),
+            ..Default::default()
+        },
+    );
+    page
+}
+
+fn search() -> Config {
+    Config {
+        goal: "在浏览器搜索雷军的图片".into(),
+        user_request: Some("用 Chrome 搜索雷军，长按查看图片菜单".into()),
+        ..smart()
+    }
+}
+
+#[test]
+fn long_press_is_advertised_by_its_real_tool_name_and_binds_a_fresh_device_id() {
+    let o = chrome();
+    let mut a = requested(search(), o.clone());
+    let args = || call("long_press", json!({"id":4}));
+    rejected(a.advance(args()), "read_required");
+    let page = read(&mut a, o.clone());
+    let image = &page["elements"][3];
+    assert_eq!(image["actions"], json!(["tap", "long_press"]));
+    assert!(image.get("bounds").is_none());
+    let r = review(a.advance(args()));
+    assert!(r.messages[1].content.contains("雷军照片"));
+    reobserve(a.advance(accept(&r.id)));
+    let next = a.advance(observed(o.clone()));
+    let Effect::Dispatch { action, point, .. } = next else {
+        panic!("{next:?}")
+    };
+    assert_eq!(action.field("id"), "4");
+    assert_eq!(action.name, "longpress");
+    assert!(point.is_none());
+    let mut a = bound(search(), o.clone());
+    let r = review(a.advance(args()));
+    reobserve(a.advance(accept(&r.id)));
+    let mut other = o.clone();
+    other.controls.get_mut("4").unwrap().long_clickable = false;
+    assert!(!matches!(
+        a.advance(observed(other.clone())),
+        Effect::Dispatch { .. }
+    ));
+    rejected(bound(search(), other).advance(args()), "precondition");
+    for args in [json!({}), json!({"id":4,"element":[60,70]})] {
+        rejected(
+            bound(search(), o.clone()).advance(call("long_press", args)),
+            "invalid_arguments",
+        );
+    }
+}
+
+#[test]
+fn smart_reviews_unique_point_controls_but_not_ambiguous_or_sensitive_hits() {
+    for name in ["tap", "long_press", "double_tap"] {
+        let mut o = chrome();
+        let mut a = requested(search(), o.clone());
+        capture(&mut a, o.clone());
+        let point = || call(name, json!({"element":[60,70]}));
+        let r = review(a.advance(point()));
+        let input = &r.messages[1].content;
+        assert!(
+            input.contains("雷军照片") && !input.contains("无关内容") && !input.contains("bounds")
+        );
+        assert_eq!(a.advance(accept(&r.id)), Effect::Observe { image: true });
+        o.has_image = true;
+        let dispatch = a.advance(observed(o.clone()));
+        assert!(matches!(dispatch, Effect::Dispatch { point: Some(_), .. }));
+        for problem in [
+            "overlap", "missing", "disabled", "danger", "window", "unknown",
+        ] {
+            let mut bad = o.clone();
+            match problem {
+                "overlap" => {
+                    bad.controls.insert("2".into(), o.controls["4"].clone());
+                }
+                "missing" => bad.controls.get_mut("4").unwrap().bounds = None,
+                "disabled" => bad.controls.get_mut("4").unwrap().disabled = true,
+                "window" => bad.window_key.clear(),
+                "unknown" => {
+                    bad.targets.insert("4".into(), String::new());
+                }
+                _ => {
+                    bad.targets.insert("4".into(), "发送".into());
+                }
+            };
+            let mut a = requested(search(), bad.clone());
+            capture(&mut a, bad);
+            prompt(a.advance(point()), Prompt::Confirm);
+        }
+        let mut a = requested(search(), o.clone());
+        capture(&mut a, o.clone());
+        let r = review(a.advance(point()));
+        assert_eq!(a.advance(accept(&r.id)), Effect::Observe { image: true });
+        o.controls.get_mut("4").unwrap().bounds = Some([0, 0, 2, 2]);
+        assert!(!matches!(a.advance(observed(o)), Effect::Dispatch { .. }));
+    }
+}
+
+#[test]
+fn smart_review_identifies_the_focused_editor_and_real_horizontal_pager() {
+    let mut o = chrome();
+    o.focused = true;
+    for id in ["2", "3"] {
+        o.controls.insert(
+            id.into(),
+            aries_core::Control {
+                editable: true,
+                focused: id == "3",
+                ..Default::default()
+            },
+        );
+    }
+    o.targets.insert("3".into(), "搜索或输入网址".into());
+    let r = review(bound(search(), o.clone()).advance(call("type", json!({"text":"雷军"}))));
+    assert!(r.messages[1].content.contains("搜索或输入网址"));
+    prompt(
+        bound(search(), o.clone()).advance(call("type", json!({"id":2,"text":"雷军"}))),
+        Prompt::Confirm,
+    );
+    prompt(
+        bound(search(), o.clone()).advance(call("type", json!({"text":"雷军\n"}))),
+        Prompt::Confirm,
+    );
+    let swipe = || call("swipe", json!({"direction":"left"}));
+    prompt(bound(search(), o.clone()).advance(swipe()), Prompt::Confirm);
+    o.targets.insert("6".into(), "图片轮播".into());
+    o.controls.insert(
+        "6".into(),
+        aries_core::Control {
+            bounds: Some([0, 500, 1080, 1800]),
+            pager: true,
+            ..Default::default()
+        },
+    );
+    let mut a = bound(search(), o.clone());
+    let r = review(a.advance(swipe()));
+    assert!(r.messages[1].content.contains("horizontal_pager"));
+    reobserve(a.advance(accept(&r.id)));
+    dispatched(a.advance(observed(o)), "swipe");
+}
+
+#[test]
+fn smart_metadata_already_in_the_prompt_does_not_duplicate_consent() {
+    for name in ["get_current_package", "get_page_info"] {
+        let mut a = requested(search(), chrome());
+        reobserve(a.advance(call(name, json!({}))));
+        let r = result(a.advance(observed(chrome())), true, "metadata");
+        assert_eq!(r["data"]["package"], "com.android.chrome");
+        assert_eq!(a.steps, 0);
+        rejected(a.advance(tap(4)), "read_required");
+        for task in [
+            Config {
+                user_request: None,
+                ..search()
+            },
+            Config {
+                user_request: Some("先问我再搜索".into()),
+                ..search()
+            },
+        ] {
+            prompt(
+                requested(task, chrome()).advance(call(name, json!({}))),
+                Prompt::Confirm,
+            );
+        }
+        let mut a = requested(search(), chrome());
+        reobserve(a.advance(call(name, json!({}))));
+        assert!(!matches!(
+            a.advance(observed(reader())),
+            Effect::Request { .. }
+        ));
+    }
+}

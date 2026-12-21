@@ -22,6 +22,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
@@ -126,7 +127,7 @@ internal class AndroidTaskDevice(
                     })
                     put("controls", buildJsonObject {
                         for (node in screen.elements) {
-                            if (node.role == "文本" && !node.selected && node.checked == null) continue
+                            if (node.role == "文本" && !node.selected && !node.longClickable && node.checked == null) continue
                             put(node.id.toString(), buildJsonObject {
                                 put("role", node.role)
                                 if (!node.enabled) put("disabled", true)
@@ -135,6 +136,20 @@ internal class AndroidTaskDevice(
                                 if (node.clickable) put("clickable", true)
                                 if (node.longClickable) put("longClickable", true)
                                 if (node.editable) put("editable", true)
+                                if (spec.reviewEnabled) {
+                                    if (node.focused) put("focused", true)
+                                    if (node.pager) put("pager", true)
+                                    if (node.clickable || node.longClickable || node.editable || node.checked != null || node.pager) {
+                                        node.bounds?.let { rect ->
+                                            put("bounds", buildJsonArray {
+                                                add(JsonPrimitive(rect.left))
+                                                add(JsonPrimitive(rect.top))
+                                                add(JsonPrimitive(rect.right))
+                                                add(JsonPrimitive(rect.bottom))
+                                            })
+                                        }
+                                    }
+                                }
                             })
                         }
                     })
