@@ -158,6 +158,9 @@ abstract class AndroidSurface<W extends StatefulWidget, F extends Object>
       builder: (_, _, _) => _body(),
     );
     return MaterialApp(
+      // The placeholder has no Android palette. Start the real surface with
+      // its final theme, never tween every button from Flutter's defaults.
+      key: ValueKey(palette != null),
       scaffoldMessengerKey: messenger,
       debugShowCheckedModeBanner: false,
       supportedLocales: const [Locale('zh', 'CN')],

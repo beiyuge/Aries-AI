@@ -74,7 +74,7 @@ internal class ChatArchive(
             persisted = stored
             selected = settings.getActiveConversationId()
             val active = if (old != null) legacy.getLegacyActiveConversationId() else selected
-            val restored = rows.transformMessages(ChatProtocol::restore)
+            val restored = rows.transformMessages(ChatProtocol::restore).joinTaskReasoning()
             val book = ConversationBook.open(restored, active, restore, System.currentTimeMillis())
             if (old != null) {
                 // Keep the original JSON if decoding, Room or the active-selection write failed.

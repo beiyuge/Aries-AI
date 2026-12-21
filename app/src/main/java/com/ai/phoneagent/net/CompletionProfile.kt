@@ -19,6 +19,7 @@ internal class CompletionProfile(
     delegate: Boolean = false,
     web: Boolean = false,
     shizuku: Boolean = false,
+    review: Boolean = false,
 ) {
     @Serializable
     data class Plan(
@@ -38,6 +39,7 @@ internal class CompletionProfile(
         put("delegate", delegate)
         put("web", web)
         put("shizuku", shizuku)
+        if (review) put("review", true)
         temperature?.let { put("temperature", it) }
     }
     var plan = checkNotNull(negotiate(profile))

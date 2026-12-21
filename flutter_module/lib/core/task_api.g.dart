@@ -135,6 +135,7 @@ enum HomeCommand {
   model,
   chooseModel,
   manageModels,
+  reasoningMenu,
   reasoning,
   microphone,
   keyboard,
@@ -240,6 +241,7 @@ enum GuidePage {
   permissions,
   about,
   feedback,
+  feedbackDetail,
   licenses,
   history,
   release,
@@ -266,6 +268,7 @@ enum GuideCommand {
   developer,
   alias,
   feedback,
+  previewFeedback,
   exportFeedback,
   prerelease,
   retry,
@@ -273,6 +276,12 @@ enum GuideCommand {
   notes,
   publication,
   download,
+}
+
+enum FeedbackPart {
+  logs,
+  lastTask,
+  environment,
 }
 
 class TaskFrame {
@@ -679,6 +688,7 @@ class ComposerFrame {
     required this.local,
     required this.editable,
     this.modelMenu,
+    this.choosingEffort,
     this.reasoning,
   });
 
@@ -708,6 +718,8 @@ class ComposerFrame {
 
   ComposerModels? modelMenu;
 
+  bool? choosingEffort;
+
   String? reasoning;
 
   List<Object?> _toList() {
@@ -725,6 +737,7 @@ class ComposerFrame {
       local,
       editable,
       modelMenu,
+      choosingEffort,
       reasoning,
     ];
   }
@@ -748,7 +761,8 @@ class ComposerFrame {
       local: result[10]! as bool,
       editable: result[11]! as bool,
       modelMenu: result[12] as ComposerModels?,
-      reasoning: result[13] as String?,
+      choosingEffort: result[13] as bool?,
+      reasoning: result[14] as String?,
     );
   }
 
@@ -761,7 +775,7 @@ class ComposerFrame {
     if (identical(this, other)) {
       return true;
     }
-    return _deepEquals(empty, other.empty) && _deepEquals(draft, other.draft) && _deepEquals(version, other.version) && _deepEquals(model, other.model) && _deepEquals(files, other.files) && _deepEquals(picking, other.picking) && _deepEquals(importing, other.importing) && _deepEquals(generating, other.generating) && _deepEquals(voice, other.voice) && _deepEquals(amplitude, other.amplitude) && _deepEquals(local, other.local) && _deepEquals(editable, other.editable) && _deepEquals(modelMenu, other.modelMenu) && _deepEquals(reasoning, other.reasoning);
+    return _deepEquals(empty, other.empty) && _deepEquals(draft, other.draft) && _deepEquals(version, other.version) && _deepEquals(model, other.model) && _deepEquals(files, other.files) && _deepEquals(picking, other.picking) && _deepEquals(importing, other.importing) && _deepEquals(generating, other.generating) && _deepEquals(voice, other.voice) && _deepEquals(amplitude, other.amplitude) && _deepEquals(local, other.local) && _deepEquals(editable, other.editable) && _deepEquals(modelMenu, other.modelMenu) && _deepEquals(choosingEffort, other.choosingEffort) && _deepEquals(reasoning, other.reasoning);
   }
 
   @override
@@ -1781,12 +1795,63 @@ class SettingsFrame {
   int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
 }
 
+class FeedbackPreview {
+  FeedbackPreview({
+    required this.part,
+    required this.failed,
+    this.content,
+  });
+
+  FeedbackPart part;
+
+  bool failed;
+
+  String? content;
+
+  List<Object?> _toList() {
+    return <Object?>[
+      part,
+      failed,
+      content,
+    ];
+  }
+
+  Object encode() {
+    return _toList();  }
+
+  static FeedbackPreview decode(Object result) {
+    result as List<Object?>;
+    return FeedbackPreview(
+      part: result[0]! as FeedbackPart,
+      failed: result[1]! as bool,
+      content: result[2] as String?,
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! FeedbackPreview || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(part, other.part) && _deepEquals(failed, other.failed) && _deepEquals(content, other.content);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+}
+
 class GuideAction {
   GuideAction({
     required this.command,
     this.flag,
     this.item,
     this.source,
+    this.part,
   });
 
   GuideCommand command;
@@ -1797,12 +1862,15 @@ class GuideAction {
 
   int? source;
 
+  FeedbackPart? part;
+
   List<Object?> _toList() {
     return <Object?>[
       command,
       flag,
       item,
       source,
+      part,
     ];
   }
 
@@ -1816,6 +1884,7 @@ class GuideAction {
       flag: result[1] as bool?,
       item: result[2] as int?,
       source: result[3] as int?,
+      part: result[4] as FeedbackPart?,
     );
   }
 
@@ -1828,7 +1897,7 @@ class GuideAction {
     if (identical(this, other)) {
       return true;
     }
-    return _deepEquals(command, other.command) && _deepEquals(flag, other.flag) && _deepEquals(item, other.item) && _deepEquals(source, other.source);
+    return _deepEquals(command, other.command) && _deepEquals(flag, other.flag) && _deepEquals(item, other.item) && _deepEquals(source, other.source) && _deepEquals(part, other.part);
   }
 
   @override
@@ -2090,6 +2159,7 @@ class GuideFrame {
     this.terms,
     this.permissions,
     this.about,
+    this.feedback,
     this.history,
     this.release,
   });
@@ -2108,6 +2178,8 @@ class GuideFrame {
 
   GuideAbout? about;
 
+  FeedbackPreview? feedback;
+
   GuideHistory? history;
 
   GuideRelease? release;
@@ -2121,6 +2193,7 @@ class GuideFrame {
       terms,
       permissions,
       about,
+      feedback,
       history,
       release,
     ];
@@ -2139,8 +2212,9 @@ class GuideFrame {
       terms: result[4] as String?,
       permissions: result[5] as GuidePermissions?,
       about: result[6] as GuideAbout?,
-      history: result[7] as GuideHistory?,
-      release: result[8] as GuideRelease?,
+      feedback: result[7] as FeedbackPreview?,
+      history: result[8] as GuideHistory?,
+      release: result[9] as GuideRelease?,
     );
   }
 
@@ -2153,7 +2227,7 @@ class GuideFrame {
     if (identical(this, other)) {
       return true;
     }
-    return _deepEquals(revision, other.revision) && _deepEquals(page, other.page) && _deepEquals(palette, other.palette) && _deepEquals(firstRun, other.firstRun) && _deepEquals(terms, other.terms) && _deepEquals(permissions, other.permissions) && _deepEquals(about, other.about) && _deepEquals(history, other.history) && _deepEquals(release, other.release);
+    return _deepEquals(revision, other.revision) && _deepEquals(page, other.page) && _deepEquals(palette, other.palette) && _deepEquals(firstRun, other.firstRun) && _deepEquals(terms, other.terms) && _deepEquals(permissions, other.permissions) && _deepEquals(about, other.about) && _deepEquals(feedback, other.feedback) && _deepEquals(history, other.history) && _deepEquals(release, other.release);
   }
 
   @override
@@ -2199,83 +2273,89 @@ class _PigeonCodec extends StandardMessageCodec {
     }    else if (value is GuideCommand) {
       buffer.putUint8(138);
       writeValue(buffer, value.index);
-    }    else if (value is TaskFrame) {
+    }    else if (value is FeedbackPart) {
       buffer.putUint8(139);
-      writeValue(buffer, value.encode());
-    }    else if (value is TaskPalette) {
+      writeValue(buffer, value.index);
+    }    else if (value is TaskFrame) {
       buffer.putUint8(140);
       writeValue(buffer, value.encode());
-    }    else if (value is HistoryPreview) {
+    }    else if (value is TaskPalette) {
       buffer.putUint8(141);
       writeValue(buffer, value.encode());
-    }    else if (value is FilePreview) {
+    }    else if (value is HistoryPreview) {
       buffer.putUint8(142);
       writeValue(buffer, value.encode());
-    }    else if (value is ModelGroup) {
+    }    else if (value is FilePreview) {
       buffer.putUint8(143);
       writeValue(buffer, value.encode());
-    }    else if (value is ComposerModels) {
+    }    else if (value is ModelGroup) {
       buffer.putUint8(144);
       writeValue(buffer, value.encode());
-    }    else if (value is ComposerFrame) {
+    }    else if (value is ComposerModels) {
       buffer.putUint8(145);
       writeValue(buffer, value.encode());
-    }    else if (value is AlarmFrame) {
+    }    else if (value is ComposerFrame) {
       buffer.putUint8(146);
       writeValue(buffer, value.encode());
-    }    else if (value is TranscriptLine) {
+    }    else if (value is AlarmFrame) {
       buffer.putUint8(147);
       writeValue(buffer, value.encode());
-    }    else if (value is TranscriptCard) {
+    }    else if (value is TranscriptLine) {
       buffer.putUint8(148);
       writeValue(buffer, value.encode());
-    }    else if (value is LiveReply) {
+    }    else if (value is TranscriptCard) {
       buffer.putUint8(149);
       writeValue(buffer, value.encode());
-    }    else if (value is TranscriptFrame) {
+    }    else if (value is LiveReply) {
       buffer.putUint8(150);
       writeValue(buffer, value.encode());
-    }    else if (value is HomeFrame) {
+    }    else if (value is TranscriptFrame) {
       buffer.putUint8(151);
       writeValue(buffer, value.encode());
-    }    else if (value is SettingsSwatch) {
+    }    else if (value is HomeFrame) {
       buffer.putUint8(152);
       writeValue(buffer, value.encode());
-    }    else if (value is SettingsAppearance) {
+    }    else if (value is SettingsSwatch) {
       buffer.putUint8(153);
       writeValue(buffer, value.encode());
-    }    else if (value is ProviderOption) {
+    }    else if (value is SettingsAppearance) {
       buffer.putUint8(154);
       writeValue(buffer, value.encode());
-    }    else if (value is ProviderKey) {
+    }    else if (value is ProviderOption) {
       buffer.putUint8(155);
       writeValue(buffer, value.encode());
-    }    else if (value is SettingsConnection) {
+    }    else if (value is ProviderKey) {
       buffer.putUint8(156);
       writeValue(buffer, value.encode());
-    }    else if (value is SettingsAutomation) {
+    }    else if (value is SettingsConnection) {
       buffer.putUint8(157);
       writeValue(buffer, value.encode());
-    }    else if (value is SettingsFrame) {
+    }    else if (value is SettingsAutomation) {
       buffer.putUint8(158);
       writeValue(buffer, value.encode());
-    }    else if (value is GuideAction) {
+    }    else if (value is SettingsFrame) {
       buffer.putUint8(159);
       writeValue(buffer, value.encode());
-    }    else if (value is GuidePermissions) {
+    }    else if (value is FeedbackPreview) {
       buffer.putUint8(160);
       writeValue(buffer, value.encode());
-    }    else if (value is GuideRelease) {
+    }    else if (value is GuideAction) {
       buffer.putUint8(161);
       writeValue(buffer, value.encode());
-    }    else if (value is GuideHistory) {
+    }    else if (value is GuidePermissions) {
       buffer.putUint8(162);
       writeValue(buffer, value.encode());
-    }    else if (value is GuideAbout) {
+    }    else if (value is GuideRelease) {
       buffer.putUint8(163);
       writeValue(buffer, value.encode());
-    }    else if (value is GuideFrame) {
+    }    else if (value is GuideHistory) {
       buffer.putUint8(164);
+      writeValue(buffer, value.encode());
+    }    else if (value is GuideAbout) {
+      buffer.putUint8(165);
+      writeValue(buffer, value.encode());
+    }    else if (value is GuideFrame) {
+      buffer.putUint8(166);
       writeValue(buffer, value.encode());
     } else {
       super.writeValue(buffer, value);
@@ -2316,56 +2396,61 @@ class _PigeonCodec extends StandardMessageCodec {
         final value = readValue(buffer) as int?;
         return value == null ? null : GuideCommand.values[value];
       case 139:
-        return TaskFrame.decode(readValue(buffer)!);
+        final value = readValue(buffer) as int?;
+        return value == null ? null : FeedbackPart.values[value];
       case 140:
-        return TaskPalette.decode(readValue(buffer)!);
+        return TaskFrame.decode(readValue(buffer)!);
       case 141:
-        return HistoryPreview.decode(readValue(buffer)!);
+        return TaskPalette.decode(readValue(buffer)!);
       case 142:
-        return FilePreview.decode(readValue(buffer)!);
+        return HistoryPreview.decode(readValue(buffer)!);
       case 143:
-        return ModelGroup.decode(readValue(buffer)!);
+        return FilePreview.decode(readValue(buffer)!);
       case 144:
-        return ComposerModels.decode(readValue(buffer)!);
+        return ModelGroup.decode(readValue(buffer)!);
       case 145:
-        return ComposerFrame.decode(readValue(buffer)!);
+        return ComposerModels.decode(readValue(buffer)!);
       case 146:
-        return AlarmFrame.decode(readValue(buffer)!);
+        return ComposerFrame.decode(readValue(buffer)!);
       case 147:
-        return TranscriptLine.decode(readValue(buffer)!);
+        return AlarmFrame.decode(readValue(buffer)!);
       case 148:
-        return TranscriptCard.decode(readValue(buffer)!);
+        return TranscriptLine.decode(readValue(buffer)!);
       case 149:
-        return LiveReply.decode(readValue(buffer)!);
+        return TranscriptCard.decode(readValue(buffer)!);
       case 150:
-        return TranscriptFrame.decode(readValue(buffer)!);
+        return LiveReply.decode(readValue(buffer)!);
       case 151:
-        return HomeFrame.decode(readValue(buffer)!);
+        return TranscriptFrame.decode(readValue(buffer)!);
       case 152:
-        return SettingsSwatch.decode(readValue(buffer)!);
+        return HomeFrame.decode(readValue(buffer)!);
       case 153:
-        return SettingsAppearance.decode(readValue(buffer)!);
+        return SettingsSwatch.decode(readValue(buffer)!);
       case 154:
-        return ProviderOption.decode(readValue(buffer)!);
+        return SettingsAppearance.decode(readValue(buffer)!);
       case 155:
-        return ProviderKey.decode(readValue(buffer)!);
+        return ProviderOption.decode(readValue(buffer)!);
       case 156:
-        return SettingsConnection.decode(readValue(buffer)!);
+        return ProviderKey.decode(readValue(buffer)!);
       case 157:
-        return SettingsAutomation.decode(readValue(buffer)!);
+        return SettingsConnection.decode(readValue(buffer)!);
       case 158:
-        return SettingsFrame.decode(readValue(buffer)!);
+        return SettingsAutomation.decode(readValue(buffer)!);
       case 159:
-        return GuideAction.decode(readValue(buffer)!);
+        return SettingsFrame.decode(readValue(buffer)!);
       case 160:
-        return GuidePermissions.decode(readValue(buffer)!);
+        return FeedbackPreview.decode(readValue(buffer)!);
       case 161:
-        return GuideRelease.decode(readValue(buffer)!);
+        return GuideAction.decode(readValue(buffer)!);
       case 162:
-        return GuideHistory.decode(readValue(buffer)!);
+        return GuidePermissions.decode(readValue(buffer)!);
       case 163:
-        return GuideAbout.decode(readValue(buffer)!);
+        return GuideRelease.decode(readValue(buffer)!);
       case 164:
+        return GuideHistory.decode(readValue(buffer)!);
+      case 165:
+        return GuideAbout.decode(readValue(buffer)!);
+      case 166:
         return GuideFrame.decode(readValue(buffer)!);
       default:
         return super.readValueOfType(type, buffer);

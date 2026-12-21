@@ -64,7 +64,9 @@ class GuideFlutterFragment : VersionedFlutterFragment<GuideFrame, GuideAction>(
 /** An index is meaningful only in a list. A detail page can act only on
  * the entry it already owns. Never let a malformed index pick a fallback. */
 internal fun GuideFrame.validArguments(action: GuideAction): Boolean {
+    if ((action.command == GuideCommand.PREVIEW_FEEDBACK) != (action.part != null)) return false
     when (action.command) {
+        GuideCommand.PREVIEW_FEEDBACK -> if (page != GuidePage.FEEDBACK || action.flag != null) return false
         GuideCommand.ACCEPT -> if (page != GuidePage.AGREEMENT || firstRun != true || action.flag != true) return false
         GuideCommand.EXPORT_FEEDBACK -> if (page != GuidePage.FEEDBACK || action.flag != true) return false
         GuideCommand.PRERELEASE -> if (page != GuidePage.HISTORY || action.flag == null) return false

@@ -150,14 +150,18 @@ private fun HomeBody(
         // Native replacements increment version. Echoing each keystroke back to the IME
         // would reset selection and interrupt composition, especially on Chinese keyboards.
         val draft = remember(chat.draftVersion) { chat.draft }
+        val editable = profile != null && options != null && !running && !chat.generating && !chat.importing && !voice.active
+        if (router.choosingEffort && (!editable || profile?.local != false)) {
+            SideEffect { if (router.choosingEffort) router.dismissMenu() }
+        }
         ComposerFrame(
             empty = book.active.messages.isEmpty(), draft = draft, version = chat.draftVersion,
             model = profile?.displayModel(files.any { it.imageMime != null }).orEmpty(),
             files = remember(files) { files.map { it.displayFile() } },
             picking = router.pickerVisible, importing = chat.importing, generating = chat.generating,
             voice = voice.phase, amplitude = 0.0, local = profile?.local == true,
-            editable = profile != null && options != null && !running && !chat.generating && !chat.importing && !voice.active,
-            reasoning = options?.reasoningEffort,
+            editable = editable,
+            reasoning = options?.reasoningEffort, choosingEffort = router.choosingEffort,
             modelMenu = if (router.choosingModel) provider?.composerModels() else null,
         )
     } else null
@@ -193,7 +197,9 @@ private suspend fun HomeRouter.composeAction(
         return voice.end(token, command == HomeCommand.CANCEL)
     }
     if (voice.active || frame.version != chat.draftVersion) return false
-    if (command != HomeCommand.INPUT && (frame.picking != pickerVisible || (frame.modelMenu != null) != choosingModel)) return false
+    if (command != HomeCommand.INPUT && (frame.picking != pickerVisible ||
+        (frame.modelMenu != null) != choosingModel || (frame.choosingEffort == true) != choosingEffort)) return false
+    if (choosingEffort && command !in setOf(HomeCommand.INPUT, HomeCommand.REASONING, HomeCommand.REASONING_MENU)) return false
     if (choosingModel && command != HomeCommand.INPUT) {
         val menu = frame.modelMenu ?: return false
         when (command) {
@@ -213,7 +219,7 @@ private suspend fun HomeRouter.composeAction(
         if (voice.phase != VoicePhase.KEYBOARD || frame.files.none { it.token == token }) return false
         return chat.editAttachment(token, command == HomeCommand.REMOVE_ATTACHMENT)
     }
-    if (command != HomeCommand.ATTACH) pickerVisible = false
+    if (command != HomeCommand.ATTACH && pickerVisible) dismissMenu()
     when (command) {
         HomeCommand.STOP -> if (chat.generating) chat.stop() else return false
         HomeCommand.INPUT -> return voice.phase == VoicePhase.KEYBOARD && chat.editDraft(value, token)
@@ -221,7 +227,7 @@ private suspend fun HomeRouter.composeAction(
         HomeCommand.ATTACH -> {
             if (chat.generating || chat.importing || voice.phase != VoicePhase.KEYBOARD) return false
             chat.disarm()
-            pickerVisible = !pickerVisible
+            menu = if (pickerVisible) null else HomeRouter.Menu.ATTACHMENTS
         }
         HomeCommand.CAMERA, HomeCommand.GALLERY, HomeCommand.DOCUMENT -> {
             if (!frame.picking || chat.generating || voice.phase != VoicePhase.KEYBOARD) return false
@@ -230,12 +236,23 @@ private suspend fun HomeRouter.composeAction(
         HomeCommand.MODEL -> {
             if (!frame.editable || chat.generating || chat.importing || automation.busy) return false
             chat.disarm()
-            choosingModel = true
+            menu = HomeRouter.Menu.MODELS
+        }
+        HomeCommand.REASONING_MENU -> {
+            if (choosingEffort) dismissMenu()
+            else {
+                if (!frame.editable || frame.local || options == null || chat.profile.value?.local != false ||
+                    chat.generating || chat.importing || automation.busy) return false
+                chat.disarm()
+                menu = HomeRouter.Menu.EFFORT
+            }
         }
         HomeCommand.REASONING -> {
-            if (!frame.editable || frame.local || options == null || chat.profile.value?.local != false) return false
+            if (!choosingEffort || !frame.editable || frame.local || options == null || chat.profile.value?.local != false ||
+                chat.generating || chat.importing || automation.busy) return false
             val saved = automation.runtime.changeOptions(options.copy(reasoningEffort = value), options)
             if (!saved) toast(R.string.automation_options_not_saved)
+            else if (choosingEffort) dismissMenu()
             return saved
         }
         HomeCommand.MICROPHONE -> { chat.disarm(); voice.microphone() }

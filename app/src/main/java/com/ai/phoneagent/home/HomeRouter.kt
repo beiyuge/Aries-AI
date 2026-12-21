@@ -36,14 +36,16 @@ internal class HomeRouter(
 ) {
     var page by mutableIntStateOf(initialPage.coerceIn(0, 2))
     var showModels by mutableStateOf(false)
-    var pickerVisible by mutableStateOf(false)
-    var choosingModel by mutableStateOf(false)
-    val menuVisible get() = pickerVisible || choosingModel
+    enum class Menu { ATTACHMENTS, MODELS, EFFORT }
 
-    fun dismissMenu() {
-        pickerVisible = false
-        choosingModel = false
-    }
+    var menu by mutableStateOf<Menu?>(null)
+    val pickerVisible get() = menu == Menu.ATTACHMENTS
+    val choosingModel get() = menu == Menu.MODELS
+    val choosingEffort get() = menu == Menu.EFFORT
+    val menuVisible get() = menu != null
+
+    fun dismissMenu() { menu = null }
+
     private var navigation: NavHostController? = null
     private var pending: (() -> Unit)? = null
 

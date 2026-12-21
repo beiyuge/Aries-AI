@@ -1,5 +1,6 @@
 package com.ai.phoneagent.ui.onboarding
 
+import com.ai.phoneagent.automation.FeedbackPart
 import com.ai.phoneagent.automation.GuideAction
 import com.ai.phoneagent.automation.GuideCommand
 import com.ai.phoneagent.automation.GuideFrame
@@ -30,6 +31,23 @@ class GuideContractTest {
             assertFalse(frame(page).validArguments(export.copy(flag = false)))
             assertFalse(frame(page).validArguments(export.copy(item = 0)))
             assertFalse(frame(page).validArguments(GuideAction(GuideCommand.BACK, flag = true)))
+        }
+    }
+
+    @Test fun previewsHaveAClosedSetOfSectionsAndCannotAuthorizeAnExport() {
+        val root = frame(GuidePage.FEEDBACK)
+        val detail = frame(GuidePage.FEEDBACK_DETAIL)
+        for (part in FeedbackPart.entries) {
+            val action = GuideAction(GuideCommand.PREVIEW_FEEDBACK, part = part)
+            assertTrue(root.validArguments(action))
+            assertFalse(root.validArguments(action.copy(part = null)))
+            assertFalse(root.validArguments(action.copy(flag = true)))
+            assertFalse(root.validArguments(action.copy(source = 1)))
+            assertFalse(root.validArguments(action.copy(item = 1)))
+            assertFalse(root.validArguments(action.copy(command = GuideCommand.EXPORT_FEEDBACK, flag = true)))
+            assertFalse(frame(GuidePage.ABOUT).validArguments(action))
+            assertFalse(detail.validArguments(action))
+            assertFalse(detail.validArguments(GuideAction(GuideCommand.EXPORT_FEEDBACK, flag = true)))
         }
     }
 

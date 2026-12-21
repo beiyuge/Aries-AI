@@ -24,6 +24,7 @@ HomeFrame composer({
   List<FilePreview>? files,
   bool dark = false,
   String effort = 'default',
+  bool effortMenu = false,
   VoicePhase voice = VoicePhase.keyboard,
 }) => HomeFrame(
   revision: revision,
@@ -49,6 +50,7 @@ HomeFrame composer({
     local: local,
     editable: editable,
     reasoning: effort,
+    choosingEffort: effortMenu,
   ),
 );
 
@@ -483,7 +485,7 @@ void main() {
     expect(host.events, isEmpty);
   });
   testWidgets(
-    'multiline and reasoning resize the Flutter controls without resizing the Android host',
+    'multiline input can grow and the effort popup scrolls above a short composer',
     (t) async {
       final host = FakeHome(
         composer(empty: false, model: 'long-model-name-' * 10),
@@ -495,10 +497,16 @@ void main() {
       expect(t.getSize(controls).height, greaterThan(height));
       await t.enterText(field, '');
       await tap(t, find.byTooltip(AutomationCopy.reasoning));
+      expect(host.events.last.$2, HomeCommand.reasoningMenu);
+      await update(
+        t,
+        host,
+        composer(empty: false, revision: 2, effortMenu: true),
+      );
       expect(find.byKey(const ValueKey('effort-selector')), findsOneWidget);
       expect(
         t
-            .widget<ChoiceChip>(find.widgetWithText(ChoiceChip, 'medium'))
+            .widget<ListTile>(find.byKey(const ValueKey('effort-medium')))
             .selected,
         isTrue,
       );
@@ -508,29 +516,34 @@ void main() {
       await update(
         t,
         host,
-        composer(revision: 2, empty: false, effort: 'high'),
+        composer(revision: 3, empty: false, effort: 'high'),
       );
       expect(t.getSize(controls).height, height);
       await tap(t, find.byTooltip(AutomationCopy.reasoning));
+      await update(
+        t,
+        host,
+        composer(empty: false, revision: 4, effort: 'high', effortMenu: true),
+      );
       expect(
-        t.widget<ChoiceChip>(find.widgetWithText(ChoiceChip, 'high')).selected,
+        t.widget<ListTile>(find.byKey(const ValueKey('effort-high'))).selected,
         isTrue,
       );
       await update(
         t,
         host,
-        composer(revision: 3, empty: false, editable: false, effort: 'high'),
+        composer(revision: 5, empty: false, editable: false, effort: 'high'),
       );
-      expect(find.byType(ChoiceChip), findsNothing);
+      expect(find.byKey(const ValueKey('effort-selector')), findsNothing);
       await tap(t, find.byTooltip(AutomationCopy.reasoning));
-      expect(find.byType(ChoiceChip), findsNothing);
+      expect(find.byKey(const ValueKey('effort-selector')), findsNothing);
       await update(
         t,
         host,
-        composer(revision: 4, empty: false, local: true, effort: 'high'),
+        composer(revision: 6, empty: false, local: true, effort: 'high'),
       );
       await tap(t, find.byTooltip(AutomationCopy.localNote));
-      expect(find.byType(ChoiceChip), findsNothing);
+      expect(find.byKey(const ValueKey('effort-selector')), findsNothing);
     },
   );
   testWidgets(
@@ -554,6 +567,29 @@ void main() {
       );
     },
   );
+  testWidgets(
+    'outside tap dismisses the effort popup without changing the draft or sending',
+    (t) async {
+      final host = FakeHome(
+        composer(draft: '保留内容', effortMenu: true, effort: 'ultra'),
+      );
+      await show(t, host);
+      expect(
+        find.byKey(const ValueKey('effort-ultra')).hitTestable(),
+        findsOneWidget,
+      );
+      await t.tapAt(const Offset(28, 84));
+      await t.pumpAndSettle();
+      expect(host.events.single.$2, HomeCommand.reasoningMenu);
+      await update(
+        t,
+        host,
+        composer(revision: 2, draft: '保留内容', effort: 'ultra'),
+      );
+      expect(find.byKey(const ValueKey('effort-selector')), findsNothing);
+      expect(t.widget<TextField>(field).controller!.text, '保留内容');
+    },
+  );
   testWidgets('extra large text keeps model and reasoning usable', (t) async {
     final host = FakeHome(
       composer(empty: false, model: 'glm-4.6v-flash', effort: 'default'),
@@ -562,10 +598,15 @@ void main() {
     expect(t.takeException(), isNull);
     expect(find.text('glm-4.6v-flash').hitTestable(), findsOneWidget);
     await tap(t, find.byTooltip(AutomationCopy.reasoning));
-    expect(find.byType(ChoiceChip), findsNWidgets(7));
+    await update(
+      t,
+      host,
+      composer(empty: false, revision: 2, effortMenu: true),
+    );
+    expect(find.byType(ListTile), findsNWidgets(7));
     await t.drag(
       find.byKey(const ValueKey('effort-medium')),
-      const Offset(-1200, 0),
+      const Offset(0, -1200),
     );
     await t.pumpAndSettle();
     await tap(t, find.byKey(const ValueKey('effort-ultra')));
@@ -829,7 +870,7 @@ void main() {
   });
 
   testWidgets(
-    'effort selection morphs in place without dismissing the IME or shifting send',
+    'effort selection opens upward without dismissing the IME or shifting send',
     (t) async {
       final host = FakeHome(composer(empty: false));
       await show(t, host, height: 740);
@@ -838,11 +879,21 @@ void main() {
       final before = t.getCenter(target);
       await t.tap(find.byTooltip(AutomationCopy.reasoning));
       await t.pump();
+      expect(host.events.last.$2, HomeCommand.reasoningMenu);
+      (t.state(find.byType(AriesHome)) as HomeListener).changed(
+        composer(revision: 2, empty: false, effortMenu: true),
+      );
+      await t.pump();
       await t.pump(const Duration(milliseconds: 70));
       expect(find.byKey(const ValueKey('effort-selector')), findsOneWidget);
       expect(find.byKey(const ValueKey('composer-toolbar')), findsOneWidget);
       await t.pumpAndSettle();
       expect(t.getCenter(target).dy, closeTo(before.dy, 1));
+      final popup = find.byKey(const ValueKey('effort-selector'));
+      expect(
+        t.getBottomRight(popup).dy,
+        lessThanOrEqualTo(t.getTopLeft(controls).dy),
+      );
       expect(t.widget<TextField>(field).focusNode!.hasFocus, isTrue);
       expect(find.byType(Dialog), findsNothing);
       await tap(t, find.text('low'));

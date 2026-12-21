@@ -231,20 +231,21 @@ enum class HomeCommand(val raw: Int) {
   MODEL(12),
   CHOOSE_MODEL(13),
   MANAGE_MODELS(14),
-  REASONING(15),
-  MICROPHONE(16),
-  KEYBOARD(17),
-  RECORD(18),
-  RELEASE(19),
-  CANCEL(20),
-  ALARM_TIME(21),
-  CONFIRM_ALARM(22),
-  DISMISS_ALARM(23),
-  RETRY_MESSAGE(24),
-  EDIT_MESSAGE(25),
-  TASK_ACTION(26),
-  TASK_DETAILS(27),
-  OPEN_LINK(28);
+  REASONING_MENU(15),
+  REASONING(16),
+  MICROPHONE(17),
+  KEYBOARD(18),
+  RECORD(19),
+  RELEASE(20),
+  CANCEL(21),
+  ALARM_TIME(22),
+  CONFIRM_ALARM(23),
+  DISMISS_ALARM(24),
+  RETRY_MESSAGE(25),
+  EDIT_MESSAGE(26),
+  TASK_ACTION(27),
+  TASK_DETAILS(28),
+  OPEN_LINK(29);
 
   companion object {
     fun ofRaw(raw: Int): HomeCommand? {
@@ -380,9 +381,10 @@ enum class GuidePage(val raw: Int) {
   PERMISSIONS(3),
   ABOUT(4),
   FEEDBACK(5),
-  LICENSES(6),
-  HISTORY(7),
-  RELEASE(8);
+  FEEDBACK_DETAIL(6),
+  LICENSES(7),
+  HISTORY(8),
+  RELEASE(9);
 
   companion object {
     fun ofRaw(raw: Int): GuidePage? {
@@ -412,16 +414,29 @@ enum class GuideCommand(val raw: Int) {
   DEVELOPER(17),
   ALIAS(18),
   FEEDBACK(19),
-  EXPORT_FEEDBACK(20),
-  PRERELEASE(21),
-  RETRY(22),
-  MORE(23),
-  NOTES(24),
-  PUBLICATION(25),
-  DOWNLOAD(26);
+  PREVIEW_FEEDBACK(20),
+  EXPORT_FEEDBACK(21),
+  PRERELEASE(22),
+  RETRY(23),
+  MORE(24),
+  NOTES(25),
+  PUBLICATION(26),
+  DOWNLOAD(27);
 
   companion object {
     fun ofRaw(raw: Int): GuideCommand? {
+      return values().firstOrNull { it.raw == raw }
+    }
+  }
+}
+
+enum class FeedbackPart(val raw: Int) {
+  LOGS(0),
+  LAST_TASK(1),
+  ENVIRONMENT(2);
+
+  companion object {
+    fun ofRaw(raw: Int): FeedbackPart? {
       return values().firstOrNull { it.raw == raw }
     }
   }
@@ -772,6 +787,7 @@ data class ComposerFrame (
   val local: Boolean,
   val editable: Boolean,
   val modelMenu: ComposerModels? = null,
+  val choosingEffort: Boolean? = null,
   val reasoning: String? = null
 )
  {
@@ -790,8 +806,9 @@ data class ComposerFrame (
       val local = pigeonVar_list[10] as Boolean
       val editable = pigeonVar_list[11] as Boolean
       val modelMenu = pigeonVar_list[12] as ComposerModels?
-      val reasoning = pigeonVar_list[13] as String?
-      return ComposerFrame(empty, draft, version, model, files, picking, importing, generating, voice, amplitude, local, editable, modelMenu, reasoning)
+      val choosingEffort = pigeonVar_list[13] as Boolean?
+      val reasoning = pigeonVar_list[14] as String?
+      return ComposerFrame(empty, draft, version, model, files, picking, importing, generating, voice, amplitude, local, editable, modelMenu, choosingEffort, reasoning)
     }
   }
   fun toList(): List<Any?> {
@@ -809,6 +826,7 @@ data class ComposerFrame (
       local,
       editable,
       modelMenu,
+      choosingEffort,
       reasoning,
     )
   }
@@ -820,7 +838,7 @@ data class ComposerFrame (
       return true
     }
     val other = other as ComposerFrame
-    return TaskApiPigeonUtils.deepEquals(this.empty, other.empty) && TaskApiPigeonUtils.deepEquals(this.draft, other.draft) && TaskApiPigeonUtils.deepEquals(this.version, other.version) && TaskApiPigeonUtils.deepEquals(this.model, other.model) && TaskApiPigeonUtils.deepEquals(this.files, other.files) && TaskApiPigeonUtils.deepEquals(this.picking, other.picking) && TaskApiPigeonUtils.deepEquals(this.importing, other.importing) && TaskApiPigeonUtils.deepEquals(this.generating, other.generating) && TaskApiPigeonUtils.deepEquals(this.voice, other.voice) && TaskApiPigeonUtils.deepEquals(this.amplitude, other.amplitude) && TaskApiPigeonUtils.deepEquals(this.local, other.local) && TaskApiPigeonUtils.deepEquals(this.editable, other.editable) && TaskApiPigeonUtils.deepEquals(this.modelMenu, other.modelMenu) && TaskApiPigeonUtils.deepEquals(this.reasoning, other.reasoning)
+    return TaskApiPigeonUtils.deepEquals(this.empty, other.empty) && TaskApiPigeonUtils.deepEquals(this.draft, other.draft) && TaskApiPigeonUtils.deepEquals(this.version, other.version) && TaskApiPigeonUtils.deepEquals(this.model, other.model) && TaskApiPigeonUtils.deepEquals(this.files, other.files) && TaskApiPigeonUtils.deepEquals(this.picking, other.picking) && TaskApiPigeonUtils.deepEquals(this.importing, other.importing) && TaskApiPigeonUtils.deepEquals(this.generating, other.generating) && TaskApiPigeonUtils.deepEquals(this.voice, other.voice) && TaskApiPigeonUtils.deepEquals(this.amplitude, other.amplitude) && TaskApiPigeonUtils.deepEquals(this.local, other.local) && TaskApiPigeonUtils.deepEquals(this.editable, other.editable) && TaskApiPigeonUtils.deepEquals(this.modelMenu, other.modelMenu) && TaskApiPigeonUtils.deepEquals(this.choosingEffort, other.choosingEffort) && TaskApiPigeonUtils.deepEquals(this.reasoning, other.reasoning)
   }
 
   override fun hashCode(): Int {
@@ -838,6 +856,7 @@ data class ComposerFrame (
     result = 31 * result + TaskApiPigeonUtils.deepHash(this.local)
     result = 31 * result + TaskApiPigeonUtils.deepHash(this.editable)
     result = 31 * result + TaskApiPigeonUtils.deepHash(this.modelMenu)
+    result = 31 * result + TaskApiPigeonUtils.deepHash(this.choosingEffort)
     result = 31 * result + TaskApiPigeonUtils.deepHash(this.reasoning)
     return result
   }
@@ -1700,11 +1719,54 @@ data class SettingsFrame (
 }
 
 /** Generated class from Pigeon that represents data sent in messages. */
+data class FeedbackPreview (
+  val part: FeedbackPart,
+  val failed: Boolean,
+  val content: String? = null
+)
+ {
+  companion object {
+    fun fromList(pigeonVar_list: List<Any?>): FeedbackPreview {
+      val part = pigeonVar_list[0] as FeedbackPart
+      val failed = pigeonVar_list[1] as Boolean
+      val content = pigeonVar_list[2] as String?
+      return FeedbackPreview(part, failed, content)
+    }
+  }
+  fun toList(): List<Any?> {
+    return listOf(
+      part,
+      failed,
+      content,
+    )
+  }
+  override fun equals(other: Any?): Boolean {
+    if (other == null || other.javaClass != javaClass) {
+      return false
+    }
+    if (this === other) {
+      return true
+    }
+    val other = other as FeedbackPreview
+    return TaskApiPigeonUtils.deepEquals(this.part, other.part) && TaskApiPigeonUtils.deepEquals(this.failed, other.failed) && TaskApiPigeonUtils.deepEquals(this.content, other.content)
+  }
+
+  override fun hashCode(): Int {
+    var result = javaClass.hashCode()
+    result = 31 * result + TaskApiPigeonUtils.deepHash(this.part)
+    result = 31 * result + TaskApiPigeonUtils.deepHash(this.failed)
+    result = 31 * result + TaskApiPigeonUtils.deepHash(this.content)
+    return result
+  }
+}
+
+/** Generated class from Pigeon that represents data sent in messages. */
 data class GuideAction (
   val command: GuideCommand,
   val flag: Boolean? = null,
   val item: Long? = null,
-  val source: Long? = null
+  val source: Long? = null,
+  val part: FeedbackPart? = null
 )
  {
   companion object {
@@ -1713,7 +1775,8 @@ data class GuideAction (
       val flag = pigeonVar_list[1] as Boolean?
       val item = pigeonVar_list[2] as Long?
       val source = pigeonVar_list[3] as Long?
-      return GuideAction(command, flag, item, source)
+      val part = pigeonVar_list[4] as FeedbackPart?
+      return GuideAction(command, flag, item, source, part)
     }
   }
   fun toList(): List<Any?> {
@@ -1722,6 +1785,7 @@ data class GuideAction (
       flag,
       item,
       source,
+      part,
     )
   }
   override fun equals(other: Any?): Boolean {
@@ -1732,7 +1796,7 @@ data class GuideAction (
       return true
     }
     val other = other as GuideAction
-    return TaskApiPigeonUtils.deepEquals(this.command, other.command) && TaskApiPigeonUtils.deepEquals(this.flag, other.flag) && TaskApiPigeonUtils.deepEquals(this.item, other.item) && TaskApiPigeonUtils.deepEquals(this.source, other.source)
+    return TaskApiPigeonUtils.deepEquals(this.command, other.command) && TaskApiPigeonUtils.deepEquals(this.flag, other.flag) && TaskApiPigeonUtils.deepEquals(this.item, other.item) && TaskApiPigeonUtils.deepEquals(this.source, other.source) && TaskApiPigeonUtils.deepEquals(this.part, other.part)
   }
 
   override fun hashCode(): Int {
@@ -1741,6 +1805,7 @@ data class GuideAction (
     result = 31 * result + TaskApiPigeonUtils.deepHash(this.flag)
     result = 31 * result + TaskApiPigeonUtils.deepHash(this.item)
     result = 31 * result + TaskApiPigeonUtils.deepHash(this.source)
+    result = 31 * result + TaskApiPigeonUtils.deepHash(this.part)
     return result
   }
 }
@@ -1958,6 +2023,7 @@ data class GuideFrame (
   val terms: String? = null,
   val permissions: GuidePermissions? = null,
   val about: GuideAbout? = null,
+  val feedback: FeedbackPreview? = null,
   val history: GuideHistory? = null,
   val release: GuideRelease? = null
 )
@@ -1971,9 +2037,10 @@ data class GuideFrame (
       val terms = pigeonVar_list[4] as String?
       val permissions = pigeonVar_list[5] as GuidePermissions?
       val about = pigeonVar_list[6] as GuideAbout?
-      val history = pigeonVar_list[7] as GuideHistory?
-      val release = pigeonVar_list[8] as GuideRelease?
-      return GuideFrame(revision, page, palette, firstRun, terms, permissions, about, history, release)
+      val feedback = pigeonVar_list[7] as FeedbackPreview?
+      val history = pigeonVar_list[8] as GuideHistory?
+      val release = pigeonVar_list[9] as GuideRelease?
+      return GuideFrame(revision, page, palette, firstRun, terms, permissions, about, feedback, history, release)
     }
   }
   fun toList(): List<Any?> {
@@ -1985,6 +2052,7 @@ data class GuideFrame (
       terms,
       permissions,
       about,
+      feedback,
       history,
       release,
     )
@@ -1997,7 +2065,7 @@ data class GuideFrame (
       return true
     }
     val other = other as GuideFrame
-    return TaskApiPigeonUtils.deepEquals(this.revision, other.revision) && TaskApiPigeonUtils.deepEquals(this.page, other.page) && TaskApiPigeonUtils.deepEquals(this.palette, other.palette) && TaskApiPigeonUtils.deepEquals(this.firstRun, other.firstRun) && TaskApiPigeonUtils.deepEquals(this.terms, other.terms) && TaskApiPigeonUtils.deepEquals(this.permissions, other.permissions) && TaskApiPigeonUtils.deepEquals(this.about, other.about) && TaskApiPigeonUtils.deepEquals(this.history, other.history) && TaskApiPigeonUtils.deepEquals(this.release, other.release)
+    return TaskApiPigeonUtils.deepEquals(this.revision, other.revision) && TaskApiPigeonUtils.deepEquals(this.page, other.page) && TaskApiPigeonUtils.deepEquals(this.palette, other.palette) && TaskApiPigeonUtils.deepEquals(this.firstRun, other.firstRun) && TaskApiPigeonUtils.deepEquals(this.terms, other.terms) && TaskApiPigeonUtils.deepEquals(this.permissions, other.permissions) && TaskApiPigeonUtils.deepEquals(this.about, other.about) && TaskApiPigeonUtils.deepEquals(this.feedback, other.feedback) && TaskApiPigeonUtils.deepEquals(this.history, other.history) && TaskApiPigeonUtils.deepEquals(this.release, other.release)
   }
 
   override fun hashCode(): Int {
@@ -2009,6 +2077,7 @@ data class GuideFrame (
     result = 31 * result + TaskApiPigeonUtils.deepHash(this.terms)
     result = 31 * result + TaskApiPigeonUtils.deepHash(this.permissions)
     result = 31 * result + TaskApiPigeonUtils.deepHash(this.about)
+    result = 31 * result + TaskApiPigeonUtils.deepHash(this.feedback)
     result = 31 * result + TaskApiPigeonUtils.deepHash(this.history)
     result = 31 * result + TaskApiPigeonUtils.deepHash(this.release)
     return result
@@ -2068,131 +2137,141 @@ private open class TaskApiPigeonCodec : StandardMessageCodec() {
         }
       }
       139.toByte() -> {
-        return (readValue(buffer) as? List<Any?>)?.let {
-          TaskFrame.fromList(it)
+        return (readValue(buffer) as Long?)?.let {
+          FeedbackPart.ofRaw(it.toInt())
         }
       }
       140.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
-          TaskPalette.fromList(it)
+          TaskFrame.fromList(it)
         }
       }
       141.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
-          HistoryPreview.fromList(it)
+          TaskPalette.fromList(it)
         }
       }
       142.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
-          FilePreview.fromList(it)
+          HistoryPreview.fromList(it)
         }
       }
       143.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
-          ModelGroup.fromList(it)
+          FilePreview.fromList(it)
         }
       }
       144.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
-          ComposerModels.fromList(it)
+          ModelGroup.fromList(it)
         }
       }
       145.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
-          ComposerFrame.fromList(it)
+          ComposerModels.fromList(it)
         }
       }
       146.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
-          AlarmFrame.fromList(it)
+          ComposerFrame.fromList(it)
         }
       }
       147.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
-          TranscriptLine.fromList(it)
+          AlarmFrame.fromList(it)
         }
       }
       148.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
-          TranscriptCard.fromList(it)
+          TranscriptLine.fromList(it)
         }
       }
       149.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
-          LiveReply.fromList(it)
+          TranscriptCard.fromList(it)
         }
       }
       150.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
-          TranscriptFrame.fromList(it)
+          LiveReply.fromList(it)
         }
       }
       151.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
-          HomeFrame.fromList(it)
+          TranscriptFrame.fromList(it)
         }
       }
       152.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
-          SettingsSwatch.fromList(it)
+          HomeFrame.fromList(it)
         }
       }
       153.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
-          SettingsAppearance.fromList(it)
+          SettingsSwatch.fromList(it)
         }
       }
       154.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
-          ProviderOption.fromList(it)
+          SettingsAppearance.fromList(it)
         }
       }
       155.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
-          ProviderKey.fromList(it)
+          ProviderOption.fromList(it)
         }
       }
       156.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
-          SettingsConnection.fromList(it)
+          ProviderKey.fromList(it)
         }
       }
       157.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
-          SettingsAutomation.fromList(it)
+          SettingsConnection.fromList(it)
         }
       }
       158.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
-          SettingsFrame.fromList(it)
+          SettingsAutomation.fromList(it)
         }
       }
       159.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
-          GuideAction.fromList(it)
+          SettingsFrame.fromList(it)
         }
       }
       160.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
-          GuidePermissions.fromList(it)
+          FeedbackPreview.fromList(it)
         }
       }
       161.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
-          GuideRelease.fromList(it)
+          GuideAction.fromList(it)
         }
       }
       162.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
-          GuideHistory.fromList(it)
+          GuidePermissions.fromList(it)
         }
       }
       163.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
-          GuideAbout.fromList(it)
+          GuideRelease.fromList(it)
         }
       }
       164.toByte() -> {
+        return (readValue(buffer) as? List<Any?>)?.let {
+          GuideHistory.fromList(it)
+        }
+      }
+      165.toByte() -> {
+        return (readValue(buffer) as? List<Any?>)?.let {
+          GuideAbout.fromList(it)
+        }
+      }
+      166.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
           GuideFrame.fromList(it)
         }
@@ -2242,108 +2321,116 @@ private open class TaskApiPigeonCodec : StandardMessageCodec() {
         stream.write(138)
         writeValue(stream, value.raw.toLong())
       }
-      is TaskFrame -> {
+      is FeedbackPart -> {
         stream.write(139)
-        writeValue(stream, value.toList())
+        writeValue(stream, value.raw.toLong())
       }
-      is TaskPalette -> {
+      is TaskFrame -> {
         stream.write(140)
         writeValue(stream, value.toList())
       }
-      is HistoryPreview -> {
+      is TaskPalette -> {
         stream.write(141)
         writeValue(stream, value.toList())
       }
-      is FilePreview -> {
+      is HistoryPreview -> {
         stream.write(142)
         writeValue(stream, value.toList())
       }
-      is ModelGroup -> {
+      is FilePreview -> {
         stream.write(143)
         writeValue(stream, value.toList())
       }
-      is ComposerModels -> {
+      is ModelGroup -> {
         stream.write(144)
         writeValue(stream, value.toList())
       }
-      is ComposerFrame -> {
+      is ComposerModels -> {
         stream.write(145)
         writeValue(stream, value.toList())
       }
-      is AlarmFrame -> {
+      is ComposerFrame -> {
         stream.write(146)
         writeValue(stream, value.toList())
       }
-      is TranscriptLine -> {
+      is AlarmFrame -> {
         stream.write(147)
         writeValue(stream, value.toList())
       }
-      is TranscriptCard -> {
+      is TranscriptLine -> {
         stream.write(148)
         writeValue(stream, value.toList())
       }
-      is LiveReply -> {
+      is TranscriptCard -> {
         stream.write(149)
         writeValue(stream, value.toList())
       }
-      is TranscriptFrame -> {
+      is LiveReply -> {
         stream.write(150)
         writeValue(stream, value.toList())
       }
-      is HomeFrame -> {
+      is TranscriptFrame -> {
         stream.write(151)
         writeValue(stream, value.toList())
       }
-      is SettingsSwatch -> {
+      is HomeFrame -> {
         stream.write(152)
         writeValue(stream, value.toList())
       }
-      is SettingsAppearance -> {
+      is SettingsSwatch -> {
         stream.write(153)
         writeValue(stream, value.toList())
       }
-      is ProviderOption -> {
+      is SettingsAppearance -> {
         stream.write(154)
         writeValue(stream, value.toList())
       }
-      is ProviderKey -> {
+      is ProviderOption -> {
         stream.write(155)
         writeValue(stream, value.toList())
       }
-      is SettingsConnection -> {
+      is ProviderKey -> {
         stream.write(156)
         writeValue(stream, value.toList())
       }
-      is SettingsAutomation -> {
+      is SettingsConnection -> {
         stream.write(157)
         writeValue(stream, value.toList())
       }
-      is SettingsFrame -> {
+      is SettingsAutomation -> {
         stream.write(158)
         writeValue(stream, value.toList())
       }
-      is GuideAction -> {
+      is SettingsFrame -> {
         stream.write(159)
         writeValue(stream, value.toList())
       }
-      is GuidePermissions -> {
+      is FeedbackPreview -> {
         stream.write(160)
         writeValue(stream, value.toList())
       }
-      is GuideRelease -> {
+      is GuideAction -> {
         stream.write(161)
         writeValue(stream, value.toList())
       }
-      is GuideHistory -> {
+      is GuidePermissions -> {
         stream.write(162)
         writeValue(stream, value.toList())
       }
-      is GuideAbout -> {
+      is GuideRelease -> {
         stream.write(163)
         writeValue(stream, value.toList())
       }
-      is GuideFrame -> {
+      is GuideHistory -> {
         stream.write(164)
+        writeValue(stream, value.toList())
+      }
+      is GuideAbout -> {
+        stream.write(165)
+        writeValue(stream, value.toList())
+      }
+      is GuideFrame -> {
+        stream.write(166)
         writeValue(stream, value.toList())
       }
       else -> super.writeValue(stream, value)

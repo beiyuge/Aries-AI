@@ -251,3 +251,40 @@ fn deepseek_keeps_the_requested_alias_and_negotiates_each_field_independently() 
         }
     }
 }
+
+#[test]
+fn only_the_reviewer_uses_a_short_single_decision_profile() {
+    let mut p = setup("api.deepseek.com", "deepseek-flash", "ultra");
+    let ordinary = plan(&p).unwrap();
+    assert_eq!(ordinary["fields"]["reasoning_effort"], "ultra");
+    assert_eq!(ordinary["preserveReasoning"], true);
+    p["review"] = json!(true);
+    let r = plan(&p).unwrap();
+    let f = &r["fields"];
+    assert_eq!(f["thinking"]["type"], "disabled");
+    assert_eq!(f["tool_choice"], "required");
+    assert_eq!(f["max_tokens"], 1024);
+    assert_eq!(r["preserveReasoning"], false);
+    assert!(f.get("reasoning_effort").is_none() && f.get("parallel_tool_calls").is_none());
+    p["rejection"] = json!({"status":400, "body":"tool_choice is not supported"});
+    let retry = plan(&p).unwrap();
+    assert!(retry["fields"].get("tool_choice").is_none());
+    assert_eq!(retry["fields"]["thinking"]["type"], "disabled");
+    p["rejection"] = Value::Null;
+    p["host"] = json!("custom.test");
+    let generic = plan(&p).unwrap();
+    for key in [
+        "temperature",
+        "top_p",
+        "frequency_penalty",
+        "thinking",
+        "reasoning_effort",
+    ] {
+        assert!(generic["fields"].get(key).is_none());
+    }
+    for key in ["stream", "web", "delegate", "shizuku"] {
+        p[key] = json!(true);
+        assert!(plan(&p).is_none());
+        p[key] = json!(false);
+    }
+}

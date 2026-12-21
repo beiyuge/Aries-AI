@@ -5,7 +5,7 @@ import '../../design_system/expressive.dart';
 import 'package:flutter/services.dart';
 import '../../core/task_api.g.dart';
 import 'composer_toolbar.dart';
-import 'model_menu.dart';
+import 'composer_menu.dart';
 import 'attachments.dart';
 import '../conversation/timeline.dart';
 import 'home_actions.dart';
@@ -37,7 +37,10 @@ class _ComposerPageState extends State<ComposerPage> {
   TaskPalette get p => widget.frame.palette;
   late final text = TextEditingController(text: model.draft);
   final focus = FocusNode();
-  bool options = false;
+  bool get options => model.choosingEffort == true && editable;
+  bool get menuOpen => options || model.modelMenu != null;
+  void dismissMenu() =>
+      act(options ? HomeCommand.reasoningMenu : HomeCommand.model);
   bool submitting = false;
   bool get keyboard => model.voice == VoicePhase.keyboard;
   bool get idle => keyboard || model.voice == VoicePhase.microphone;
@@ -54,12 +57,6 @@ class _ComposerPageState extends State<ComposerPage> {
         text: model.draft,
         selection: TextSelection.collapsed(offset: model.draft.length),
       );
-    }
-    if (!editable ||
-        model.picking ||
-        !widget.frame.visible ||
-        model.reasoning != previous.reasoning) {
-      options = false;
     }
   }
 
@@ -86,34 +83,22 @@ class _ComposerPageState extends State<ComposerPage> {
   Future<void> act(HomeCommand command, {String? value, int? token}) async {
     if (submitting || !widget.frame.visible) return;
     final send = command == HomeCommand.send;
-    final origin = widget.frame;
     final version = model.version;
-    if (command != HomeCommand.reasoning) focus.unfocus();
+    if (command != HomeCommand.reasoning &&
+        command != HomeCommand.reasoningMenu) {
+      focus.unfocus();
+    }
     HapticFeedback.selectionClick();
-    setState(() {
-      options = false;
-      submitting = true;
-    });
+    setState(() => submitting = true);
     try {
-      final ok = await widget.send(
+      await widget.send(
         command,
         token: token ?? version,
         value: send ? text.text : value,
       );
-      if (!ok &&
-          command == HomeCommand.reasoning &&
-          mounted &&
-          identical(widget.frame, origin)) {
-        setState(() => options = editable);
-      }
     } finally {
       if (mounted) setState(() => submitting = false);
     }
-  }
-
-  void toggleOptions() {
-    HapticFeedback.selectionClick();
-    setState(() => options = !options);
   }
 
   Widget input(BuildContext context) {
@@ -152,7 +137,6 @@ class _ComposerPageState extends State<ComposerPage> {
                   keyboardType: TextInputType.multiline,
                   onChanged: edited,
                   onTap: () {
-                    if (options) setState(() => options = false);
                     if (model.picking) widget.send(HomeCommand.attach);
                   },
                   decoration: InputDecoration(
@@ -266,11 +250,7 @@ class _ComposerPageState extends State<ComposerPage> {
                                 ? act
                                 : null,
                             toggle: editable && !submitting
-                                ? toggleOptions
-                                : null,
-                            choose: editable && !submitting
-                                ? (key) =>
-                                      act(HomeCommand.reasoning, value: key)
+                                ? () => act(HomeCommand.reasoningMenu)
                                 : null,
                           ),
                   ),
@@ -309,76 +289,111 @@ class _ComposerPageState extends State<ComposerPage> {
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(
-    builder: (context, box) => Column(
-      mainAxisAlignment: MainAxisAlignment.end,
-      children: [
-        Expanded(
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              ExcludeSemantics(
-                excluding: model.modelMenu != null,
-                child: model.empty
-                    ? Welcome(
-                        palette: p,
-                        suggest: keyboard && !model.generating && !submitting
-                            ? suggest
-                            : null,
-                      )
-                    : widget.frame.transcript == null
-                    ? const SizedBox.shrink()
-                    : ChatTimeline(
-                        key: ValueKey(widget.frame.activeId),
-                        host: widget.host,
-                        frame: widget.frame.transcript!,
-                        live: widget.live,
-                        conversationId: widget.frame.activeId,
-                        palette: p,
-                        save: (extension, bytes) => widget.host.saveFile(
-                          widget.frame.revision,
-                          extension,
-                          bytes,
+    builder: (context, box) {
+      final top =
+          ((widget.frame.topInset ?? 0) - MediaQuery.viewPaddingOf(context).top)
+              .clamp(0.0, box.maxHeight);
+      return Column(
+        mainAxisAlignment: MainAxisAlignment.end,
+        children: [
+          Expanded(
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                ExcludeSemantics(
+                  excluding: menuOpen,
+                  child: model.empty
+                      ? Welcome(
+                          topInset: top,
+                          palette: p,
+                          suggest: keyboard && !model.generating && !submitting
+                              ? suggest
+                              : null,
+                        )
+                      : widget.frame.transcript == null
+                      ? const SizedBox.shrink()
+                      : ChatTimeline(
+                          topInset: top,
+                          key: ValueKey(widget.frame.activeId),
+                          host: widget.host,
+                          frame: widget.frame.transcript!,
+                          live: widget.live,
+                          conversationId: widget.frame.activeId,
+                          palette: p,
+                          save: (extension, bytes) => widget.host.saveFile(
+                            widget.frame.revision,
+                            extension,
+                            bytes,
+                          ),
+                          active:
+                              widget.frame.visible &&
+                              widget.frame.alarm == null,
+                          busy:
+                              model.importing ||
+                              model.generating ||
+                              !idle ||
+                              submitting,
+                          send: widget.send,
                         ),
-                        active:
-                            widget.frame.visible && widget.frame.alarm == null,
-                        busy:
-                            model.importing ||
-                            model.generating ||
-                            !idle ||
-                            submitting,
-                        send: widget.send,
+                ),
+                if (top > 0)
+                  Align(
+                    alignment: Alignment.topCenter,
+                    child: IgnorePointer(
+                      child: SizedBox(
+                        width: double.infinity,
+                        height: top,
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: Alignment.topCenter,
+                              end: Alignment.bottomCenter,
+                              colors: [
+                                Theme.of(
+                                  context,
+                                ).colorScheme.surface.withValues(alpha: .86),
+                                Theme.of(
+                                  context,
+                                ).colorScheme.surface.withValues(alpha: 0),
+                              ],
+                            ),
+                          ),
+                        ),
                       ),
-              ),
-              ModelMenu(
-                frame: model,
-                inset: p.padding * .75,
-                choose: (group, id) =>
-                    act(HomeCommand.chooseModel, token: group, value: id),
-                manage: () => act(HomeCommand.manageModels),
-                dismiss: () => act(HomeCommand.model),
-              ),
-            ],
+                    ),
+                  ),
+                ComposerMenu(
+                  frame: model,
+                  effort: options,
+                  chooseEffort: (key) => act(HomeCommand.reasoning, value: key),
+                  top: top,
+                  inset: p.padding * .75,
+                  choose: (group, id) =>
+                      act(HomeCommand.chooseModel, token: group, value: id),
+                  manage: () => act(HomeCommand.manageModels),
+                  dismiss: dismissMenu,
+                ),
+              ],
+            ),
           ),
-        ),
-        ConstrainedBox(
-          constraints: BoxConstraints(maxHeight: box.maxHeight),
-          child: GestureDetector(
-            onTap: model.modelMenu == null
-                ? null
-                : () => act(HomeCommand.model),
-            behavior: HitTestBehavior.opaque,
-            child: IgnorePointer(
-              ignoring: model.modelMenu != null,
-              child: RepaintBoundary(
-                child: SingleChildScrollView(
-                  reverse: true,
-                  child: panel(context),
+          ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: box.maxHeight),
+            child: GestureDetector(
+              onTap: menuOpen ? dismissMenu : null,
+              behavior: HitTestBehavior.opaque,
+              child: IgnorePointer(
+                ignoring: menuOpen,
+                child: RepaintBoundary(
+                  child: SingleChildScrollView(
+                    reverse: true,
+                    child: panel(context),
+                  ),
                 ),
               ),
             ),
           ),
-        ),
-      ],
-    ),
+        ],
+      );
+    },
   );
 }

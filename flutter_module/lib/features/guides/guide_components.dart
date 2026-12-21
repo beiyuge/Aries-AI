@@ -19,10 +19,17 @@ class GuideControls {
     bool? flag,
     int? item,
     int? source,
+    FeedbackPart? part,
   }) => busy
       ? null
       : () => _send(
-          GuideAction(command: command, flag: flag, item: item, source: source),
+          GuideAction(
+            command: command,
+            flag: flag,
+            item: item,
+            source: source,
+            part: part,
+          ),
         );
 }
 
@@ -32,10 +39,12 @@ class GuideLayout extends StatelessWidget {
     super.key,
     required this.sections,
     this.footer,
+    this.title,
   });
   final GuideControls controls;
   final List<Widget> sections;
   final Widget? footer;
+  final String? title;
 
   @override
   Widget build(BuildContext context) {
@@ -58,7 +67,7 @@ class GuideLayout extends StatelessWidget {
       child: Scaffold(
         appBar: welcome
             ? null
-            : AriesPageBar(title: GuideCopy.title(page), onBack: back),
+            : AriesPageBar(title: title ?? GuideCopy.title(page), onBack: back),
         body: SafeArea(
           top: welcome,
           bottom: footer == null,

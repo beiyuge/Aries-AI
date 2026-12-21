@@ -6,4 +6,6 @@
     <string name="about_feedback_export_failed">打包日志包失败：%1$s</string>
     <string name="about_feedback_share_subject">Aries AI 任务反馈日志包</string>
     <string name="about_feedback_share_chooser">发送日志包</string>
+    <string name="about_feedback_empty_logs">未采集到当前应用进程的日志。</string>
+    <string name="about_feedback_empty_result">暂无最近一次自动化结果。</string>
 </resources>

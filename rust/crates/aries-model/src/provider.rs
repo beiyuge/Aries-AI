@@ -14,6 +14,9 @@ pub struct Profile {
     effort: ReasoningEffort,
     #[serde(default)]
     stream: bool,
+    /// A short, isolated decision with one tool and no reasoning continuation.
+    #[serde(default)]
+    review: bool,
     /// Only a tool-enabled main-agent turn can delegate device work.
     #[serde(default)]
     delegate: bool,
@@ -101,7 +104,8 @@ impl Profile {
                 ),
                 ("parallel_tool_calls", json!(true)),
             ] {
-                if !self.disabled.contains(name) {
+                if !self.disabled.contains(name) && !(self.review && name == "parallel_tool_calls")
+                {
                     fields.insert(name.into(), value);
                 }
             }
@@ -149,8 +153,13 @@ impl Profile {
         } else {
             "max_tokens"
         };
-        fields.insert(limit_key.into(), json!(self.max_tokens.unwrap_or(4096)));
-        if !openai
+        let limit = self.max_tokens.unwrap_or(4096);
+        fields.insert(
+            limit_key.into(),
+            json!(if self.review { limit.min(1024) } else { limit }),
+        );
+        if !self.review
+            && !openai
             && !self.glm()
             && self.host != "api.deepseek.com"
             && matches!(reasoning, Support::Default | Support::Unsupported)
@@ -185,6 +194,24 @@ impl Profile {
     /// A retry must strictly shrink the set of sent optional fields. Repeated
     /// and unrelated errors are terminal for this request, even in Full mode.
     pub fn plan(mut self) -> Option<Plan> {
+        if self.review {
+            if self.stream || self.delegate || self.web || self.shizuku {
+                return None;
+            }
+            // Independent of the user's planning effort. The one-shot reviewer
+            // must fit its own 30 s deadline, including provider negotiation.
+            self.effort = match self.reasoning_key() {
+                "thinking" | "enable_thinking" => ReasoningEffort::None,
+                _ if self.host == "api.openai.com"
+                    && ["gpt-5", "o1", "o3", "o4"]
+                        .iter()
+                        .any(|prefix| self.model.to_ascii_lowercase().starts_with(prefix)) =>
+                {
+                    ReasoningEffort::Low
+                }
+                _ => ReasoningEffort::Default,
+            };
+        }
         let previous = self.build();
         let Some(error) = self.rejection.take() else {
             return Some(previous);

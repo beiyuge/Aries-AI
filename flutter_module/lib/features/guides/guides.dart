@@ -61,14 +61,24 @@ class _AriesGuidesState extends AndroidSurface<AriesGuides, GuideFrame>
       (action) => submit(frame, action),
     );
     return MotionPages(
-      key: ValueKey(frame.firstRun),
+      key: ValueKey(frame.firstRun == true),
       index: frame.page.index,
+      // Keep the about page mounted while drilling into feedback. Never
+      // retain a log preview once the transition back has completed.
+      keep: {
+        if (frame.page == GuidePage.feedback ||
+            frame.page == GuidePage.feedbackDetail)
+          GuidePage.about.index,
+        if (frame.page == GuidePage.feedbackDetail) GuidePage.feedback.index,
+      },
       child: switch (frame.page) {
         GuidePage.welcome ||
         GuidePage.agreement ||
         GuidePage.terms ||
         GuidePage.permissions => OnboardingPage(controls),
-        GuidePage.about || GuidePage.feedback => AboutPage(controls),
+        GuidePage.about ||
+        GuidePage.feedback ||
+        GuidePage.feedbackDetail => AboutPage(controls),
         GuidePage.history || GuidePage.release => ReleasesPage(controls),
         GuidePage.licenses => LicensesPage(controls),
       },

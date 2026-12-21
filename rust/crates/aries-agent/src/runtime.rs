@@ -77,6 +77,7 @@ fn status(effect: &Effect) -> Status {
 enum Trigger {
     User,
     Review,
+    ReviewUnavailable,
     Retry,
     Tool,
     Executed(Dispatch),
@@ -90,8 +91,9 @@ impl Trigger {
             Event::Timeout | Event::RequestFailed { .. }
                 if matches!(agent.awaiting, super::Await::Review(_)) =>
             {
-                Self::Review
+                Self::ReviewUnavailable
             }
+            Event::Reviewed { message: None } => Self::ReviewUnavailable,
             Event::Answer { accepted: true, .. } | Event::Resume => Self::User,
             Event::RequestFailed { .. } => Self::Retry,
             Event::Blocked { .. } => Self::Blocked,
@@ -109,7 +111,18 @@ fn progress(effect: &Effect, trigger: Trigger, session: &Session) -> &'static st
     match effect {
         Effect::Review { .. } => "smart_review",
         Effect::Observe { .. } if matches!(trigger, Trigger::Review) => "smart_approved",
+        Effect::Ask { .. } if matches!(trigger, Trigger::ReviewUnavailable) => "smart_unavailable",
         Effect::Ask { .. } if matches!(trigger, Trigger::Review) => "smart_manual",
+        Effect::Ask {
+            kind: Prompt::Confirm,
+            ..
+        } if session.agent.config.level == aries_core::Level::Smart => {
+            if session.agent.config.user_request.is_none() {
+                "smart_no_origin"
+            } else {
+                "smart_required"
+            }
+        }
         Effect::Request { .. } if matches!(trigger, Trigger::Retry) => "retry",
         Effect::Request { .. } if matches!(session.phase, Phase::Select) => "route",
         Effect::Request { .. } => session.agent.planner.notice().unwrap_or(

@@ -164,6 +164,10 @@ internal class AndroidTaskHost(
         "smart_review" -> R.string.automation_smart_review
         "smart_approved" -> R.string.automation_smart_approved
         "smart_manual" -> R.string.automation_smart_manual
+        "smart_unavailable" -> R.string.automation_smart_unavailable
+        "smart_no_origin" -> R.string.automation_smart_no_origin
+        "smart_required" -> R.string.automation_smart_required
+        "smart_need_tool" -> R.string.automation_smart_need_tool
         "model" -> R.string.automation_engine_log_model
         "inspect" -> R.string.automation_engine_log_inspect
         "report" -> R.string.automation_engine_log_report

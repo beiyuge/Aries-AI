@@ -4,7 +4,13 @@ import '../../design_system/expressive.dart';
 import 'home_copy.dart';
 
 class Welcome extends StatelessWidget {
-  const Welcome({super.key, required this.palette, required this.suggest});
+  const Welcome({
+    super.key,
+    required this.palette,
+    required this.suggest,
+    this.topInset = 0,
+  });
+  final double topInset;
   final TaskPalette palette;
   final ValueChanged<String>? suggest;
 
@@ -29,7 +35,7 @@ class Welcome extends StatelessWidget {
     return ListView(
       padding: EdgeInsets.fromLTRB(
         p.padding,
-        p.padding * 1.25,
+        topInset + p.padding * 1.25,
         p.padding,
         p.gap,
       ),

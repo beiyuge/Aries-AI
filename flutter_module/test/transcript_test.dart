@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:aries_ui/core/task_api.g.dart';
 import 'package:aries_ui/features/conversation/message.dart';
+import 'package:aries_ui/features/conversation/task_card.dart';
 import 'package:aries_ui/design_system/motion.dart';
 import 'package:aries_ui/features/home/home.dart';
 import 'package:clock/clock.dart';
@@ -65,6 +66,71 @@ class _Host extends FakeHome {
 }
 
 void main() {
+  testWidgets(
+    'one assistant heading and no retry action between reasoning and the task',
+    (t) async {
+      final task = TranscriptCard(
+        index: 1,
+        rejected: false,
+        enabled: true,
+        details: true,
+        action: CardAction.confirm,
+      );
+      final host = _Host(view(messages: feed(cards: [task])))
+        ..proposal = (line(1, user: false, body: '打开相册，点开第一张照片')
+          ..thinking = '先查看相册'
+          ..thinkingMs = 900
+          ..background = false);
+      await show(t, host, height: 850);
+      expect(
+        find.descendant(
+          of: find.byType(MessageView),
+          matching: find.text('Aries'),
+        ),
+        findsOneWidget,
+      );
+      final thought = find.textContaining('思考过程');
+      expect(thought, findsOneWidget);
+      final gap =
+          t.getTopLeft(find.byType(TaskCard)).dy - t.getBottomLeft(thought).dy;
+      expect(gap, inInclusiveRange(0, 45));
+      expect(
+        find.descendant(
+          of: find.ancestor(
+            of: find.byType(TaskCard),
+            matching: find.byType(MessageView),
+          ),
+          matching: find.byTooltip('重新生成'),
+        ),
+        findsNothing,
+      );
+      await tap(t, thought);
+      expect(find.text('先查看相册'), findsOneWidget);
+      await tap(t, find.text('立即执行'));
+      expect(host.events.single, (1, HomeCommand.taskAction, 1, ''));
+    },
+  );
+
+  testWidgets(
+    'messages scroll through the glass tab region but the first row rests below it',
+    (t) async {
+      final host = _Host(view(messages: feed(length: 12))..topInset = 112);
+      await show(t, host, height: 740);
+      final list = find.byType(ListView).first;
+      expect(t.getTopLeft(list).dy, 0);
+      final controller = t.widget<ListView>(list).controller!;
+      controller.jumpTo(controller.position.maxScrollExtent);
+      await t.pumpAndSettle();
+      final first = find.text('提问 0');
+      expect(t.getTopLeft(first).dy, greaterThanOrEqualTo(112));
+      final before = t.getTopLeft(first).dy;
+      controller.jumpTo(controller.offset - (before - 55));
+      await t.pump();
+      expect(t.getTopLeft(first).dy, closeTo(55, 1));
+      expect(first.hitTestable(), findsOneWidget);
+    },
+  );
+
   testWidgets(
     'newest-first pages and drafts are independent of streaming and new frames',
     (t) async {

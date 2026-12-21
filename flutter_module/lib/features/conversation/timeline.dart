@@ -19,6 +19,7 @@ class ChatTimeline extends StatefulWidget {
     required this.conversationId,
     required this.active,
     required this.palette,
+    this.topInset = 0,
     required this.busy,
     required this.send,
     required this.save,
@@ -29,6 +30,7 @@ class ChatTimeline extends StatefulWidget {
   final int conversationId;
   final bool active, busy;
   final TaskPalette palette;
+  final double topInset;
   final HomeSend send;
   final SaveFile save;
   @override
@@ -225,9 +227,11 @@ class _ChatTimelineState extends State<ChatTimeline> {
           controller: scroll,
           reverse: true,
           keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-          padding: EdgeInsets.symmetric(
-            horizontal: widget.palette.padding,
-            vertical: widget.palette.gap,
+          padding: EdgeInsets.fromLTRB(
+            widget.palette.padding,
+            widget.palette.gap + widget.topInset,
+            widget.palette.padding,
+            widget.palette.gap,
           ),
           findChildIndexCallback: (key) {
             if (key is! ValueKey<int> || lines.isEmpty) return null;

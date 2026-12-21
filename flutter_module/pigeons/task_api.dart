@@ -99,6 +99,7 @@ enum HomeCommand {
   model,
   chooseModel,
   manageModels,
+  reasoningMenu,
   reasoning,
   microphone,
   keyboard,
@@ -187,6 +188,7 @@ class ComposerFrame {
     required this.local,
     required this.editable,
     this.modelMenu,
+    this.choosingEffort,
     this.reasoning,
   });
   bool empty;
@@ -202,6 +204,7 @@ class ComposerFrame {
   bool local;
   bool editable;
   ComposerModels? modelMenu;
+  bool? choosingEffort;
   String? reasoning;
 }
 
@@ -602,6 +605,7 @@ enum GuidePage {
   permissions,
   about,
   feedback,
+  feedbackDetail,
   licenses,
   history,
   release,
@@ -628,6 +632,7 @@ enum GuideCommand {
   developer,
   alias,
   feedback,
+  previewFeedback,
   exportFeedback,
   prerelease,
   retry,
@@ -637,12 +642,28 @@ enum GuideCommand {
   download,
 }
 
+enum FeedbackPart { logs, lastTask, environment }
+
+class FeedbackPreview {
+  FeedbackPreview({required this.part, required this.failed, this.content});
+  FeedbackPart part;
+  bool failed;
+  String? content;
+}
+
 class GuideAction {
-  GuideAction({required this.command, this.flag, this.item, this.source});
+  GuideAction({
+    required this.command,
+    this.flag,
+    this.item,
+    this.source,
+    this.part,
+  });
   GuideCommand command;
   bool? flag;
   int? item;
   int? source;
+  FeedbackPart? part;
 }
 
 class GuidePermissions {
@@ -717,6 +738,7 @@ class GuideFrame {
     this.terms,
     this.permissions,
     this.about,
+    this.feedback,
     this.history,
     this.release,
   });
@@ -727,6 +749,7 @@ class GuideFrame {
   String? terms;
   GuidePermissions? permissions;
   GuideAbout? about;
+  FeedbackPreview? feedback;
   GuideHistory? history;
   GuideRelease? release;
 }

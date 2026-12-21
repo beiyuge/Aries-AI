@@ -209,6 +209,39 @@ pub fn reviewable(text: &str) -> bool {
         .any(|marker| s.contains(marker))
 }
 
+/// A prohibition is a constraint, not a request to perform that operation.
+/// Recognize only whole, unambiguous clauses. The reviewer still receives the
+/// unmodified request and device labels are always checked with reviewable().
+pub fn reviewable_goal(text: &str) -> bool {
+    reportable(text)
+        && text
+            .split(['。', '，', ',', '；', ';', '\n', '.', '！', '!'])
+            .all(|clause| {
+                let clause = clause.trim();
+                reviewable(clause)
+                    || ["不要", "不得", "禁止", "不进行", "无需", "不"]
+                        .iter()
+                        .filter_map(|prefix| clause.strip_prefix(prefix))
+                        .any(|rest| {
+                            rest.split(['、', '或']).all(|op| {
+                                matches!(
+                                    op.trim(),
+                                    "分享"
+                                        | "删除"
+                                        | "发送"
+                                        | "转发"
+                                        | "发布"
+                                        | "付款"
+                                        | "支付"
+                                        | "下单"
+                                        | "购买"
+                                        | "提交"
+                                )
+                            })
+                        })
+            })
+}
+
 /// The legacy preference can only opt ordinary, read-only goals into a home countdown.
 /// It never supplies the answer to an in-run prompt.
 pub fn can_use_countdown(goal: &str) -> bool {

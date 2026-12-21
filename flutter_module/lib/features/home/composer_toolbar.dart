@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../core/task_api.g.dart';
 import '../../design_system/motion.dart';
-import '../automation/effort_options.dart';
 import '../automation/automation_copy.dart';
 import 'home_copy.dart';
 
@@ -13,14 +12,12 @@ class ComposerToolbar extends StatelessWidget {
     required this.options,
     required this.act,
     required this.toggle,
-    required this.choose,
   });
   final ComposerFrame model;
   final double gap;
   final bool options;
   final void Function(HomeCommand command, {String? value})? act;
   final VoidCallback? toggle;
-  final ValueChanged<String>? choose;
 
   @override
   Widget build(BuildContext context) {
@@ -69,10 +66,22 @@ class ComposerToolbar extends StatelessWidget {
           minimumSize: const Size(48, 40),
           padding: EdgeInsets.symmetric(horizontal: gap * .8),
         ),
-        child: Text(
-          '${HomeCopy.effort} · $effort',
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Flexible(
+              child: Text(
+                '${HomeCopy.effort} · $effort',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            AnimatedRotation(
+              turns: options ? .5 : 0,
+              duration: AriesMotion.time(context, AriesMotion.effects),
+              child: const Icon(Icons.expand_less_rounded, size: 18),
+            ),
+          ],
         ),
       ),
     );
@@ -81,47 +90,23 @@ class ComposerToolbar extends StatelessWidget {
       onPressed: active ? () => act!(HomeCommand.newChat) : null,
       icon: const Icon(Icons.add_comment_outlined, size: 20),
     );
-    return MotionSwap(
-      child: options
-          ? Row(
-              key: const ValueKey('effort-selector'),
-              children: [
-                IconButton.filledTonal(
-                  tooltip: '收起思考选项',
-                  icon: const Icon(Icons.chevron_left_rounded),
-                  onPressed: toggle,
-                ),
-                Expanded(
-                  child: EffortOptions(
-                    value: model.reasoning,
-                    choose: choose,
-                    inline: true,
-                  ),
-                ),
-              ],
-            )
-          : LayoutBuilder(
-              key: const ValueKey('composer-toolbar'),
-              builder: (context, bounds) {
-                final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
-                if (bounds.maxWidth >= 188 * scale + (model.empty ? 0 : 48)) {
-                  return Row(
-                    children: [
-                      chooseModel,
-                      chooseEffort,
-                      if (!model.empty) newChat,
-                    ],
-                  );
-                }
-                return Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Row(children: [chooseModel, if (!model.empty) newChat]),
-                    chooseEffort,
-                  ],
-                );
-              },
-            ),
+    return LayoutBuilder(
+      key: const ValueKey('composer-toolbar'),
+      builder: (context, bounds) {
+        final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
+        if (bounds.maxWidth >= 210 * scale + (model.empty ? 0 : 48)) {
+          return Row(
+            children: [chooseModel, chooseEffort, if (!model.empty) newChat],
+          );
+        }
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(children: [chooseModel, if (!model.empty) newChat]),
+            chooseEffort,
+          ],
+        );
+      },
     );
   }
 }

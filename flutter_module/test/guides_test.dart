@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:aries_ui/core/task_api.g.dart';
+import 'package:aries_ui/design_system/aries_theme.dart';
 import 'package:aries_ui/features/guides/guide_copy.dart';
 import 'package:aries_ui/features/guides/guides.dart';
 import 'package:flutter/material.dart';
@@ -88,6 +89,132 @@ Future<void> _tap(WidgetTester tester, String label) async {
 }
 
 void main() {
+  testWidgets(
+    'each feedback row previews one plain text part and never invokes sharing',
+    (tester) async {
+      final host = _Host(_step(1, GuidePage.feedback, firstRun: false));
+      await host.open(tester);
+      var revision = 1;
+      for (final (name, part) in [
+        (GuideCopy.logs, FeedbackPart.logs),
+        (GuideCopy.lastTask, FeedbackPart.lastTask),
+        (GuideCopy.device, FeedbackPart.environment),
+      ]) {
+        await _tap(tester, name);
+        final command = host.commands.last.$2;
+        expect(command.command, GuideCommand.previewFeedback);
+        expect(command.flag, isNull);
+        expect(command.part, part);
+        final text = '${part.name} [open](https://example.test/) 令牌已隐藏';
+        final detail = _step(
+          ++revision,
+          GuidePage.feedbackDetail,
+          firstRun: false,
+        )..feedback = FeedbackPreview(part: part, failed: false, content: text);
+        await host.show(tester, detail);
+        expect(find.text(name), findsOneWidget);
+        expect(find.text(text), findsOneWidget);
+        expect(find.text(GuideCopy.export), findsNothing);
+        await tester.tap(find.byIcon(Icons.arrow_back_rounded));
+        await tester.pumpAndSettle();
+        expect(host.commands.last.$2.command, GuideCommand.back);
+        await host.show(
+          tester,
+          _step(++revision, GuidePage.feedback, firstRun: false),
+        );
+        expect(find.text(text, skipOffstage: false), findsNothing);
+      }
+      expect(
+        host.commands.any((e) => e.$2.command == GuideCommand.exportFeedback),
+        isFalse,
+      );
+    },
+  );
+
+  testWidgets('feedback errors allow a retry and an explicit back only', (
+    tester,
+  ) async {
+    final host = _Host(
+      _step(1, GuidePage.feedbackDetail, firstRun: false)
+        ..feedback = FeedbackPreview(part: FeedbackPart.logs, failed: true),
+    );
+    await host.open(tester);
+    expect(find.text(GuideCopy.previewFailed), findsOneWidget);
+    await _tap(tester, GuideCopy.retry);
+    expect(host.commands.single.$2.command, GuideCommand.retry);
+    await host.show(
+      tester,
+      _step(2, GuidePage.feedbackDetail, firstRun: false)
+        ..feedback = FeedbackPreview(
+          part: FeedbackPart.logs,
+          failed: false,
+          content: '一行日志\n' * 1200 + '末尾',
+        ),
+    );
+    final list = find.byType(Scrollable).first;
+    await tester.scrollUntilVisible(
+      find.textContaining('末尾'),
+      4000,
+      scrollable: list,
+      maxScrolls: 18,
+    );
+    expect(find.textContaining('末尾'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'check updates retains its state and color across opening feedback and returning',
+    (tester) async {
+      GuideFrame about(int revision) => GuideFrame(
+        revision: revision,
+        page: GuidePage.about,
+        palette: samplePalette(),
+        about: GuideAbout(
+          version: '1',
+          promptVersion: '8',
+          checking: false,
+          current: false,
+        ),
+      );
+      final host = _Host(about(1));
+      await tester.pumpWidget(AriesGuides(host: host));
+      await tester.pump();
+      final button = find.byKey(const ValueKey('check-updates'));
+      void expectFinalStyle() {
+        final theme = ariesTheme(host.frame.palette);
+        final material = tester.widget<Material>(
+          find.descendant(of: button, matching: find.byType(Material)).first,
+        );
+        expect(material.color, theme.colorScheme.primary);
+        expect(
+          material.shape,
+          theme.filledButtonTheme.style!.shape!.resolve({}),
+        );
+      }
+
+      expectFinalStyle();
+      await tester.pump(const Duration(milliseconds: 85));
+      expectFinalStyle();
+      await tester.pumpAndSettle();
+      final State state = tester.state(button);
+      final pending = Completer<bool>();
+      host.response = pending.future;
+      await tester.tap(find.text(GuideCopy.feedback));
+      await tester.pump();
+      expect(tester.widget<FilledButton>(button).enabled, isTrue);
+      pending.complete(true);
+      await tester.pumpAndSettle();
+      await host.show(tester, _step(2, GuidePage.feedback, firstRun: false));
+      expect(state.mounted, isTrue);
+      await host.show(tester, about(3));
+      expect(tester.state(button), same(state));
+      expectFinalStyle();
+      await _tap(tester, GuideCopy.check);
+      expect(host.commands.last.$1, 3);
+      expect(host.commands.last.$2.command, GuideCommand.checkUpdates);
+    },
+  );
+
   testWidgets(
     'welcome cannot grant consent, and leaving the agreement clears the check',
     (tester) async {

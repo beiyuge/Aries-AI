@@ -752,7 +752,7 @@ fn review_timeout_yields_one_human_prompt_without_dispatch_or_planner_retry() {
         let (turns, end) = script(task, events);
         assert_eq!(turns[5]["progress"], "smart_review");
         assert_eq!(turns[5]["timeoutMs"], idle.min(30_000));
-        assert_eq!(turns[6]["progress"], "smart_manual");
+        assert_eq!(turns[6]["progress"], "smart_unavailable");
         assert_eq!(turns[6]["status"], "WAITING_CONFIRM");
         assert_eq!(turns[6]["timeoutMs"], 300_000);
         assert_eq!(end.steps, 0);
@@ -777,7 +777,7 @@ fn expired_budget_before_a_clock_review_still_bounds_the_user_prompt() {
     }}))
     .unwrap();
     let (turns, end) = script(task, vec![ready(), list, Event::Cancel]);
-    assert_eq!(turns[2]["progress"], "smart_manual");
+    assert_eq!(turns[2]["progress"], "smart_unavailable");
     assert_eq!(turns[2]["timeoutMs"], 300_000);
     assert_eq!(turns[2]["status"], "WAITING_CONFIRM");
     assert_eq!(end.steps, 0);

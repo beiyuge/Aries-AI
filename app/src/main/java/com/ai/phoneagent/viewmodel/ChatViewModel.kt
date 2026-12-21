@@ -126,13 +126,25 @@ internal class ChatViewModel(
     }
     private val parents = mutableMapOf<Long, ParentTurn>()
 
+    // An explicit retry of the latest live card starts a fresh run. Keep only
+    // the original request, never a verdict, continuation or persisted grant.
+    private data class LiveRetry(val runId: String, val origin: ReviewOrigin)
+    private var liveRetry: LiveRetry? = null
+
     // Never infer the user's intent from a proposed instruction, a restored
     // message, a previous conversation or a model's tool arguments.
     internal fun reviewOrigin(rowId: Long, message: StoredMessageRecord): ReviewOrigin? {
-        val parent = parents[rowId] ?: return null
+        val current = book?.takeIf { it.activeId == rowId } ?: return null
+        val parent = parents[rowId]
+        if (parent == null) {
+            val retry = liveRetry ?: return null
+            if (generating || message.card?.outcome == null || message.runId != retry.runId ||
+                profile.value != retry.origin.profile ||
+                current.active.messages.lastOrNull { it.isUser || it.card != null } !== message) return null
+            return retry.origin
+        }
         if (parent.card !== message || parent.runId != null || parent.complete ||
-            book?.activeId != rowId || book?.active?.messages?.lastOrNull() !== message ||
-            profile.value != parent.profile) return null
+            current.active.messages.lastOrNull() !== message || profile.value != parent.profile) return null
         return parent.origin
     }
 
@@ -172,6 +184,7 @@ internal class ChatViewModel(
         val old = book
         if (old == next) return
         if (old != null && old.activeId != next.activeId) {
+            liveRetry = null
             disarm()
             if (next.rows.any { it.id == old.activeId }) drafts[old.activeId] = Draft(draft, attachments)
             val saved = drafts.remove(next.activeId)
@@ -243,6 +256,7 @@ internal class ChatViewModel(
             return false
         }
         if (!owner.begin(row.id)) return false
+        liveRetry = null
         disarm()
         val version = draftVersion
         generating = true
@@ -291,7 +305,9 @@ internal class ChatViewModel(
                 else {
                     val card = finish(row.id, reply, SystemClock.elapsedRealtime() - now)
                     if (card != null && reply.handoff != null) {
-                        val origin = if (!retry && reply.autoEligible && updated.isUser && updated.content.isNotBlank() &&
+                        // Eligibility to start automatically is checked separately in offerAutoStart.
+                        // A manually started tool still needs the original user text for each review.
+                        val origin = if ((!retry || edited != null) && updated.isUser && updated.content.isNotBlank() &&
                             updated.attachments.isEmpty()) ReviewOrigin(updated.content, config) else null
                         val parent = ParentTurn(row.id, card, config, plan, retry, images, effort, reply, origin, settings)
                         parents[row.id] = parent
@@ -442,6 +458,8 @@ internal class ChatViewModel(
         val card = expected.card ?: return false
         if (runId.isBlank() || generating || rowId != current.activeId || current.active.messages.getOrNull(index) !== expected ||
             card.rejected || (expected.runId != null && card.outcome == null)) return false
+        val source = if (runtime.options.value?.level == AutomationLevel.SMART.name)
+            reviewOrigin(rowId, expected) else null
         val pending = parents[rowId]
         if (pending != null) {
             if (pending.card !== expected || pending.runId != null || pending.next.instruction != card.instruction ||
@@ -452,6 +470,7 @@ internal class ChatViewModel(
             }
             pending.runId = runId
         }
+        liveRetry = source?.let { LiveRetry(runId, it) }
         disarm()
         change(current.update(rowId) {
             it.replace(index, expected.copy(runId = runId, card = card.copy(outcome = null, logs = emptyList())))

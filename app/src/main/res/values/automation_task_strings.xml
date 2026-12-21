@@ -86,6 +86,10 @@
     <string name="automation_virtual_welcome">Aries 隔离屏幕</string>
     <string name="automation_smart_review">智能审批正在核对你的要求</string>
     <string name="automation_smart_approved">本次操作已通过智能审批，正在复核目标</string>
-    <string name="automation_smart_manual">未自动批准，等待你确认</string>
+    <string name="automation_smart_manual">审批助手未批准本次操作，等待你确认</string>
+    <string name="automation_smart_unavailable">智能审批超时或未收到有效回复，等待你确认</string>
+    <string name="automation_smart_no_origin">没有本轮用户原话，无法智能审批</string>
+    <string name="automation_smart_required">本次请求不满足智能审批条件，等待你确认</string>
+    <string name="automation_smart_need_tool">请模型提交具体操作，再由系统审批</string>
     <string name="automation_smart_started">任务已通过智能审批</string>
 </resources>

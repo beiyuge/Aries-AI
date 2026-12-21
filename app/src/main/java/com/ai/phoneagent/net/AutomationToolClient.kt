@@ -26,12 +26,13 @@ internal class AutomationToolClient(
     baseUrl: String,
     model: String,
     effort: ReasoningEffort,
+    private val review: Boolean = false,
     private val onTransfer: (Boolean?, Long) -> Unit = { _, _ -> },
 ) {
     private val endpoint = runCatching {
         (AutoGlmClient.normalizeBaseUrl(baseUrl) + "chat/completions").toHttpUrl()
     }.getOrNull()
-    private val provider = CompletionProfile(endpoint?.host.orEmpty(), model, effort, stream = false)
+    private val provider = CompletionProfile(endpoint?.host.orEmpty(), model, effort, stream = false, review = review)
     private val plan get() = provider.plan
     val usingTextFallback get() = plan.text
     val reasoningUnsupported get() = plan.reasoning == "unsupported"
@@ -41,7 +42,7 @@ internal class AutomationToolClient(
     // Never put this provider-only value in a device event, the task log or a saved chat.
     private val continuations = mutableMapOf<List<String>, String>()
 
-    suspend fun request(request: AutomationRequest, review: Boolean = false): JsonObject {
+    suspend fun request(request: AutomationRequest): JsonObject {
         val url = endpoint ?: throw IOException("Invalid model endpoint")
         while (true) {
             currentCoroutineContext().ensureActive()
@@ -55,7 +56,7 @@ internal class AutomationToolClient(
             } catch (_: IllegalArgumentException) {
                 throw IOException("Invalid model request")
             }
-            if (response.code in 200..299) return readMessage(response.body, review)
+            if (response.code in 200..299) return readMessage(response.body)
             if (!provider.rejected(response.code, response.body)) {
                 throw AutomationRequestFailure(false, message = "HTTP ${response.code}")
             }
@@ -90,7 +91,7 @@ internal class AutomationToolClient(
     @Serializable
     private class Reply(val message: JsonObject, val continuation: String?)
 
-    internal fun readMessage(body: String, review: Boolean = false): JsonObject {
+    internal fun readMessage(body: String): JsonObject {
         val data = NativeAgent.readCompletion(body, plan.text, plan.preserveReasoning, review)
             ?: throw IOException("Invalid model completion")
         val reply = Json.decodeFromString<Reply>(data)

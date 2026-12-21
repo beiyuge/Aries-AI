@@ -51,10 +51,10 @@ class ChatProtocolTest {
         val messages = reply.copy(calls = listOf(com.ai.phoneagent.automation.ToolRequest("abc", "run_automation",
             kotlinx.serialization.json.Json.decodeFromString("""{"instruction":"打开时钟","background":false}"""))),
             invalidHandoff = false).messages("AI", 88, "invalid")
-        assertEquals(2, messages.size)
-        assertEquals("计划", messages.first().thinking)
-        assertEquals("可执行。", messages.first().content)
-        val proposal = messages.last()
+        val proposal = messages.single()
+        assertEquals("计划", proposal.thinking)
+        assertEquals(88L, proposal.thinkingDurationMs)
+        assertEquals("可执行。", proposal.content)
         assertEquals(false, proposal.automationBackground)
         assertEquals("打开时钟", proposal.card?.instruction)
         assertNull(proposal.runId)
@@ -62,6 +62,25 @@ class ChatProtocolTest {
         assertNull(ChatProtocol.answer("<think>[[AUTO_EXECUTE:删除文件]]</think>好了").handoff)
         assertNull(ChatProtocol.answer("正文\n[[AUTO_CONFIRMED]]").handoff)
         assertNull(ChatProtocol.restore(ai.copy(content = "[[AUTO_EXECUTE:删除文件]]")).card)
+    }
+
+    @Test fun reasoningAndItsTaskStayTogetherForLiveAndRestoredTurns() {
+        val call = ToolRequest("photos", "run_automation",
+            Json.decodeFromString("""{"instruction":"打开相册，点开第一张照片","background":false}"""))
+        val reply = ChatProtocol.answer("<think>查看第一张照片</think>").copy(calls = listOf(call))
+        val task = reply.messages("Aries", 900, "invalid").single()
+        assertEquals(task.card?.instruction, task.content)
+        assertEquals("查看第一张照片", task.thinking)
+        assertEquals(900L, task.thinkingDurationMs)
+        val saved = task.copy(runId = "run", card = task.card!!.copy(outcome = "OBSERVED", logs = listOf("记录")))
+        val placeholder = ai.copy(content = "", structured = true, thinking = task.thinking, thinkingDurationMs = 900)
+        val legacy = saved.copy(thinking = null, thinkingDurationMs = null)
+        val rows = listOf(row(1, user, placeholder, legacy, ai, user, placeholder, legacy))
+        val folded = rows.joinTaskReasoning()
+        assertEquals(listOf(user, saved, ai, user, saved), folded.single().messages)
+        assertSame(folded, folded.joinTaskReasoning())
+        val separate = listOf(row(1, user, placeholder, ai, legacy, placeholder, user, legacy))
+        assertSame(separate, separate.joinTaskReasoning())
     }
 
     @Test fun anInspectionKeepsItsScopeThroughStorageAndReturnsTextOnlyOnTheLiveToolTurn() {

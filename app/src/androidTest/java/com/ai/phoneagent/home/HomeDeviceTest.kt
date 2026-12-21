@@ -112,9 +112,18 @@ class HomeDeviceTest {
                     assertEquals(initial.activeId, first.activeId)
                     assertNull(first.history)
                     assertFalse(send(first, HomeCommand.DELETE, token = id))
-                    assertFalse(send(first, HomeCommand.REASONING, "invalid"))
-                    assertTrue(send(first, HomeCommand.REASONING, "high"))
-                    val changed = painted { it.composer?.reasoning == "high" }
+                    assertTrue(send(first, HomeCommand.REASONING_MENU))
+                    val efforts = painted { it.composer?.choosingEffort == true }
+                    assertNull(efforts.composer!!.modelMenu)
+                    capture("home-effort-menu")
+                    assertFalse(send(efforts, HomeCommand.MODEL))
+                    assertFalse(send(efforts, HomeCommand.REASONING, "invalid"))
+                    assertTrue(send(efforts, HomeCommand.REASONING, "high"))
+                    val changed = painted { it.composer?.let { frame ->
+                        frame.reasoning == "high" && frame.choosingEffort != true
+                    } == true }
+                    assertFalse(changed.composer!!.choosingEffort == true)
+                    assertFalse(send(efforts, HomeCommand.REASONING, "low"))
                     assertFalse(send(first, HomeCommand.REASONING, "low"))
                     assertEquals("high", runtime.options.value?.reasoningEffort)
                     assertFalse(send(changed, HomeCommand.CAMERA))

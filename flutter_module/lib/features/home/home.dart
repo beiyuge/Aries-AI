@@ -195,7 +195,9 @@ class _Viewport extends StatelessWidget {
         frame.topInset == null &&
         frame.composer == null &&
         frame.history == null;
-    final top = frame.alarm != null ? safe.top : frame.topInset ?? 0;
+    // Only the transcript and welcome list paint behind the glass tabs.
+    // Their leading padding scrolls away. Keep system icons unobstructed.
+    final top = tab == 1 ? safe.top : frame.topInset ?? 0;
     final bottom = tab == 0
         ? safe.bottom
         : math.max(media.viewInsets.bottom, safe.bottom);
@@ -206,7 +208,7 @@ class _Viewport extends StatelessWidget {
       child: MediaQuery(
         data: media.copyWith(
           padding: EdgeInsets.zero,
-          viewPadding: EdgeInsets.zero,
+          viewPadding: EdgeInsets.only(top: tab == 1 ? top : 0),
           viewInsets: tab == 0 ? media.viewInsets : EdgeInsets.zero,
         ),
         child: child,

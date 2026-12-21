@@ -102,6 +102,7 @@ internal fun buildScreenSnapshot(
         alarmPicker = picker)
 }
 
+private val imageClasses = setOf("ImageView", "PhotoView", "ThumbnailView")
 private val pagerClasses = setOf("ViewPager", "ViewPager2", "HorizontalScrollView")
 
 private val clockWithSeconds = Regex("""(?:[01]?\d|2[0-3])[:：][0-5]\d[:：][0-5]\d""")
@@ -295,6 +296,7 @@ private class TreeWalker(
         node.isPassword || node.isEditable -> "输入框"
         node.isCheckable || node.isSelected -> "标签"
         node.isScrollable -> "列表"
+        node.isClickable && node.className?.toString()?.substringAfterLast('.') in imageClasses -> "图片"
         node.isClickable -> "按钮"
         node.text != null || node.contentDescription != null -> "文本"
         else -> ""

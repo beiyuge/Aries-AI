@@ -23,6 +23,7 @@ pub(super) struct Planner {
     failures: u8,
     calls_without_progress: u8,
     refreshed: bool,
+    asked_for_call: bool,
 }
 
 impl Planner {
@@ -47,6 +48,7 @@ impl Planner {
             "stale" => "stale",
             "unsupported" => "tool_unsupported",
             "retry_tools" => "retry_tools",
+            "approval_by_tool" => "smart_need_tool",
             "invalid_arguments" | "invalid_swipe" | "invalid_point" | "invalid_list_target" => {
                 "tool_error"
             }
@@ -70,6 +72,7 @@ impl Planner {
         self.calls_without_progress = 0;
         self.read.progress();
         self.refreshed = false;
+        self.asked_for_call = false;
     }
     pub fn invalidate(&mut self) {
         self.read.invalidate();
@@ -257,6 +260,15 @@ impl Agent {
             self.flow = Workflow::RefreshTools;
             return self.observe(false);
         }
+        if matches!(a.name.as_str(), "interact" | "take_over")
+            && !bounded
+            && !self.planner.asked_for_call
+            && self.asks_for_tool_permission(a.message())
+        {
+            self.planner.asked_for_call = true;
+            return self.reject("approval_by_tool",
+                "本轮没有执行或授权操作。请直接调用对应的设备工具，由系统核对实际目标并审批。仅在缺少用户信息或必须人工操作时请求用户协助。");
+        }
         if a.name != "wait" {
             self.planner.read.end_streak();
         }
@@ -351,7 +363,7 @@ impl Agent {
         let o = &self.observation;
         // The package, dimensions and element count are already in this
         // turn's surface. Still bind the whole batch to a fresh observation.
-        if self.config.level == Level::Full || self.smart_request().is_some() {
+        if self.config.level == Level::Full || self.smart_read_context().is_some() {
             self.access.approved = Some(Operation::Query(reads));
             return self.observe(o.has_image);
         }

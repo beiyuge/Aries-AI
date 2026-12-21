@@ -282,11 +282,14 @@ class AutomationRuntime(
         }
     }
 
-    internal fun reviewer(key: String, url: String, model: String, onDevice: Boolean, effort: ReasoningEffort) =
-        ApprovalAgent { request ->
-            // No reuse of the planner's adaptive profile or reasoning cache.
-            if (onDevice) localRequest(request) else AutomationToolClient(key, url, model, effort).request(request, review = true)
-        }
+    internal fun reviewer(key: String, url: String, model: String, onDevice: Boolean): ApprovalAgent {
+        // Share only negotiated provider capabilities within this run. The
+        // reviewer never receives the planner's history, effort or reasoning.
+        val client = if (onDevice) null else AutomationToolClient(
+            key, url, model, ReasoningEffort.DEFAULT, review = true,
+        )
+        return ApprovalAgent { request -> client?.request(request) ?: localRequest(request) }
+    }
 
     private suspend fun execute(spec: RunSpec, initial: TaskSnapshot, queue: Channel<ControlEvent>): TaskSnapshot {
         val service = withTimeoutOrNull(6500L) {
@@ -306,7 +309,7 @@ class AutomationRuntime(
             client?.request(request) ?: localRequest(request)
         }
         val reviewer = if (spec.reviewEnabled)
-            reviewer(spec.apiKey, spec.baseUrl, spec.model, spec.local, spec.reasoningEffort) else null
+            reviewer(spec.apiKey, spec.baseUrl, spec.model, spec.local) else null
         fun modelNotices() = buildList {
             if (client?.reasoningUnsupported == true) add(R.string.automation_reasoning_unsupported)
             if (client?.reasoningToggleOnly == true) add(R.string.automation_reasoning_toggle_only)

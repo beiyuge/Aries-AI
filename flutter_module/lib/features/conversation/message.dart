@@ -154,6 +154,16 @@ class MessageView extends StatelessWidget {
               ),
           ] else ...[
             _Author(line.author),
+            if (task != null &&
+                line.instruction != null &&
+                body.trim().isNotEmpty &&
+                !body.startsWith('待转交自动化命令：'))
+              RichMessage(
+                source: body,
+                options: options,
+                save: save,
+                open: (url) => send(HomeCommand.openLink, value: url),
+              ),
             if (line.thinking?.trim().isNotEmpty == true)
               _Thinking(
                 text: line.thinking!,
@@ -162,7 +172,17 @@ class MessageView extends StatelessWidget {
                 elapsed: line.thinkingMs,
               ),
             if (task != null)
-              TaskCard(line: line, card: task, send: send, pending: pending)
+              Padding(
+                padding: EdgeInsets.only(
+                  top: line.thinking?.trim().isNotEmpty == true ? 8 : 0,
+                ),
+                child: TaskCard(
+                  line: line,
+                  card: task,
+                  send: send,
+                  pending: pending,
+                ),
+              )
             else if (body.isNotEmpty)
               RichMessage(
                 source: body,

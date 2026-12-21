@@ -126,7 +126,7 @@ class AutomationViewModel(
                 val profile = origin.profile
                 val key = appPrefsRepository.providers.credential(profile) ?: return@withContext false
                 val reviewer = runtime.reviewer(key, profile.remoteEndpoint(), profile.resolvedModel(automation = true),
-                    profile.local, ReasoningEffort.from(settings.reasoningEffort))
+                    profile.local)
                 reviewer.approvesStart(origin.user, instruction, background, inspectApp) &&
                     appPrefsRepository.chatProfileFlow.first() == profile
             }

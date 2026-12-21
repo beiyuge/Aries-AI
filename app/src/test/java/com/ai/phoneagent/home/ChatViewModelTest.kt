@@ -378,6 +378,32 @@ class ChatViewModelTest {
     @Test fun reviewSourceOnlyBelongsToTheLiveOriginalTurn() =
         delegation(originalRequest = "请看我的时钟，别创建闹钟") { _, _ -> }
 
+    @Test fun explicitRetryOfLatestLiveSmartCardRechecksEachToolWithoutReplayingTheParent() {
+        settings.value = AutomationSettings(level = "SMART", autoStart = false)
+        val original = "请看我的时钟，别创建闹钟"
+        delegation(originalRequest = original) { requests, _ ->
+            task.value = TaskSnapshot("run-12", "打开时钟", 10, TaskStatus.FAILED)
+            idle()
+            val row = vm.book!!.active
+            val index = row.messages.indexOfLast { it.runId == "run-12" }
+            val receipt = row.messages[index]
+            assertEquals(original, vm.reviewOrigin(1, receipt)?.user)
+            assertNull(vm.reviewOrigin(1, receipt.copy()))
+            assertNull(vm.autoStartCandidate)
+            assertTrue(vm.bindRun(1, index, receipt, "retry-1"))
+            assertNull(vm.reviewOrigin(1, receipt))
+            task.value = TaskSnapshot("retry-1", "打开时钟", 11, TaskStatus.OBSERVED)
+            idle()
+            val updated = vm.book!!.active.messages[index]
+            assertEquals(original, vm.reviewOrigin(1, updated)?.user)
+            assertEquals(2, requests.size)
+            assertNull(vm.autoStartCandidate)
+            vm.select(2)
+            vm.select(1)
+            assertNull(vm.reviewOrigin(1, updated))
+        }
+    }
+
     @Test fun terminalReceiptReturnsOnceToOriginalParentWithoutLogsOrNestedTools() = delegation { requests, _ ->
         vm.select(2)
         val result = TaskSnapshot("run-12", "打开时钟", 10, TaskStatus.SUBMITTED, steps = 2,

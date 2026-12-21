@@ -505,3 +505,199 @@ fn smart_metadata_already_in_the_prompt_does_not_duplicate_consent() {
         ));
     }
 }
+
+fn gallery() -> (Config, Observation) {
+    let mut o = reader();
+    o.package = "com.miui.gallery".into();
+    for (id, x, label) in [
+        ("4", 0, "Screenshot_20261221_144500.jpg"),
+        ("5", 360, ""),
+        ("6", 720, "私人照片"),
+    ] {
+        o.controls.insert(
+            id.into(),
+            aries_core::Control {
+                role: "图片".into(),
+                clickable: true,
+                bounds: Some([x, 270, x + 353, 624]),
+                ..Default::default()
+            },
+        );
+        o.targets.insert(id.into(), label.into());
+    }
+    (
+        Config {
+            goal: "打开相册，查看第一张照片，不要分享或删除。".into(),
+            user_request: Some("打开相册，点开第一张照片".into()),
+            ..smart()
+        },
+        o,
+    )
+}
+
+#[test]
+fn gallery_review_binds_actual_visible_order_without_sending_filenames() {
+    let (c, o) = gallery();
+    let proposal: Proposal = serde_json::from_value(json!({
+        "userRequest":c.user_request, "instruction":c.goal, "background":false
+    }))
+    .unwrap();
+    assert!(
+        proposal.review().unwrap().messages[1]
+            .content
+            .contains("不要分享或删除")
+    );
+    for (id, index) in [(4, 1), (5, 2)] {
+        let mut a = bound(c.clone(), o.clone());
+        let r = review(a.advance(tap(id)));
+        let body = &r.messages[1].content;
+        let input: Value = serde_json::from_str(body).unwrap();
+        assert_eq!(
+            input["proposal"]["target"],
+            json!({"control":"image_thumbnail",
+            "visible_index":index, "visible_count":3})
+        );
+        assert!(
+            !body.contains("20261221") && !body.contains("私人照片") && !body.contains("bounds")
+        );
+        if index == 1 {
+            reobserve(a.advance(accept(&r.id)));
+            dispatched(a.advance(observed(o.clone())), "tap");
+        } else {
+            prompt(
+                a.advance(Event::Reviewed {
+                    message: Some(reply(&r.id, "ask")),
+                }),
+                Prompt::Confirm,
+            );
+        }
+    }
+    let mut a = requested(c.clone(), o.clone());
+    capture(&mut a, o.clone());
+    review(a.advance(call("tap", json!({"element":[120,170]}))));
+    for problem in [
+        "ambiguous",
+        "not_gallery",
+        "no_window",
+        "toolbar",
+        "share",
+        "token",
+        "checked",
+    ] {
+        let mut bad = o.clone();
+        match problem {
+            "ambiguous" => {
+                bad.controls.insert("5".into(), o.controls["4"].clone());
+            }
+            "not_gallery" => bad.package = "unknown".into(),
+            "no_window" => bad.window_key.clear(),
+            "toolbar" => bad.controls.get_mut("4").unwrap().bounds = Some([0, 0, 82, 82]),
+            "share" => {
+                bad.targets.insert("4".into(), "分享照片".into());
+            }
+            "token" => {
+                bad.targets.insert("4".into(), "token=ABC".into());
+            }
+            _ => bad.controls.get_mut("4").unwrap().checked = Some(true),
+        }
+        prompt(bound(c.clone(), bad).advance(tap(4)), Prompt::Confirm);
+    }
+    let mut a = bound(c, o.clone());
+    let r = review(a.advance(tap(4)));
+    reobserve(a.advance(accept(&r.id)));
+    let mut changed = o;
+    changed.targets.insert("4".into(), "另一张照片".into());
+    assert!(!matches!(
+        a.advance(observed(changed)),
+        Effect::Dispatch { .. }
+    ));
+}
+
+#[test]
+fn preemptive_permission_questions_are_redirected_once_without_approving_prose() {
+    for (name, kind) in [("interact", Prompt::Input), ("take_over", Prompt::TakeOver)] {
+        let question = || call(name, json!({"message":"是否允许我长按这张图片？"}));
+        let mut a = bound(search(), chrome());
+        rejected(a.advance(question()), "approval_by_tool");
+        assert_eq!(a.steps, 0);
+        let r = review(a.advance(call("long_press", json!({"id":4}))));
+        reobserve(a.advance(accept(&r.id)));
+        dispatched(a.advance(observed(chrome())), "longpress");
+        let mut a = bound(search(), chrome());
+        rejected(a.advance(question()), "approval_by_tool");
+        prompt(a.advance(question()), kind);
+    }
+    for text in [
+        "请选择打开哪张照片",
+        "能否提供要输入的内容？",
+        "是否允许我点击删除？",
+        "是否可以输入验证码？",
+    ] {
+        prompt(
+            bound(search(), chrome()).advance(call("interact", json!({"message":text}))),
+            Prompt::Input,
+        );
+    }
+    let mut manual = search();
+    manual.user_request = Some("点击之前先问我".into());
+    prompt(
+        bound(manual, chrome()).advance(call("interact", json!({"message":"是否允许我点击？"}))),
+        Prompt::Input,
+    );
+}
+
+#[test]
+fn smart_separates_read_scope_from_consequential_goals_and_checks_unlabelled_editors() {
+    let mut c = search();
+    c.goal = "搜索后发送".into();
+    let mut a = requested(c, chrome());
+    reobserve(a.advance(call("get_page_info", json!({}))));
+    result(a.advance(observed(chrome())), true, "metadata");
+    read(&mut a, chrome());
+    prompt(a.advance(tap(4)), Prompt::Confirm);
+    let mut o = chrome();
+    o.focused = true;
+    o.targets.insert("3".into(), String::new());
+    o.controls.insert(
+        "3".into(),
+        aries_core::Control {
+            editable: true,
+            focused: true,
+            ..Default::default()
+        },
+    );
+    let typed = || call("type", json!({"text":"雷军"}));
+    let r = review(bound(search(), o.clone()).advance(typed()));
+    assert!(r.messages[1].content.contains("focused_editor"));
+    o.controls.get_mut("3").unwrap().focused = false;
+    prompt(bound(search(), o).advance(typed()), Prompt::Confirm);
+}
+
+#[test]
+fn gallery_swipes_distinguish_photo_viewers_from_row_actions_and_nested_pagers() {
+    let (mut cfg, mut o) = gallery();
+    cfg.user_request = Some("在相册左滑查看下一张照片".into());
+    cfg.goal = "左滑查看下一张照片".into();
+    let swipe = || call("swipe", json!({"direction":"left"}));
+    o.controls.get_mut("4").unwrap().bounds = Some([0, 200, 1080, 2090]);
+    let r = review(bound(cfg.clone(), o.clone()).advance(swipe()));
+    assert!(r.messages[1].content.contains("photo_viewer"));
+    assert!(!r.messages[1].content.contains("20261221"));
+    o.controls.get_mut("4").unwrap().bounds = Some([0, 1100, 1080, 1300]);
+    prompt(
+        bound(cfg.clone(), o.clone()).advance(swipe()),
+        Prompt::Confirm,
+    );
+    o.controls.get_mut("4").unwrap().bounds = Some([0, 200, 1080, 2090]);
+    o.controls.insert(
+        "3".into(),
+        aries_core::Control {
+            pager: true,
+            bounds: Some([0, 200, 1080, 2090]),
+            ..Default::default()
+        },
+    );
+    o.targets.insert("3".into(), "图片轮播".into());
+    let r = review(bound(cfg, o).advance(swipe()));
+    assert!(r.messages[1].content.contains("horizontal_pager"));
+}

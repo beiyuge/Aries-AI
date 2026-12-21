@@ -79,6 +79,29 @@ class AutomationTransportTest {
     private fun client(url: String, effort: ReasoningEffort = ReasoningEffort.DEFAULT, model: String = "test") =
         AutomationToolClient("Bearer fake", url, model, effort)
 
+    @Test fun smartReviewsUseAShortProfileAcrossRequestsWithoutLeakingPlannerState() = runBlocking {
+        val review = AutomationRequest(
+            messages = Json.parseToJsonElement("""[{"role":"system","content":"Review."},{"role":"user","content":"one"}]""").jsonArray,
+            tools = Json.parseToJsonElement("""[{"type":"function","function":{"name":"review_action"}}]""").jsonArray,
+        )
+        val reply = Reply(200, native.body.replace("read_screen", "review_action"))
+        withServer(Reply(400, """{"error":{"param":"tool_choice","code":"unsupported_parameter"}}"""),
+            reply, reply, native) { url, requests ->
+            val client = AutomationToolClient("Bearer fake", url, "test", ReasoningEffort.ULTRA, review = true)
+            repeat(2) {
+                val response = client.request(review)
+                assertFalse("private" in response.toString())
+            }
+            assertEquals(3, requests.size)
+            assertTrue(requests.all { it["messages"] == review.messages && it["tools"] == review.tools &&
+                it["max_tokens"] == JsonPrimitive(1024) && "parallel_tool_calls" !in it && "reasoning_effort" !in it })
+            assertTrue(requests.drop(1).none { "tool_choice" in it })
+            client(url, ReasoningEffort.ULTRA).request(input)
+            assertEquals(JsonPrimitive("ultra"), requests.last()["reasoning_effort"])
+            assertEquals(JsonPrimitive("required"), requests.last()["tool_choice"])
+        }
+    }
+
     @Test fun nativeToolsPreserveReceiptsAndImagesWithoutExposingReasoning() = runBlocking {
         withServer(native) { url, requests ->
             val client = client(url, ReasoningEffort.HIGH, "gpt-5")

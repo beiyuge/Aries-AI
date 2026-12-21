@@ -6,6 +6,7 @@ import android.content.Context
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -16,6 +17,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.navigation.NavController
+import com.ai.phoneagent.automation.FeedbackPart
+import com.ai.phoneagent.automation.FeedbackPreview
 import com.ai.phoneagent.automation.GuideAbout
 import com.ai.phoneagent.automation.GuideCommand
 import com.ai.phoneagent.automation.GuideFrame
@@ -29,6 +32,7 @@ import com.ai.phoneagent.ui.updates.handleRelease
 import com.ai.phoneagent.ui.updates.openPublishedUrl
 import com.ai.phoneagent.ui.updates.project
 import com.ai.phoneagent.viewmodel.AboutViewModel
+import kotlinx.coroutines.CancellationException
 import org.koin.androidx.compose.koinViewModel
 
 @Composable
@@ -42,26 +46,50 @@ fun AboutRoute(
     val state = viewModel.uiState.collectAsState().value
     var feedback by remember { mutableStateOf(false) }
     var exporting by remember { mutableStateOf(false) }
+    var part by remember(feedback) { mutableStateOf<FeedbackPart?>(null) }
+    var snapshot by remember(feedback) { mutableStateOf<FeedbackLogExporter.Snapshot?>(null) }
+    var failed by remember(feedback, part) { mutableStateOf(false) }
+    val selected = part
+    LaunchedEffect(feedback, selected, failed) {
+        if (!feedback || selected == null || failed || snapshot != null) return@LaunchedEffect
+        try {
+            snapshot = FeedbackLogExporter.capture(context.applicationContext)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            failed = true
+        }
+    }
+    fun closeFeedback() {
+        if (selected != null) part = null else feedback = false
+    }
     val palette = flutterPalette()
     val repository = stringResource(R.string.about_source_code_url)
     val website = stringResource(R.string.about_website_url)
-    val frame = remember(state, feedback, palette) {
-        if (feedback) GuideFrame(0, GuidePage.FEEDBACK, palette)
+    val frame = remember(state, feedback, palette, selected, snapshot, failed) {
+        if (feedback && selected != null) GuideFrame(0, GuidePage.FEEDBACK_DETAIL, palette,
+            feedback = FeedbackPreview(selected, failed, snapshot?.preview(selected)))
+        else if (feedback) GuideFrame(0, GuidePage.FEEDBACK, palette)
         else GuideFrame(0, GuidePage.ABOUT, palette, about = GuideAbout(
             state.version, state.promptVersion, state.checking, state.current, state.error,
             state.available?.project(withNotes = true),
         ))
     }
-    BackHandler(enabled = feedback) { if (!exporting) feedback = false }
+    BackHandler(enabled = feedback) { if (!exporting) closeFeedback() }
     GuideSurface(frame) { action ->
-        if (exporting || feedback != (frame.page == GuidePage.FEEDBACK)) return@GuideSurface false
+        if (exporting || feedback != (frame.page != GuidePage.ABOUT) || selected != part) return@GuideSurface false
         if (feedback) {
             when {
-                action.command == GuideCommand.BACK -> feedback = false
+                action.command == GuideCommand.BACK -> closeFeedback()
+                selected != null -> {
+                    if (action.command != GuideCommand.RETRY || !failed) return@GuideSurface false
+                    failed = false
+                }
+                action.command == GuideCommand.PREVIEW_FEEDBACK -> part = action.part ?: return@GuideSurface false
                 action.command == GuideCommand.EXPORT_FEEDBACK && action.flag == true -> {
                     exporting = true
                     try {
-                        if (context.shareFeedback(lifecycle)) feedback = false
+                        if (context.shareFeedback(lifecycle, snapshot)) feedback = false
                     } finally {
                         exporting = false
                     }
@@ -102,8 +130,8 @@ private fun Context.copyContact() {
 }
 
 /** Do not launch the system chooser over a different destination after an export. */
-private suspend fun Context.shareFeedback(lifecycle: Lifecycle): Boolean {
-    val result = FeedbackLogExporter.exportSanitizedBundle(this)
+private suspend fun Context.shareFeedback(lifecycle: Lifecycle, snapshot: FeedbackLogExporter.Snapshot?): Boolean {
+    val result = FeedbackLogExporter.exportSanitizedBundle(this, snapshot)
     if (!lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return false
     val shared = result.fold(
         onSuccess = { file -> FeedbackLogExporter.shareBundle(

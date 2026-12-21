@@ -67,9 +67,12 @@ abstract final class GuideCopy {
   static const lastTaskDetail = '包括任务结果、步数和执行记录。';
   static const device = '运行环境';
   static const deviceDetail = '包括应用版本、设备型号、系统版本与任务设置。';
+  static const readingPreview = '正在读取并隐藏敏感信息';
+  static const previewFailed = '暂时无法读取反馈内容，请重试。';
+  static const previewNote = '以下是分享文件中的实际内容。返回后可以继续查看其他项目。';
   static const privacyNotice = '分享前请注意';
   static const redaction =
-      '打包时会隐藏识别到的邮箱、手机号、令牌、API 密钥和 Cookie。日志可能仍包含任务内容，请谨慎选择接收方。';
+      '预览和分享时会隐藏识别到的邮箱、手机号、令牌、API 密钥和 Cookie。日志可能仍包含任务内容，请谨慎选择接收方。';
   static const export = '打包并分享';
   static const exporting = '正在打包脱敏日志';
   static const copyContact = '复制联系邮箱';
@@ -102,7 +105,7 @@ abstract final class GuideCopy {
     GuidePage.agreement || GuidePage.terms => agreement,
     GuidePage.permissions => permissions,
     GuidePage.about => about,
-    GuidePage.feedback => feedback,
+    GuidePage.feedback || GuidePage.feedbackDetail => feedback,
     GuidePage.licenses => licenses,
     GuidePage.history => history,
     GuidePage.release => notes,

@@ -98,6 +98,16 @@ class AndroidTaskHostDeviceTest {
                             put("2", buildJsonObject { put("longClickable", true) })
                         })
                     }
+                    if (packageName == "com.miui.gallery") {
+                        put("windowKey", "gallery-window")
+                        put("controls", buildJsonObject {
+                            put("2", buildJsonObject {
+                                put("role", "图片")
+                                put("clickable", true)
+                                put("bounds", Json.parseToJsonElement("[0,240,350,590]"))
+                            })
+                        })
+                    }
                     put("text", "private-page-text")
                     put("protected", protectedPage)
                     put("key", lastKey)
@@ -435,10 +445,51 @@ class AndroidTaskHostDeviceTest {
             }
             assertEquals(1, reviews)
             assertEquals(if (mode == "offline") 1 else 0, confirmations)
+            assertEquals(mode == "offline", strings.getString(R.string.automation_smart_unavailable) in result.log)
             assertEquals(if (mode == "approved") 1 else 0, device.actions.size)
             assertEquals(device.actions.size, result.steps)
             assertEquals(if (mode == "offline") TaskStatus.CANCELLED else TaskStatus.MODEL_REPORTED_COMPLETE, result.status)
         }
+    }
+
+    @Test fun smartGallerySubmitsAnActualToolAndNeverApprovesAQuestion(): Unit = runBlocking {
+        val device = Device().apply {
+            packageName = "com.miui.gallery"
+            label = "Screenshot_20261221_144500.jpg"
+        }
+        val user = "打开相册，点开第一张照片"
+        val run = spec(level = AutomationLevel.SMART, original = user, goal = "$user，不要分享。",
+            effort = ReasoningEffort.ULTRA)
+        var reviews = 0
+        val result = task(device, run, reviewer = ApprovalAgent { request ->
+            val review = Turn(request, ++reviews)
+            assertEquals(listOf("review_action"), review.tools)
+            assertFalse("Screenshot_" in request.toString() || "private-page" in request.toString())
+            val facts = Json.parseToJsonElement(review.messages.last().string("content")).jsonObject
+            assertEquals(user, facts.string("user_request"))
+            val proposal = facts.getValue("proposal").jsonObject
+            assertEquals("tap", proposal.string("operation"))
+            val target = proposal.getValue("target").jsonObject
+            assertEquals("image_thumbnail", target.string("control"))
+            assertEquals(1, target.getValue("visible_index").jsonPrimitive.int)
+            review.call("review_action", buildJsonObject {
+                put("request_id", facts.string("request_id"))
+                put("decision", "approve")
+            }.toString())
+        }) {
+            when (number) {
+                1 -> call("read_screen")
+                2 -> call("interact", """{"message":"是否允许我点击第一张照片？"}""")
+                3 -> { receipt("approval_by_tool", false); assertEquals(0, reviews); tap(2) }
+                4 -> { receipt("dispatched"); call("read_screen") }
+                5 -> { receipt("screen"); finish() }
+                else -> error("Unexpected planner retry")
+            }
+        }
+        assertEquals(TaskStatus.MODEL_REPORTED_COMPLETE, result.status)
+        assertEquals(1, reviews)
+        assertEquals(1, result.steps)
+        assertEquals("tap", device.actions.single().getValue("action").jsonObject.string("name"))
     }
 
     @Test fun chromeReceivesFreshToolsInsteadOfHandingAStaleCatalogToTheUser(): Unit = runBlocking {

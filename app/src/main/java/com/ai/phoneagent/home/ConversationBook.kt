@@ -118,13 +118,34 @@ internal fun ConversationRecord.turn(messages: List<StoredMessageRecord>, now: L
     )
 }
 
-internal fun ChatReply.messages(author: String, duration: Long, fallback: String): List<StoredMessageRecord> = buildList {
+/** Reasoning, optional introductory text and the first tool call belong to a single reply.
+ * The device instruction remains separate from the text shown to the user. */
+internal fun ChatReply.messages(author: String, duration: Long, fallback: String): List<StoredMessageRecord> {
     val body = if (invalidHandoff) listOf(text, fallback).filter(String::isNotBlank).joinToString("\n\n") else text
-    if (body.isNotBlank() || !thinking.isNullOrBlank()) {
-        add(StoredMessageRecord(author, body, false, thinkingDurationMs = duration, thinking = thinking, structured = true))
+    val request = handoff
+    if (request == null && body.isBlank() && thinking.isNullOrBlank()) return emptyList()
+    return listOf(StoredMessageRecord(
+        author, body.ifBlank { request?.instruction.orEmpty() }, false,
+        thinkingDurationMs = duration, thinking = thinking, structured = true,
+        automationBackground = request?.background,
+        card = request?.let { StoredTaskCard(it.instruction, inspectApp = it.inspectApp) },
+    ))
+}
+
+/** Older versions saved a reasoning-only placeholder before the actual task.
+ * Fold only that exact pair on load, preserving run identity and all receipts. */
+internal fun List<ConversationRecord>.joinTaskReasoning(): List<ConversationRecord> = mapChanges { row ->
+    var joined: MutableList<StoredMessageRecord>? = null
+    row.messages.forEachIndexed { index, message ->
+        val previous = row.messages.getOrNull(index - 1)
+        if (message.structured && message.card != null && !message.isUser && message.thinking == null &&
+            message.automationBackground != null && previous != null && previous.structured &&
+            !previous.isUser && !previous.notice && previous.author == message.author &&
+            previous.card == null && previous.runId == null && previous.attachments.isEmpty() &&
+            previous.content.isBlank() && !previous.thinking.isNullOrBlank()) {
+            val items = joined ?: row.messages.take(index).toMutableList().also { joined = it }
+            items[items.lastIndex] = message.copy(thinking = previous.thinking, thinkingDurationMs = previous.thinkingDurationMs)
+        } else joined?.add(message)
     }
-    handoff?.let { request ->
-        add(StoredMessageRecord(author, request.instruction, false, automationBackground = request.background,
-            card = StoredTaskCard(request.instruction, inspectApp = request.inspectApp), structured = true))
-    }
+    joined?.let { row.copy(messages = it) } ?: row
 }

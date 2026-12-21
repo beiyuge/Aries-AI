@@ -142,3 +142,29 @@ fn full_keeps_credential_and_system_boundaries_without_blocking_ordinary_transac
         Decision::Deny(_)
     ));
 }
+
+#[test]
+fn only_complete_prohibitions_can_be_reviewed_as_goal_constraints() {
+    use aries_policy::{reviewable, reviewable_goal};
+    for goal in [
+        "看看照片，不要分享",
+        "查看首页。禁止下单或付款。",
+        "打开相册，不删除、转发",
+    ] {
+        assert!(reviewable_goal(goal), "{goal}");
+        assert!(!reviewable(goal));
+    }
+    for goal in [
+        "发送后不要分享",
+        "查看并删除",
+        "不要分享，然后删除",
+        "不要付款或转账",
+        "不要删除、发送并提交",
+        "删除",
+        "密码",
+        "查看 123456",
+        "不删除不行",
+    ] {
+        assert!(!reviewable_goal(goal), "{goal}");
+    }
+}
