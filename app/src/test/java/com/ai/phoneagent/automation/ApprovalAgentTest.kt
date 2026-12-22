@@ -1,6 +1,7 @@
 package com.ai.phoneagent.automation
 
 import com.ai.phoneagent.core.automation.AutomationRequest
+import com.ai.phoneagent.core.automation.AutomationRequestFailure
 import com.ai.phoneagent.core.automation.alarm.ClockGoal
 import com.ai.phoneagent.core.config.AgentConfiguration
 import com.ai.phoneagent.data.preferences.VirtualDisplayConfigRepository.AutomationSettings
@@ -78,6 +79,31 @@ class ApprovalAgentTest {
         pending.cancelAndJoin()
         assertTrue(pending.isCancelled)
         assertEquals(2, attempts)
+    }
+
+    @Test fun retryOnlyATransientFailureOnceAndKeepTheSameProposal() = runTest {
+        for (scenario in listOf("busy", "repeat", "slow", "unauthorized", "ask")) {
+            val attempts = mutableListOf<AutomationRequest>()
+            val agent = ApprovalAgent { request ->
+                attempts += request
+                val id = payload(request).string("request_id")
+                when {
+                    scenario == "ask" -> buildJsonObject {
+                        put("role", "assistant")
+                        put("content", """{"name":"review_action","arguments":{"request_id":"$id","decision":"ask"}}""")
+                    }
+                    scenario == "busy" && attempts.size == 2 -> approval(id)
+                    else -> throw AutomationRequestFailure(
+                        retryable = scenario != "unauthorized",
+                        retryAfterMs = if (scenario == "slow") 60_000L else 300L,
+                        message = "mock error",
+                    )
+                }
+            }
+            assertEquals(scenario == "busy", agent.approvesStart(user, instruction, true, "美团"))
+            assertEquals(if (scenario in listOf("busy", "repeat")) 2 else 1, attempts.size)
+            assertSame(attempts.first(), attempts.last())
+        }
     }
 
     @Test fun clockProcedureCanReviewWithoutPlanningAndOfflineDraftsDoNotUseTheModel() {

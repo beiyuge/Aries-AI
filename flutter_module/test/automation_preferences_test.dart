@@ -17,6 +17,8 @@ SettingsFrame preferences({
   String level = 'BALANCED',
   bool local = false,
   bool dark = false,
+  bool choosingEffort = false,
+  String effort = 'medium',
 }) => SettingsFrame(
   revision: revision,
   page: page,
@@ -32,7 +34,8 @@ SettingsFrame preferences({
   automation: SettingsAutomation(
     editable: editable,
     level: level,
-    reasoning: 'medium',
+    reasoning: effort,
+    choosingEffort: choosingEffort,
     autoStart: autoStart,
     webTools: true,
     shizukuTools: true,
@@ -63,7 +66,74 @@ Future<void> update(WidgetTester tester, SettingsFrame frame) async {
   await tester.pumpAndSettle();
 }
 
+final effortButton = find.byKey(const ValueKey('settings-effort'));
+final sheet = find.byKey(const ValueKey('settings-effort-sheet'));
 void main() {
+  testWidgets(
+    'effort slides up, marks one choice and never shifts the preference',
+    (tester) async {
+      final host = SettingsTestHost(preferences());
+      await show(tester, host);
+      expect(find.text('low'), findsNothing);
+      expect(sheet, findsNothing);
+      final launch = tester.getRect(effortButton);
+      await tester.tap(effortButton);
+      await tester.pumpAndSettle();
+      expect(host.events.single, (1, SettingsCommand.reasoningMenu, ''));
+      host.current = preferences(revision: 2, choosingEffort: true);
+      (tester.state(find.byType(AriesHome)) as HomeListener).changed(host.home);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 45));
+      final opening = tester.getTopLeft(sheet).dy;
+      await tester.pumpAndSettle();
+      expect(tester.getTopLeft(sheet).dy, lessThan(opening));
+      expect(tester.getRect(effortButton), launch);
+      for (final effort in AutomationCopy.efforts) {
+        final item = find.byKey(ValueKey('effort-$effort'));
+        expect(tester.widget<ListTile>(item).selected, effort == 'medium');
+      }
+      await tester.tapAt(const Offset(6, 6));
+      await tester.pumpAndSettle();
+      expect(host.events.last, (2, SettingsCommand.reasoningMenu, ''));
+      await update(tester, preferences(revision: 3));
+      expect(sheet, findsNothing);
+      expect(tester.getRect(effortButton), launch);
+      expect(host.events, hasLength(2));
+    },
+  );
+
+  testWidgets(
+    'short screens reveal ultra and a running task removes the chooser',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 360);
+      tester.view.devicePixelRatio = 1;
+      tester.platformDispatcher.textScaleFactorTestValue = 1.6;
+      addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      final host = SettingsTestHost(preferences(dark: true));
+      await show(tester, host);
+      await tap(tester, 'medium');
+      await update(
+        tester,
+        preferences(
+          revision: 2,
+          dark: true,
+          choosingEffort: true,
+          effort: 'ultra',
+        ),
+      );
+      expect(
+        find.byKey(const ValueKey('effort-ultra')).hitTestable(),
+        findsOneWidget,
+      );
+      await update(tester, preferences(revision: 3, editable: false));
+      expect(sheet, findsNothing);
+      expect(tester.widget<FilledButton>(effortButton).onPressed, isNull);
+      expect(host.events, hasLength(1));
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets(
     'overview describes actual startup and changes with the active mode',
     (tester) async {
@@ -191,12 +261,7 @@ void main() {
             .onChanged,
         isNull,
       );
-      expect(
-        tester
-            .widget<ChoiceChip>(find.byKey(const ValueKey('effort-low')))
-            .onSelected,
-        isNull,
-      );
+      expect(tester.widget<FilledButton>(effortButton).onPressed, isNull);
       expect(host.events, isEmpty);
     },
   );
@@ -215,27 +280,31 @@ void main() {
             .onChanged,
         isNull,
       );
+      await tap(tester, 'medium');
+      await update(tester, preferences(revision: 2, choosingEffort: true));
       await tap(tester, 'high');
+      await update(tester, preferences(revision: 3, effort: 'high'));
+      expect(
+        find.descendant(of: effortButton, matching: find.text('high')),
+        findsOneWidget,
+      );
+      expect(sheet, findsNothing);
       await tap(tester, '谨慎');
       await tap(tester, '便捷');
       await tap(tester, AutomationCopy.countdown);
       expect(host.events, [
         (1, SettingsCommand.webTools, 'false'),
-        (1, SettingsCommand.reasoning, 'high'),
-        (1, SettingsCommand.level, 'CAUTIOUS'),
-        (1, SettingsCommand.level, 'CONVENIENT'),
-        (1, SettingsCommand.autoStart, 'true'),
+        (1, SettingsCommand.reasoningMenu, ''),
+        (2, SettingsCommand.reasoning, 'high'),
+        (3, SettingsCommand.level, 'CAUTIOUS'),
+        (3, SettingsCommand.level, 'CONVENIENT'),
+        (3, SettingsCommand.autoStart, 'true'),
       ]);
-      await update(tester, preferences(revision: 2, local: true));
+      await update(tester, preferences(revision: 4, local: true));
       expect(find.text(AutomationCopy.localNote), findsOneWidget);
-      expect(find.byType(ChoiceChip), findsNothing);
-      await update(tester, preferences(revision: 3, editable: false));
-      expect(
-        tester
-            .widget<ChoiceChip>(find.byKey(const ValueKey('effort-medium')))
-            .onSelected,
-        isNull,
-      );
+      expect(effortButton, findsNothing);
+      await update(tester, preferences(revision: 5, editable: false));
+      expect(tester.widget<FilledButton>(effortButton).onPressed, isNull);
     },
   );
 
@@ -243,14 +312,13 @@ void main() {
     'a rejected write refreshes the acknowledged value without saving twice',
     (tester) async {
       final ack = Completer<bool>();
-      final host = SettingsTestHost(preferences())..reply = ack.future;
+      final host = SettingsTestHost(preferences(choosingEffort: true))
+        ..reply = ack.future;
       await show(tester, host);
       await tap(tester, 'low');
       expect(
-        tester
-            .widget<ChoiceChip>(find.byKey(const ValueKey('effort-high')))
-            .onSelected,
-        isNull,
+        find.byKey(const ValueKey('effort-high')).hitTestable(),
+        findsNothing,
       );
       host.current = preferences(revision: 2);
       ack.complete(false);
@@ -259,10 +327,8 @@ void main() {
       expect(host.seen.last, 2);
       expect(find.text('未能应用设置，请确认当前选项后重试'), findsOneWidget);
       expect(
-        tester
-            .widget<ChoiceChip>(find.byKey(const ValueKey('effort-medium')))
-            .selected,
-        isTrue,
+        find.descendant(of: effortButton, matching: find.text('medium')),
+        findsOneWidget,
       );
     },
   );

@@ -614,19 +614,34 @@ fn gallery_review_binds_actual_visible_order_without_sending_filenames() {
 }
 
 #[test]
-fn preemptive_permission_questions_are_redirected_once_without_approving_prose() {
-    for (name, kind) in [("interact", Prompt::Input), ("take_over", Prompt::TakeOver)] {
-        let question = || call(name, json!({"message":"是否允许我长按这张图片？"}));
+fn permission_retries_retain_screen_evidence_and_never_approve_prose() {
+    for name in ["interact", "take_over", "finish"] {
         let mut a = bound(search(), chrome());
-        rejected(a.advance(question()), "approval_by_tool");
+        for message in [
+            "是否能点击？",
+            "我 可 以 点 击 这张图片吗？",
+            "是否允许我长按这张图片？",
+        ] {
+            let messages = request(a.advance(call(name, json!({"message":message}))), false);
+            let context: Value = serde_json::from_str(&messages[1].content).unwrap();
+            assert_eq!(context["previous_result"]["code"], "approval_by_tool");
+            assert_eq!(messages.last().unwrap().role, "tool");
+            assert!(messages.last().unwrap().content.contains("雷军照片"));
+            assert!(!messages.iter().any(|m| m.content.contains(message)));
+        }
         assert_eq!(a.steps, 0);
         let r = review(a.advance(call("long_press", json!({"id":4}))));
         reobserve(a.advance(accept(&r.id)));
         dispatched(a.advance(observed(chrome())), "longpress");
-        let mut a = bound(search(), chrome());
-        rejected(a.advance(question()), "approval_by_tool");
-        prompt(a.advance(question()), kind);
     }
+    let mut a = requested(search(), chrome());
+    capture(&mut a, chrome());
+    let question = || call("interact", json!({"message":"可不可以点击这张照片？"}));
+    for _ in 0..3 {
+        request(a.advance(question()), true);
+    }
+    assert!(prompt(a.advance(question()), Prompt::TakeOver).contains("未执行"));
+    assert_eq!(a.steps, 0);
     for text in [
         "请选择打开哪张照片",
         "能否提供要输入的内容？",
@@ -644,6 +659,66 @@ fn preemptive_permission_questions_are_redirected_once_without_approving_prose()
         bound(manual, chrome()).advance(call("interact", json!({"message":"是否允许我点击？"}))),
         Prompt::Input,
     );
+}
+
+#[test]
+fn captioned_wrappers_and_a_single_empty_editor_can_be_reviewed_and_are_rebound() {
+    let mut o = chrome();
+    o.targets.insert("4".into(), String::new());
+    o.controls.get_mut("4").unwrap().caption = Some("图片".into());
+    let mut a = bound(search(), o.clone());
+    let r = review(a.advance(tap(4)));
+    let data: Value = serde_json::from_str(&r.messages[1].content).unwrap();
+    assert_eq!(data["proposal"]["target"]["label"], "图片");
+    reobserve(a.advance(accept(&r.id)));
+    let mut changed = o.clone();
+    changed.controls.get_mut("4").unwrap().caption = Some("删除".into());
+    assert!(!matches!(
+        a.advance(observed(changed.clone())),
+        Effect::Dispatch { .. }
+    ));
+    let question = prompt(bound(search(), changed).advance(tap(4)), Prompt::Confirm);
+    assert!(question.contains("删除"));
+    let control = o.controls.get_mut("4").unwrap();
+    control.caption = None;
+    control.editable = true;
+    control.role = "输入框".into();
+    let r = review(bound(search(), o.clone()).advance(tap(4)));
+    assert!(r.messages[1].content.contains("single_editor"));
+    o.controls.insert("5".into(), o.controls["4"].clone());
+    prompt(bound(search(), o).advance(tap(4)), Prompt::Confirm);
+}
+
+#[test]
+fn navigation_is_reviewed_separately_from_commits_and_private_screen_consent() {
+    let mut c = search();
+    c.goal = "查找图片，选好之后发送".into();
+    let mut o = chrome();
+    o.targets.insert("4".into(), "图片".into());
+    let mut a = bound(c.clone(), o.clone());
+    let r = review(a.advance(tap(4)));
+    reobserve(a.advance(accept(&r.id)));
+    dispatched(a.advance(observed(o.clone())), "tap");
+    for label in ["发送", "确认", "付款码", "删除", "雷军图片"] {
+        o.targets.insert("4".into(), label.into());
+        assert!(matches!(
+            bound(c.clone(), o.clone()).advance(tap(4)),
+            Effect::Ask { .. }
+        ));
+    }
+    o.package = "com.tencent.mm".into();
+    o.targets.insert("4".into(), "发现".into());
+    c.user_request = Some("查看微信发现页".into());
+    c.goal = "查看微信发现页".into();
+    let mut a = Agent::new(c);
+    reobserve(a.advance(Event::Start));
+    assert!(prompt(a.advance(observed(o.clone())), Prompt::Confirm).contains("读取"));
+    reobserve(a.advance(answer("")));
+    request(a.advance(observed(o.clone())), false);
+    read(&mut a, o.clone());
+    let r = review(a.advance(tap(4)));
+    assert!(r.messages[1].content.contains("发现"));
+    assert!(!r.messages[1].content.contains("无关内容"));
 }
 
 #[test]

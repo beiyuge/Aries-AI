@@ -116,12 +116,21 @@ internal class AndroidTaskHost(
             }
             if (task.log.substringAfterLast('\n') != line || length != task.log.length) append('\n').append(line)
         }.trimStart().takeLast(8192)
+        val detail = effect["message"]?.jsonPrimitive?.content?.let(::displayText)
+        // Explain a fallback on the very surface where the user must act.
+        // The log still contains only the short resource label, never a target.
+        val message = when {
+            detail == null -> label
+            progress == "smart_no_origin" || progress == "smart_manual" ||
+                progress == "smart_unavailable" || progress == "smart_required" -> "$label\n$detail"
+            else -> detail
+        }
         return task.copy(
             status = TaskStatus.valueOf(turn.string("status")), steps = steps, sequence = sequence,
             maxSteps = turn.getValue("maxSteps").jsonPrimitive.int,
             promptId = turn.getValue("promptId").jsonPrimitive.long,
             isolated = turn["background"]?.jsonPrimitive?.content == "true",
-            message = effect["message"]?.jsonPrimitive?.content?.let(::displayText) ?: label,
+            message = message,
             log = log,
         )
     }

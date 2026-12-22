@@ -119,12 +119,16 @@ impl Conversation {
     /// Discard the entire unexecuted turn. Never send an invalid model
     /// example or orphan tool result to a strict provider on retry.
     pub fn retry(&mut self, reason: &str) {
+        self.retry_with("retry_tools", reason);
+    }
+
+    pub fn retry_with(&mut self, code: &'static str, reason: &str) {
         // These calls were never executed or published. Some providers
         // reuse a rejected ID when correcting its arguments.
         for call in self.pending.drain(..) {
             self.used.remove(&call.id);
         }
-        self.previous_result = Some(Receipt::error("retry_tools", reason).json(true));
+        self.previous_result = Some(Receipt::error(code, reason).json(true));
     }
 
     pub fn complete(&mut self, receipt: Receipt, max_history: usize) {

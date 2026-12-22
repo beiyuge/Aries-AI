@@ -361,7 +361,8 @@ enum class SettingsCommand(val raw: Int) {
   EXPAND_THINKING(35),
   CODE_WRAP(36),
   CODE_NUMBERS(37),
-  CODE_COLLAPSE(38);
+  CODE_COLLAPSE(38),
+  REASONING_MENU(39);
 
   companion object {
     fun ofRaw(raw: Int): SettingsCommand? {
@@ -1576,7 +1577,8 @@ data class SettingsAutomation (
   val autoStart: Boolean,
   val editable: Boolean,
   val webTools: Boolean,
-  val shizukuTools: Boolean
+  val shizukuTools: Boolean,
+  val choosingEffort: Boolean? = null
 )
  {
   companion object {
@@ -1587,7 +1589,8 @@ data class SettingsAutomation (
       val editable = pigeonVar_list[3] as Boolean
       val webTools = pigeonVar_list[4] as Boolean
       val shizukuTools = pigeonVar_list[5] as Boolean
-      return SettingsAutomation(level, reasoning, autoStart, editable, webTools, shizukuTools)
+      val choosingEffort = pigeonVar_list[6] as Boolean?
+      return SettingsAutomation(level, reasoning, autoStart, editable, webTools, shizukuTools, choosingEffort)
     }
   }
   fun toList(): List<Any?> {
@@ -1598,6 +1601,7 @@ data class SettingsAutomation (
       editable,
       webTools,
       shizukuTools,
+      choosingEffort,
     )
   }
   override fun equals(other: Any?): Boolean {
@@ -1608,7 +1612,7 @@ data class SettingsAutomation (
       return true
     }
     val other = other as SettingsAutomation
-    return TaskApiPigeonUtils.deepEquals(this.level, other.level) && TaskApiPigeonUtils.deepEquals(this.reasoning, other.reasoning) && TaskApiPigeonUtils.deepEquals(this.autoStart, other.autoStart) && TaskApiPigeonUtils.deepEquals(this.editable, other.editable) && TaskApiPigeonUtils.deepEquals(this.webTools, other.webTools) && TaskApiPigeonUtils.deepEquals(this.shizukuTools, other.shizukuTools)
+    return TaskApiPigeonUtils.deepEquals(this.level, other.level) && TaskApiPigeonUtils.deepEquals(this.reasoning, other.reasoning) && TaskApiPigeonUtils.deepEquals(this.autoStart, other.autoStart) && TaskApiPigeonUtils.deepEquals(this.editable, other.editable) && TaskApiPigeonUtils.deepEquals(this.webTools, other.webTools) && TaskApiPigeonUtils.deepEquals(this.shizukuTools, other.shizukuTools) && TaskApiPigeonUtils.deepEquals(this.choosingEffort, other.choosingEffort)
   }
 
   override fun hashCode(): Int {
@@ -1619,6 +1623,7 @@ data class SettingsAutomation (
     result = 31 * result + TaskApiPigeonUtils.deepHash(this.editable)
     result = 31 * result + TaskApiPigeonUtils.deepHash(this.webTools)
     result = 31 * result + TaskApiPigeonUtils.deepHash(this.shizukuTools)
+    result = 31 * result + TaskApiPigeonUtils.deepHash(this.choosingEffort)
     return result
   }
 }

@@ -885,11 +885,12 @@ void main() {
       );
       await t.pump();
       await t.pump(const Duration(milliseconds: 70));
-      expect(find.byKey(const ValueKey('effort-selector')), findsOneWidget);
+      final popup = find.byKey(const ValueKey('effort-selector'));
+      final opening = t.getTopLeft(popup).dy;
       expect(find.byKey(const ValueKey('composer-toolbar')), findsOneWidget);
       await t.pumpAndSettle();
       expect(t.getCenter(target).dy, closeTo(before.dy, 1));
-      final popup = find.byKey(const ValueKey('effort-selector'));
+      expect(t.getTopLeft(popup).dy, lessThan(opening));
       expect(
         t.getBottomRight(popup).dy,
         lessThanOrEqualTo(t.getTopLeft(controls).dy),

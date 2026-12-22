@@ -3,6 +3,7 @@ import '../../core/task_api.g.dart';
 import '../../design_system/expressive.dart';
 import '../../design_system/motion.dart';
 import '../automation/automation_copy.dart';
+import '../automation/effort_options.dart';
 
 /// Paint above the composer, without inserting rows in the transcript or
 /// changing its scroll extent. The native host owns back and selection.
@@ -30,57 +31,67 @@ class ComposerMenu extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final menu = frame.modelMenu;
-    return AnimatedSwitcher(
-      duration: AriesMotion.time(context, AriesMotion.reveal),
-      reverseDuration: AriesMotion.time(context, AriesMotion.effects),
-      switchInCurve: AriesMotion.enter,
-      switchOutCurve: Curves.easeIn,
-      layoutBuilder: (current, outgoing) => Stack(
-        fit: StackFit.expand,
-        children: [
-          for (final child in outgoing)
-            IgnorePointer(child: ExcludeSemantics(child: child)),
-          ?current,
-        ],
-      ),
-      transitionBuilder: (child, animation) => FadeTransition(
-        opacity: animation,
-        child: SlideTransition(
-          position: Tween(
-            begin: const Offset(0, .035),
-            end: Offset.zero,
-          ).animate(animation),
-          child: child,
-        ),
-      ),
-      child: menu == null && !effort
-          ? null
-          : Stack(
-              key: ValueKey(effort ? 'effort-menu' : 'model-menu'),
-              fit: StackFit.expand,
-              children: [
-                ModalBarrier(
-                  color: Colors.transparent,
-                  onDismiss: dismiss,
-                  semanticsLabel: effort ? '关闭思考强度选择' : '关闭模型选择',
-                ),
-                LayoutBuilder(
-                  builder: (context, box) {
-                    // Leave room for a full row even with the IME open.
-                    final reserve = (box.maxHeight - 112).clamp(0.0, top);
-                    return Padding(
-                      padding: EdgeInsets.fromLTRB(inset, reserve, inset, 0),
-                      child: Align(
-                        alignment: effort
-                            ? AlignmentDirectional.bottomEnd
-                            : AlignmentDirectional.bottomStart,
-                        child: ConstrainedBox(
+    return LayoutBuilder(
+      builder: (context, box) {
+        // Keep the barrier stationary. Slide just the popup out from behind
+        // the composer; movement is relative to the menu, not screen height.
+        final reserve = (box.maxHeight - 112).clamp(0.0, top);
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            if (menu != null || effort)
+              ModalBarrier(
+                color: Colors.transparent,
+                onDismiss: dismiss,
+                semanticsLabel: effort ? '关闭思考强度选择' : '关闭模型选择',
+              ),
+            Padding(
+              padding: EdgeInsets.fromLTRB(inset, reserve, inset, 0),
+              child: ClipRect(
+                child: AnimatedSwitcher(
+                  duration: AriesMotion.time(context, AriesMotion.reveal),
+                  reverseDuration: AriesMotion.time(
+                    context,
+                    AriesMotion.effects,
+                  ),
+                  switchInCurve: AriesMotion.enter,
+                  switchOutCurve: Curves.easeIn,
+                  layoutBuilder: (current, outgoing) => Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      for (final child in outgoing)
+                        IgnorePointer(child: ExcludeSemantics(child: child)),
+                      ?current,
+                    ],
+                  ),
+                  transitionBuilder: (child, animation) {
+                    final right = child.key == const ValueKey('effort-menu');
+                    return Align(
+                      alignment: right
+                          ? AlignmentDirectional.bottomEnd
+                          : AlignmentDirectional.bottomStart,
+                      child: FadeTransition(
+                        opacity: animation,
+                        child: SlideTransition(
+                          position: Tween(
+                            begin: const Offset(0, 1),
+                            end: Offset.zero,
+                          ).animate(animation),
+                          child: child,
+                        ),
+                      ),
+                    );
+                  },
+                  child: menu == null && !effort
+                      ? null
+                      : ConstrainedBox(
+                          key: ValueKey(effort ? 'effort-menu' : 'model-menu'),
                           constraints: BoxConstraints(
                             maxWidth: effort ? 224 : 380,
                             maxHeight: 400,
                           ),
                           child: effort
-                              ? _EffortMenu(
+                              ? EffortOptions(
                                   current: AutomationCopy.selected(
                                     frame.reasoning,
                                   ),
@@ -88,12 +99,12 @@ class ComposerMenu extends StatelessWidget {
                                 )
                               : _choices(context, menu!),
                         ),
-                      ),
-                    );
-                  },
                 ),
-              ],
+              ),
             ),
+          ],
+        );
+      },
     );
   }
 
@@ -185,71 +196,6 @@ class ComposerMenu extends StatelessWidget {
             ),
           ),
         ],
-      ),
-    );
-  }
-}
-
-class _EffortMenu extends StatefulWidget {
-  const _EffortMenu({required this.current, required this.choose});
-  final String current;
-  final ValueChanged<String> choose;
-  @override
-  State<_EffortMenu> createState() => _EffortMenuState();
-}
-
-class _EffortMenuState extends State<_EffortMenu> {
-  final selected = GlobalKey();
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      final context = selected.currentContext;
-      if (mounted && context != null) {
-        Scrollable.ensureVisible(context, alignment: .5);
-      }
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    return Material(
-      key: const ValueKey('effort-selector'),
-      color: colors.surfaceContainerHigh,
-      elevation: 4,
-      shadowColor: colors.shadow.withValues(alpha: .35),
-      borderRadius: BorderRadius.circular(Expressive.large),
-      clipBehavior: Clip.antiAlias,
-      child: SingleChildScrollView(
-        primary: false,
-        padding: const EdgeInsets.all(8),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            for (final option in AutomationCopy.efforts) item(colors, option),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget item(ColorScheme colors, String option) {
-    final active = option == widget.current;
-    return Material(
-      key: active ? selected : null,
-      shape: const StadiumBorder(),
-      clipBehavior: Clip.antiAlias,
-      color: active ? colors.primaryContainer : Colors.transparent,
-      child: ListTile(
-        key: ValueKey('effort-$option'),
-        minTileHeight: 48,
-        shape: const StadiumBorder(),
-        selected: active,
-        selectedColor: colors.onPrimaryContainer,
-        title: Text(option),
-        trailing: active ? const Icon(Icons.check_rounded) : null,
-        onTap: () => widget.choose(option),
       ),
     );
   }

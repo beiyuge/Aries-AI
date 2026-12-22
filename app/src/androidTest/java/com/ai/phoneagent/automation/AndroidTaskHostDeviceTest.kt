@@ -58,6 +58,7 @@ class AndroidTaskHostDeviceTest {
         var revision = 0
         var advanceOnDispatch = true
         var label = "提交"
+        var caption: String? = null
         var packageName = "example.fixture"
         var protectedPage = false
         var result = "DISPATCHED"
@@ -95,7 +96,11 @@ class AndroidTaskHostDeviceTest {
                     if (packageName == "com.android.chrome") {
                         put("windowKey", "chrome-window")
                         put("controls", buildJsonObject {
-                            put("2", buildJsonObject { put("longClickable", true) })
+                            put("2", buildJsonObject {
+                                put("longClickable", true)
+                                put("clickable", true)
+                                caption?.let { put("caption", it) }
+                            })
                         })
                     }
                     if (packageName == "com.miui.gallery") {
@@ -428,6 +433,8 @@ class AndroidTaskHostDeviceTest {
                 controls, reviewer = reviewer, onFrame = { frame ->
                     if (frame.status == TaskStatus.WAITING_CONFIRM) {
                         confirmations++
+                        assertTrue(frame.message.startsWith(strings.getString(R.string.automation_smart_unavailable)))
+                        assertTrue("收藏" in frame.message)
                         controls.send(ControlEvent("reject", token = frame.promptId))
                     }
                 }) {
@@ -479,10 +486,16 @@ class AndroidTaskHostDeviceTest {
         }) {
             when (number) {
                 1 -> call("read_screen")
-                2 -> call("interact", """{"message":"是否允许我点击第一张照片？"}""")
-                3 -> { receipt("approval_by_tool", false); assertEquals(0, reviews); tap(2) }
-                4 -> { receipt("dispatched"); call("read_screen") }
-                5 -> { receipt("screen"); finish() }
+                2 -> call("interact", """{"message":"是否能点击第一张照片？"}""")
+                3, 4 -> {
+                    val state = Json.parseToJsonElement(messages[1].string("content")).jsonObject
+                    assertEquals("approval_by_tool", state.getValue("previous_result").jsonObject.string("code"))
+                    receipt("screen")
+                    assertEquals(0, reviews)
+                    if (number == 3) call("take_over", """{"message":"可以点击这张照片吗？"}""") else tap(2)
+                }
+                5 -> { receipt("dispatched"); call("read_screen") }
+                6 -> { receipt("screen"); finish() }
                 else -> error("Unexpected planner retry")
             }
         }
@@ -490,6 +503,53 @@ class AndroidTaskHostDeviceTest {
         assertEquals(1, reviews)
         assertEquals(1, result.steps)
         assertEquals("tap", device.actions.single().getValue("action").jsonObject.string("name"))
+    }
+
+    @Test fun smartReviewsEachRealTapInSequenceWithoutAskingTheUser(): Unit = runBlocking {
+        val labels = listOf("图片", "推荐", "分类")
+        val user = "打开浏览器，依次点图片、推荐和分类，不要下单或支付"
+        for (mode in listOf(ScreenMode.ACCESSIBILITY, ScreenMode.VIRTUAL)) {
+            val device = Device().apply {
+                packageName = "com.android.chrome"
+                label = ""
+                caption = labels.first()
+            }
+            val ids = mutableSetOf<String>()
+            val run = spec(mode, AutomationLevel.SMART, user, original = user)
+            val result = task(device, run, reviewer = ApprovalAgent { request ->
+                val review = Turn(request, ids.size + 1)
+                assertEquals(listOf("review_action"), review.tools)
+                val facts = Json.parseToJsonElement(review.messages.last().string("content")).jsonObject
+                val proposal = facts.getValue("proposal").jsonObject
+                assertEquals(user, facts.string("user_request"))
+                assertEquals("tap", proposal.string("operation"))
+                assertEquals(labels[ids.size], proposal.getValue("target").jsonObject.string("label"))
+                assertTrue(ids.add(facts.string("request_id")))
+                review.call("review_action", buildJsonObject {
+                    put("request_id", facts.string("request_id"))
+                    put("decision", "approve")
+                }.toString())
+            }) {
+                when (number) {
+                    1 -> call("read_screen")
+                    2, 4, 6 -> {
+                        receipt("screen")
+                        tap(2)
+                    }
+                    3, 5, 7 -> {
+                        receipt("dispatched")
+                        device.caption = labels.getOrNull(device.actions.size)
+                        call("read_screen")
+                    }
+                    8 -> finish()
+                    else -> error("Unexpected planner retry")
+                }
+            }
+            assertEquals(TaskStatus.MODEL_REPORTED_COMPLETE, result.status)
+            assertEquals(3, ids.size)
+            assertEquals(3, result.steps)
+            assertEquals(3, device.actions.size)
+        }
     }
 
     @Test fun chromeReceivesFreshToolsInsteadOfHandingAStaleCatalogToTheUser(): Unit = runBlocking {

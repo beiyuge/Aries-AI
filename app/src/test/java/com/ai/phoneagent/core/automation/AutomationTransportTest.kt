@@ -1,6 +1,7 @@
 package com.ai.phoneagent.core.automation
 
 import com.ai.phoneagent.net.AriesApiClient
+import com.ai.phoneagent.automation.NativeAgent
 import com.ai.phoneagent.net.AutoGlmClient
 import com.ai.phoneagent.net.AutomationToolClient
 import com.ai.phoneagent.net.ChatModelResolver
@@ -78,6 +79,24 @@ class AutomationTransportTest {
 
     private fun client(url: String, effort: ReasoningEffort = ReasoningEffort.DEFAULT, model: String = "test") =
         AutomationToolClient("Bearer fake", url, model, effort)
+
+    @Test fun aCompatibleProviderMayReturnObjectArgumentsButNotConflictingDecisions() = runBlocking {
+        val review = AutomationRequest(
+            messages = Json.parseToJsonElement("""[{"role":"system","content":"Review."},{"role":"user","content":"one"}]""").jsonArray,
+            tools = Json.parseToJsonElement("""[{"type":"function","function":{"name":"review_action"}}]""").jsonArray,
+        )
+        val args = """{"request_id":"review_9","decision":"approve"}"""
+        val body = native.body.replace("read_screen", "review_action").replace("\"{}\"", args)
+        val conflict = body.replace(args, """{"decision":"ask","decision":"approve","request_id":"review_9"}""")
+        withServer(Reply(200, body), Reply(200, conflict)) { url, requests ->
+            val reviewer = AutomationToolClient("fake", url, "test", ReasoningEffort.ULTRA, review = true)
+            val message = reviewer.request(review).toString()
+            assertTrue(NativeAgent.reviewApproved("review_9", message))
+            assertFalse(NativeAgent.reviewApproved("review_8", message))
+            assertTrue(runCatching { reviewer.request(review) }.exceptionOrNull() is IOException)
+            assertEquals(2, requests.size)
+        }
+    }
 
     @Test fun smartReviewsUseAShortProfileAcrossRequestsWithoutLeakingPlannerState() = runBlocking {
         val review = AutomationRequest(

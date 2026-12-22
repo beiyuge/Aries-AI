@@ -50,6 +50,9 @@ data class ScreenElement(
     val selected: Boolean = false,
     val focused: Boolean = false,
     val pager: Boolean = false,
+    /** A single visible text child can name an otherwise empty tap target.
+     * Kept separate so read_screen IDs and driver fingerprints do not change. */
+    val caption: String? = null,
 ) {
     val fingerprint get() = listOf(bounds, role, label, viewId, enabled, checked, selected)
 }
@@ -258,10 +261,28 @@ private class TreeWalker(
             val text = nodeText(child)
             val interactive = insideControl || child.interactive()
             inspect(child, bounds, text, interactive)
+            val index = items.size
             collectItem(child, bounds, text)
+            val visible = items.size > index
             walk(child, depth + 1, interactive, listContext(child, bounds, parent))
+            if (digest != null && visible && items.size == index + 2) {
+                bindCaption(index)
+            }
             path.removeAt(path.lastIndex)
         }
+    }
+
+    // The subtree was just traversed in order. Only a single passive text
+    // descendant may describe its parent. Never infer a label by proximity,
+    // copy another button's name, or choose one of several row actions.
+    private fun bindCaption(index: Int) {
+        val parent = items[index]
+        val child = items[index + 1]
+        if (parent.label.isNotBlank() || !parent.actionAnchor || parent.editable || parent.checkable ||
+            parent.scrollable || child.role != "文本" || child.clickable || child.longClickable ||
+            child.scrollable || child.label.isBlank() || child.fullText.trim() != child.label.trim() ||
+            child.bounds == null || parent.bounds?.contains(child.bounds) != true) return
+        items[index] = parent.copy(caption = child.label)
     }
 
     private fun collectItem(child: AccessibilityNodeInfo, bounds: Rect, text: String) {

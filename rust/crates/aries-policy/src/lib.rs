@@ -464,11 +464,7 @@ pub fn action(a: &Action, obs: &Observation, level: Level, visited: bool) -> Dec
     {
         return Decision::Allow;
     }
-    let target = obs
-        .targets
-        .get(a.field("id"))
-        .map(String::as_str)
-        .unwrap_or("");
+    let target = obs.action_label(a.field("id")).unwrap_or("");
     let details =
         format!("{} {} {}", a.field("desc"), a.field("description"), target).to_ascii_lowercase();
     if sensitive(&details)
@@ -498,6 +494,10 @@ pub fn action(a: &Action, obs: &Observation, level: Level, visited: bool) -> Dec
     .any(|k| details.contains(k));
     let identified_nav = a.name == "tap"
         && !target.is_empty()
+        && obs
+            .targets
+            .get(a.field("id"))
+            .is_some_and(|label| label == target)
         && ([
             "返回",
             "详情",

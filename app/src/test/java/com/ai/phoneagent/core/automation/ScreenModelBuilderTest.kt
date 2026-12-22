@@ -69,6 +69,27 @@ class ScreenModelBuilderTest {
     private val tapButton = DeviceAction("tap", mapOf("id" to "2"))
     private val tapPoint = DeviceAction("tap", mapOf("element" to "[500,650]"))
 
+    @Test fun aTapCaptionMustBeTheOnlyVisiblePassiveLabelInsideThatControl() {
+        fun caption(vararg children: AccessibilityNodeInfo, name: String? = null): ScreenElement {
+            val wrapper = tree(node(name, Rect(0, 0, 80, 50), clickable = true).apply { isEnabled = true },
+                children.toList())
+            val root = tree(node(bounds = Rect(0, 0, 100, 100)), listOf(
+                wrapper, node("别的按钮", Rect(0, 52, 80, 80), clickable = true)))
+            return buildScreenSnapshot(root, 100, 100, emptyList(), bindActions = true).elements.first()
+        }
+        fun label(clickable: Boolean = false) = node("图片", Rect(5, 8, 35, 26), clickable = clickable)
+        val result = caption(tree(node(bounds = Rect(0, 0, 60, 40)), listOf(label())))
+        assertEquals("图片", result.caption)
+        assertEquals("", result.label)
+        assertEquals(1, result.id)
+        assertNull(caption().caption)
+        assertNull(caption(label(), name = "保存").caption)
+        assertNull(caption(label(clickable = true)).caption)
+        assertNull(caption(label(), node("删除", Rect(5, 27, 45, 47))).caption)
+        assertNull(caption(node("图片", Rect(70, 15, 98, 26))).caption)
+        assertNull(caption(label().apply { contentDescription = "删除" }).caption)
+    }
+
     private fun clockPage(
         time: String = "07:30:00",
         title: String = "添加闹钟",

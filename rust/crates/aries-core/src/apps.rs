@@ -43,6 +43,20 @@ pub fn inspection_target(goal: &str, app: &str) -> bool {
         && mentions_app(&goal.to_lowercase(), &name.to_lowercase())
 }
 
+/// Match an alias already present in the user's request to the observed
+/// package. Never use an app's self-declared name as proof of identity.
+pub fn requested_alias(package: &str, request: &str) -> Option<&'static str> {
+    let (_, names) = ALIASES
+        .lines()
+        .filter_map(|line| line.split_once('\t'))
+        .find(|(id, _)| *id == package)?;
+    let request = request.to_lowercase();
+    names
+        .split('\t')
+        .filter(|name| mentions_app(&request, name))
+        .max_by_key(|name| name.len())
+}
+
 // Do not open one app because its short name occurs inside a different
 // registered label (e.g. 微信读书) or a longer package identifier.
 fn mentions_app(goal: &str, app: &str) -> bool {
@@ -105,6 +119,20 @@ impl LaunchTarget {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn review_alias_binds_the_foreground_package_and_respects_longer_names() {
+        assert_eq!(
+            requested_alias("com.android.chrome", "去 Chrome 看"),
+            Some("chrome")
+        );
+        assert_eq!(
+            requested_alias("com.sankuai.meituan", "看美团首页"),
+            Some("美团")
+        );
+        assert_eq!(requested_alias("com.tencent.mm", "打开微信读书"), None);
+        assert_eq!(requested_alias("other.app", "打开美团"), None);
+    }
 
     #[test]
     fn aliases_are_normalized_unambiguous_and_addressable() {

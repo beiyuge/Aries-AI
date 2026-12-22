@@ -101,8 +101,18 @@ internal fun projectSettings(
     }
 
     val page = viewModel.currentPage
+    val options = if (page == SettingsPage.Home || page == SettingsPage.Automation) {
+        runtime.options.collectAsState().value
+    } else null
+    val editable = page == SettingsPage.Automation && !runtime.taskActive.collectAsState().value
+    // The Android back dispatcher and the Flutter sheet share one lifetime.
+    // A different page, task, provider or settings snapshot closes the old picker.
+    var choosingEffort by remember(page, editable, options, viewModel.provider, viewModel.loaded) {
+        mutableStateOf(false)
+    }
     fun back() {
         when {
+            choosingEffort -> choosingEffort = false
             viewModel.showingModels -> viewModel.dismissModels()
             viewModel.currentPage != SettingsPage.Home -> viewModel.openHomePage()
             !embedded -> navController.popBackStack()
@@ -118,14 +128,11 @@ internal fun projectSettings(
     }
     val appearance: AppearanceViewModel = koinViewModel()
     val style = if (page == SettingsPage.Appearance) appearance.state.collectAsState().value else null
-    val options = if (page == SettingsPage.Home || page == SettingsPage.Automation) {
-        runtime.options.collectAsState().value
-    } else null
     // The summary and the editor must describe the same start policy. The
     // settings overview never accepts edits or subscribes to task progress.
     val controls = if (options != null) {
         SettingsAutomation(options.level, options.reasoningEffort, options.autoStart,
-            editable = page == SettingsPage.Automation && !runtime.taskActive.collectAsState().value,
+            editable = editable, choosingEffort = choosingEffort,
             webTools = options.webTools, shizukuTools = options.shizukuTools)
     } else null
     val loading = when {
@@ -149,6 +156,7 @@ internal fun projectSettings(
         if (viewModel.currentPage != page || viewModel.provider != frame.provider) {
             return@bind false
         }
+        if ((controls?.choosingEffort == true) != choosingEffort) return@bind false
         if (action is SettingsAction.Command && action.type == SettingsCommand.BACK) {
             back()
             return@bind true
@@ -163,8 +171,17 @@ internal fun projectSettings(
         if (action !is SettingsAction.Command) return@bind false
         if (page == SettingsPage.Automation) {
             if (options == null || controls?.editable != true) return@bind false
+            if (action.type == SettingsCommand.REASONING_MENU) {
+                if (frame.provider == SettingsProvider.LOCAL || action.value.isNotEmpty() ||
+                    runtime.taskActive.value || runtime.options.value != options) return@bind false
+                choosingEffort = !choosingEffort
+                return@bind true
+            }
+            if ((action.type == SettingsCommand.REASONING) != choosingEffort) return@bind false
             val next = options.edit(action, frame.provider) ?: return@bind false
-            return@bind runtime.changeOptions(next, expected = options)
+            val applied = runtime.changeOptions(next, expected = options)
+            if (applied) choosingEffort = false
+            return@bind applied
         }
         if (page == SettingsPage.Appearance) {
             return@bind style != null && appearance.update(action.type, action.value)

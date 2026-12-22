@@ -130,10 +130,22 @@ class AutomationPreferencesDeviceTest {
                     assertFalse(send(stale, SettingsCommand.CONFIRM_FULL))
                 }
                 if (frame.provider != SettingsProvider.LOCAL) {
-                    assertTrue(send(frame, SettingsCommand.REASONING, "high"))
-                    frame = displayed { it.automation?.reasoning == "high" }
+                    assertFalse(send(frame, SettingsCommand.REASONING, "high"))
+                    assertTrue(send(frame, SettingsCommand.REASONING_MENU))
+                    val first = displayed { it.automation?.choosingEffort == true }
+                    assertFalse(send(first, SettingsCommand.CONFIRM_FULL))
+                    assertFalse(send(first, SettingsCommand.REASONING, "unknown"))
+                    capture("task-settings-effort")
+                    scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+                    val closed = displayed { it.page == SettingsDestination.AUTOMATION && it.automation?.choosingEffort == false }
+                    assertEquals("medium", closed.automation?.reasoning)
+                    assertFalse(send(first, SettingsCommand.REASONING, "low"))
+                    assertTrue(send(closed, SettingsCommand.REASONING_MENU))
+                    val second = displayed { it.automation?.choosingEffort == true }
+                    assertTrue(send(second, SettingsCommand.REASONING, "high"))
+                    frame = displayed { it.automation?.reasoning == "high" && it.automation.choosingEffort == false }
                     assertEquals("high", repo.automationSettings.first().reasoningEffort)
-                }
+                } else assertFalse(send(frame, SettingsCommand.REASONING_MENU))
                 val preReview = frame
                 assertTrue(send(frame, SettingsCommand.CONFIRM_SMART))
                 frame = displayed { it.automation?.level == "SMART" }

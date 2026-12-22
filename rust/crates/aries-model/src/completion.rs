@@ -100,7 +100,16 @@ pub fn decode_review(raw: &str, text: bool) -> Option<Reply> {
     #[derive(Deserialize, Serialize)]
     struct Function {
         name: String,
-        arguments: String,
+        arguments: ReviewArguments,
+    }
+    // Compatible endpoints can use either of the argument shapes accepted
+    // by Call::native. Inspect object keys *before* converting to Value so
+    // duplicate decisions cannot silently replace one another.
+    #[derive(Deserialize, Serialize)]
+    #[serde(untagged)]
+    enum ReviewArguments {
+        Encoded(String),
+        Object(#[serde(deserialize_with = "crate::arguments")] serde_json::Map<String, Value>),
     }
 
     let Envelope {
@@ -177,6 +186,24 @@ mod tests {
         let text = wire(json!({"message":{"role":"assistant","content":"{}"}}));
         assert!(decode_review(&text, true).is_some());
         assert!(decode_review(&text, false).is_none());
+    }
+
+    #[test]
+    fn review_accepts_structured_arguments_without_collapsing_duplicate_decisions() {
+        let object = r#"{"choices":[{"finish_reason":"tool_calls","message":{"role":"assistant","tool_calls":[{"id":"r","type":"function","function":{"name":"review_action","arguments":{"request_id":"review_7","decision":"approve"}}}]}}]}"#;
+        let reply = decode_review(object, false).unwrap();
+        let call = crate::Call::decode(&reply.message, 0).unwrap();
+        assert_eq!(call.name, "review_action");
+        assert_eq!(call.arguments["request_id"], "review_7");
+        assert_eq!(call.arguments["decision"], "approve");
+        for key in ["decision", "request_id"] {
+            let duplicate = object.replace(
+                r#""arguments":{"#,
+                &format!(r#""arguments":{{"{key}":"ask","#),
+            );
+            assert!(decode_review(&duplicate, false).is_none());
+        }
+        assert!(decode_review(object, true).is_none());
     }
 
     #[test]

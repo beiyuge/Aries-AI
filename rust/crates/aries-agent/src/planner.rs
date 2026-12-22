@@ -23,7 +23,6 @@ pub(super) struct Planner {
     failures: u8,
     calls_without_progress: u8,
     refreshed: bool,
-    asked_for_call: bool,
 }
 
 impl Planner {
@@ -72,7 +71,6 @@ impl Planner {
         self.calls_without_progress = 0;
         self.read.progress();
         self.refreshed = false;
-        self.asked_for_call = false;
     }
     pub fn invalidate(&mut self) {
         self.read.invalidate();
@@ -164,16 +162,20 @@ impl Agent {
     /// This budget is independent of network failures, including when their
     /// retry count is configured as zero.
     fn retry_tools(&mut self, reason: &str) -> Effect {
+        self.retry_proposal("retry_tools", reason)
+    }
+
+    fn retry_proposal(&mut self, code: &'static str, reason: &str) -> Effect {
         let p = &mut self.planner;
         p.invalid_turns += 1;
-        p.last_error = Some("retry_tools");
+        p.last_error = Some(code);
         let guide = if p.read.report.is_some() {
             "本次已结束读取，仅选择 available_tools 中的一个工具做最后汇报"
         } else {
             "请从 available_tools 重新选择，只读可合并，操作一次一个，先读取再操作"
         };
         p.status = format!("{reason}。本轮未执行任何工具。{guide}。");
-        p.conversation.retry(&p.status);
+        p.conversation.retry_with(code, &p.status);
         if p.read.report.is_some() && p.invalid_turns > 1 {
             return done(
                 Terminal::Stop,
@@ -238,6 +240,18 @@ impl Agent {
                 ));
             }
         }
+        // Asking permission in prose is not a tool proposal. Do not expose
+        // repeated variants as user prompts or erase the last real read. A
+        // corrected call still crosses validation, review and re-observation.
+        if !bounded
+            && let Some((a, _)) = &action
+            && matches!(a.name.as_str(), "interact" | "take_over" | "finish")
+            && !missing_tools(a.message())
+            && self.asks_for_tool_permission(a.message())
+        {
+            return self.retry_proposal("approval_by_tool",
+                "智能审批需要实际调用。根据刚读取的 ID 直接调用 tap、long_press 等对应工具，由系统审批。没有目标就先 read_screen；不要向用户索取操作许可");
+        }
         self.planner.invalid_turns = 0;
         self.planner.calls_without_progress += 1;
         let Some((mut a, explicit_path)) = action else {
@@ -259,15 +273,6 @@ impl Agent {
             self.planner.invalidate();
             self.flow = Workflow::RefreshTools;
             return self.observe(false);
-        }
-        if matches!(a.name.as_str(), "interact" | "take_over")
-            && !bounded
-            && !self.planner.asked_for_call
-            && self.asks_for_tool_permission(a.message())
-        {
-            self.planner.asked_for_call = true;
-            return self.reject("approval_by_tool",
-                "本轮没有执行或授权操作。请直接调用对应的设备工具，由系统核对实际目标并审批。仅在缺少用户信息或必须人工操作时请求用户协助。");
         }
         if a.name != "wait" {
             self.planner.read.end_streak();

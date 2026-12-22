@@ -112,6 +112,7 @@ pub struct Control {
     pub editable: bool,
     // Host-only facts. Never pass node geometry, hints or paths through
     // read_screen or accept them as arguments to a model tool.
+    pub caption: Option<String>,
     pub bounds: Option<[i32; 4]>,
     pub focused: bool,
     pub pager: bool,
@@ -149,6 +150,24 @@ pub struct Observation {
 }
 
 impl Observation {
+    /// A caption must come from the same device-side subtree as the action.
+    /// It never substitutes for a missing ID or overrides a named button.
+    pub fn action_label(&self, id: &str) -> Option<&str> {
+        let label = self.targets.get(id)?;
+        if label.trim().is_empty()
+            && !self.window_key.is_empty()
+            && let Some(control) = self.controls.get(id)
+            && (control.clickable || control.long_clickable)
+            && !control.disabled
+            && !control.editable
+            && control.checked.is_none()
+            && let Some(caption) = &control.caption
+        {
+            return Some(caption);
+        }
+        Some(label)
+    }
+
     /// A missing window key needs an exact frame match in addition to this check.
     pub fn same_window(&self, other: &Self) -> bool {
         self.package == other.package

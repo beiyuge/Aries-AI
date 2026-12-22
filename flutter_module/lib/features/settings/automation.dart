@@ -150,11 +150,24 @@ class _AutomationState extends State<_Automation> {
               local ? AutomationCopy.localNote : AutomationCopy.reasoningNote,
             ),
             if (!local)
-              EffortOptions(
-                value: options.reasoning,
-                choose: !editable
-                    ? null
-                    : (key) => widget.submit(SettingsCommand.reasoning, key),
+              FilledButton.tonal(
+                key: const ValueKey('settings-effort'),
+                onPressed: editable
+                    ? () => widget.submit(SettingsCommand.reasoningMenu)
+                    : null,
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Flexible(
+                      child: Text(AutomationCopy.selected(options.reasoning)),
+                    ),
+                    AnimatedRotation(
+                      turns: options.choosingEffort == true ? .5 : 0,
+                      duration: AriesMotion.time(context, AriesMotion.effects),
+                      child: const Icon(Icons.expand_less_rounded),
+                    ),
+                  ],
+                ),
               ),
           ],
         ),
@@ -265,6 +278,106 @@ class _AutomationState extends State<_Automation> {
           ],
         ),
       ],
+    );
+  }
+}
+
+/// The host owns back, stale frames and persistence. Keep the sheet outside
+/// the settings scroll view so opening it cannot move the selected row.
+class _EffortSheet extends StatelessWidget {
+  const _EffortSheet({required this.current, required this.submit});
+  final String? current;
+  final _Submit submit;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    void dismiss() => submit(SettingsCommand.reasoningMenu);
+    return AnimatedSwitcher(
+      duration: AriesMotion.time(context, AriesMotion.reveal),
+      reverseDuration: AriesMotion.time(context, AriesMotion.exit),
+      switchInCurve: AriesMotion.enter,
+      switchOutCurve: Curves.easeIn,
+      transitionBuilder: (child, animation) => Stack(
+        fit: StackFit.expand,
+        children: [
+          FadeTransition(
+            opacity: animation,
+            child: ModalBarrier(
+              color: colors.scrim.withValues(alpha: .38),
+              semanticsLabel: '关闭思考强度选择',
+              onDismiss: dismiss,
+            ),
+          ),
+          SafeArea(
+            bottom: false,
+            child: Align(
+              alignment: Alignment.bottomCenter,
+              child: SlideTransition(
+                position: Tween(
+                  begin: const Offset(0, 1),
+                  end: Offset.zero,
+                ).animate(animation),
+                child: child,
+              ),
+            ),
+          ),
+        ],
+      ),
+      layoutBuilder: (child, outgoing) => Stack(
+        fit: StackFit.expand,
+        children: [
+          for (final old in outgoing)
+            IgnorePointer(child: ExcludeSemantics(child: old)),
+          ?child,
+        ],
+      ),
+      child: current == null
+          ? null
+          : Material(
+              key: const ValueKey('settings-effort-sheet'),
+              color: colors.surfaceContainerHigh,
+              borderRadius: const BorderRadius.vertical(
+                top: Radius.circular(Expressive.large),
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: SafeArea(
+                top: false,
+                child: SizedBox(
+                  width: 560,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(20, 12, 8, 0),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                AutomationCopy.reasoning,
+                                style: Theme.of(context).textTheme.titleLarge,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                            CloseButton(onPressed: dismiss),
+                          ],
+                        ),
+                      ),
+                      Flexible(
+                        child: EffortOptions(
+                          sheet: true,
+                          current: current!,
+                          choose: (value) => value == current
+                              ? dismiss()
+                              : submit(SettingsCommand.reasoning, value),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
     );
   }
 }

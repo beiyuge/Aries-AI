@@ -420,6 +420,7 @@ enum SettingsCommand {
   codeWrap,
   codeNumbers,
   codeCollapse,
+  reasoningMenu,
 }
 
 class SettingsSwatch {
@@ -526,6 +527,7 @@ class SettingsAutomation {
     required this.editable,
     required this.webTools,
     required this.shizukuTools,
+    this.choosingEffort,
   });
   String level;
   String reasoning;
@@ -533,6 +535,7 @@ class SettingsAutomation {
   bool editable;
   bool webTools;
   bool shizukuTools;
+  bool? choosingEffort;
 }
 
 class SettingsFrame {

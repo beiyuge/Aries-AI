@@ -137,6 +137,7 @@ internal class AndroidTaskDevice(
                                 if (node.longClickable) put("longClickable", true)
                                 if (node.editable) put("editable", true)
                                 if (spec.reviewEnabled) {
+                                    node.caption?.let { put("caption", it) }
                                     if (node.focused) put("focused", true)
                                     if (node.pager) put("pager", true)
                                     if (node.clickable || node.longClickable || node.editable || node.checked != null || node.pager) {

@@ -230,6 +230,7 @@ enum SettingsCommand {
   codeWrap,
   codeNumbers,
   codeCollapse,
+  reasoningMenu,
 }
 
 /// Only the current page crosses this channel. Downloads use an index into the
@@ -1622,6 +1623,7 @@ class SettingsAutomation {
     required this.editable,
     required this.webTools,
     required this.shizukuTools,
+    this.choosingEffort,
   });
 
   String level;
@@ -1636,6 +1638,8 @@ class SettingsAutomation {
 
   bool shizukuTools;
 
+  bool? choosingEffort;
+
   List<Object?> _toList() {
     return <Object?>[
       level,
@@ -1644,6 +1648,7 @@ class SettingsAutomation {
       editable,
       webTools,
       shizukuTools,
+      choosingEffort,
     ];
   }
 
@@ -1659,6 +1664,7 @@ class SettingsAutomation {
       editable: result[3]! as bool,
       webTools: result[4]! as bool,
       shizukuTools: result[5]! as bool,
+      choosingEffort: result[6] as bool?,
     );
   }
 
@@ -1671,7 +1677,7 @@ class SettingsAutomation {
     if (identical(this, other)) {
       return true;
     }
-    return _deepEquals(level, other.level) && _deepEquals(reasoning, other.reasoning) && _deepEquals(autoStart, other.autoStart) && _deepEquals(editable, other.editable) && _deepEquals(webTools, other.webTools) && _deepEquals(shizukuTools, other.shizukuTools);
+    return _deepEquals(level, other.level) && _deepEquals(reasoning, other.reasoning) && _deepEquals(autoStart, other.autoStart) && _deepEquals(editable, other.editable) && _deepEquals(webTools, other.webTools) && _deepEquals(shizukuTools, other.shizukuTools) && _deepEquals(choosingEffort, other.choosingEffort);
   }
 
   @override

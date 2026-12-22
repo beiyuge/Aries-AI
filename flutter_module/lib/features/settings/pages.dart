@@ -36,14 +36,20 @@ class _Page extends StatelessWidget {
       SettingsDestination.membership => _Membership(frame),
     };
     final models = frame.connection?.models;
+    final options = frame.automation;
+    final choosingEffort =
+        frame.page == SettingsDestination.automation &&
+        options?.editable == true &&
+        options?.choosingEffort == true &&
+        frame.provider != SettingsProvider.local;
     final padding = frame.palette.padding;
     return Stack(
       fit: StackFit.expand,
       children: [
         ExcludeFocus(
-          excluding: models != null,
+          excluding: models != null || choosingEffort,
           child: ExcludeSemantics(
-            excluding: models != null,
+            excluding: models != null || choosingEffort,
             child: Scaffold(
               appBar: root && frame.embedded
                   ? null
@@ -115,6 +121,13 @@ class _Page extends StatelessWidget {
                   ],
                 ),
         ),
+        if (frame.page == SettingsDestination.automation)
+          _EffortSheet(
+            current: choosingEffort
+                ? AutomationCopy.selected(options?.reasoning)
+                : null,
+            submit: submit,
+          ),
         if (busy) const ModalBarrier(dismissible: false),
       ],
     );

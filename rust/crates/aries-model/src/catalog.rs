@@ -343,8 +343,8 @@ const CATALOG: &[Tool] = &[
     tool!(Screen, "home", "返回系统桌面。"),
     tool!(Always,"wait","等待指定毫秒后重新观察。","duration_ms": Integer(1,60000) => true),
     tool!(Always,"note","仅在本次任务内保存简短笔记。","text": Text(512) => true),
-    tool!(Always,"interact","向用户询问完成任务所缺的信息。","message": Text(512) => true),
-    tool!(Always,"take_over","仅在需要人工处理时请求接管。","message": Text(512) => true),
+    tool!(Always,"interact","只询问完成任务所缺的信息，例如用户要选哪一项。不要询问点击等操作许可，直接调用对应工具，由系统审批。","message": Text(512) => true),
+    tool!(Always,"take_over","仅在需要人工处理时请求接管，不用于请求工具授权。","message": Text(512) => true),
     tool!(Screen,"report_visible","只需回答看到了什么时，选取本次观察中与用户问题相关的可见文字 ID（1 到 10 项）。设备会直接引用原文返回主助手，结束本次任务。禁止用于证明操作成功。","ids": VisibleIds => true),
     tool!(Screen,"finish","在观察证据确认目标已达成后汇报结果。","message": Text(1024) => true),
 ];
