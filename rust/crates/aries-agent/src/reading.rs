@@ -187,7 +187,7 @@ impl Reading {
         if !self.ids.contains(&id) || o.controls.get(&key).is_some_and(|c| c.editable) {
             return None;
         }
-        excerpt(o.targets.get(&key)?)
+        excerpt(o.action_label(&key)?)
     }
 
     pub fn quote(&self, o: &Observation, ids: &str) -> Option<String> {

@@ -223,8 +223,12 @@ impl Conversation {
         if let Some(result) = &self.previous_result {
             current["previous_result"] = result.clone();
         }
+        let mut system = instructions(scope, !o.lists.is_empty());
+        if c.level == aries_core::Level::Smart && scope.offers("tap") {
+            system.push_str("智能模式下，工具含 intent 时请填写本步目的。navigate 进入页面，inspect 打开内容查看，focus 聚焦，search 搜索，menu 打开菜单，browse 翻页，edit 修改，commit 最终发送、提交、授权或确认。根据当前调用的真实效果选择，不要把后续提交算在前面的浏览步骤上。优先选有文字的真实控件 ID，遇到同名目标时选 actions 包含所需工具的控件。");
+        }
         let mut out = vec![
-            Message::text("system", instructions(scope, !o.lists.is_empty())),
+            Message::text("system", system),
             Message::text("user", current.to_string()),
         ];
         // Only drop whole historical pairs; the latest tool receipt is mandatory.

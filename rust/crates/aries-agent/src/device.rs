@@ -22,6 +22,10 @@ impl Agent {
         }
         let visited = self.access.visited.contains(action.field("package"));
         match aries_policy::action(&action, &self.observation, self.config.level, visited) {
+            Decision::Allow if self.needs_step_review(&action) => {
+                let message = aries_policy::confirmation(&action, &self.observation);
+                self.confirm_device(action, message)
+            }
             Decision::Allow => self.dispatch(action),
             Decision::Manual(m) => self.manual(m),
             Decision::Deny(m) => failed(m),
@@ -65,8 +69,10 @@ impl Agent {
             Ok(point) => point,
             Err(msg) => return self.reject("invalid_point", msg),
         };
+        let tap_key = self.stable_tap(o, &action).map(str::to_owned);
         self.planner.invalidate();
         Effect::Dispatch {
+            tap_key,
             point,
             swipe,
             action,
@@ -98,6 +104,7 @@ impl Agent {
         );
         if sent {
             self.steps += 1;
+            self.access.retargeted = false;
             self.recovery = Recovery::default();
         }
         match action.name.as_str() {
@@ -203,7 +210,7 @@ impl Agent {
             Some(Pending::Read(pkg)) => {
                 self.access.consent.insert(pkg);
             }
-            Some(Pending::Approve(op)) => {
+            Some(Pending::Approve(op, _)) => {
                 if let Operation::Device(a) = &op
                     && a.name == "launch"
                 {

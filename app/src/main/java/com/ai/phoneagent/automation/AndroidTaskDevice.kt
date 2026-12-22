@@ -137,6 +137,7 @@ internal class AndroidTaskDevice(
                                 if (node.longClickable) put("longClickable", true)
                                 if (node.editable) put("editable", true)
                                 if (spec.reviewEnabled) {
+                                    screen.fixedTaps[node.id]?.let { put("tapKey", it) }
                                     node.caption?.let { put("caption", it) }
                                     if (node.focused) put("focused", true)
                                     if (node.pager) put("pager", true)
@@ -186,7 +187,11 @@ internal class AndroidTaskDevice(
                 return blocked("review_changed")
             }
         }
-        val action = DeviceAction(name, fields, swipe, point, list)
+        val tapKey = effect["tapKey"]?.jsonPrimitive?.content
+        if (tapKey != null && (!spec.reviewEnabled || name != "tap" || fields.keys != setOf("id"))) {
+            return dispatchEvent("INVALID_ARGUMENT")
+        }
+        val action = DeviceAction(name, fields, swipe, point, list, tapKey)
         disconnected()?.let { return blocked(it) }
         if (!prepared || isStopping()) return dispatchEvent("DENIED")
         val expected = effect.string("key")

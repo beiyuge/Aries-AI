@@ -121,8 +121,7 @@ internal class AndroidTaskHost(
         // The log still contains only the short resource label, never a target.
         val message = when {
             detail == null -> label
-            progress == "smart_no_origin" || progress == "smart_manual" ||
-                progress == "smart_unavailable" || progress == "smart_required" -> "$label\n$detail"
+            progress.startsWith("smart_") && effect.string("type") == "ask" -> "$label\n$detail"
             else -> detail
         }
         return task.copy(
@@ -171,6 +170,12 @@ internal class AndroidTaskHost(
         "read" -> R.string.automation_engine_log_read
         "retry" -> R.string.automation_engine_log_retry
         "smart_review" -> R.string.automation_smart_review
+        "smart_navigation" -> R.string.automation_smart_navigation
+        "smart_retarget" -> R.string.automation_smart_retarget
+        "smart_requested" -> R.string.automation_smart_requested
+        "smart_target" -> R.string.automation_smart_target
+        "smart_critical" -> R.string.automation_smart_critical
+        "smart_read_consent" -> R.string.automation_smart_read_consent
         "smart_approved" -> R.string.automation_smart_approved
         "smart_manual" -> R.string.automation_smart_manual
         "smart_unavailable" -> R.string.automation_smart_unavailable

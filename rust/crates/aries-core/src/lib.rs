@@ -113,6 +113,9 @@ pub struct Control {
     // Host-only facts. Never pass node geometry, hints or paths through
     // read_screen or accept them as arguments to a model tool.
     pub caption: Option<String>,
+    /// Opaque Android identity of a fixed tap target outside scrolling rows.
+    /// Never sent to either model or accepted from a tool call.
+    pub tap_key: Option<String>,
     pub bounds: Option<[i32; 4]>,
     pub focused: bool,
     pub pager: bool,
@@ -127,7 +130,7 @@ pub struct Observation {
     /// Stable signature of the surface and visible targets (independent of transient screen ids).
     pub key: String,
     /// Structural key independent of whether a screenshot was attached. Only used
-    /// for progress checks. Approval and dispatch always require the complete key.
+    /// for progress checks. It never authorizes a dispatch.
     pub content_key: String,
     /// Host-only display/window/task identity. Never authorizes an input or an image.
     pub window_key: String,
@@ -359,6 +362,8 @@ pub enum Effect {
     Dispatch {
         action: Action,
         key: String,
+        #[serde(rename = "tapKey", skip_serializing_if = "Option::is_none")]
+        tap_key: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         swipe: Option<gesture::Swipe>,
         #[serde(skip_serializing_if = "Option::is_none")]

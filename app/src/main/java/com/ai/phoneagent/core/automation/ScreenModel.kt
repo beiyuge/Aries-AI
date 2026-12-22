@@ -53,6 +53,8 @@ data class ScreenElement(
     /** A single visible text child can name an otherwise empty tap target.
      * Kept separate so read_screen IDs and driver fingerprints do not change. */
     val caption: String? = null,
+    /** Class of a fixed, individually named button. Never set on list items. */
+    internal val fixedClass: String? = null,
 ) {
     val fingerprint get() = listOf(bounds, role, label, viewId, enabled, checked, selected)
 }
@@ -71,6 +73,38 @@ data class ScreenSnapshot(
 ) {
     fun element(id: Int): ScreenElement? =
             elements.getOrNull(id - 1)?.takeIf { it.id == id } ?: elements.firstOrNull { it.id == id }
+
+    // Computed only for smart reviews and their final recheck. An unrelated
+    // ticker may update, but the actual control, path and geometry must not.
+    // The host sends opaque identities to Rust, never view IDs or node paths.
+    internal val fixedTaps: Map<Int, String> by lazy {
+        if (protectedContent || actionIdentity == null) return@lazy emptyMap()
+        val candidates = elements.filter { it.fixedClass != null }
+        // Bound overlap checks on very large trees. The normal whole-tree
+        // comparison still applies when a page has too many candidates.
+        if (candidates.isEmpty() || candidates.size > 128) return@lazy emptyMap()
+        val names = elements.groupingBy { it.label.ifBlank { it.caption.orEmpty() }.trim() }.eachCount()
+        val hash = MessageDigest.getInstance("SHA-256")
+        buildMap {
+            for (node in candidates) {
+                val box = node.bounds ?: continue
+                val name = node.label.trim()
+                if (names[name] != 1 || !node.actionAnchor || !node.clickable || !node.enabled ||
+                    node.editable || node.checkable || node.password || node.scrollable || !node.visible ||
+                    node.nodePath.isEmpty() || name.isBlank()) continue
+                if (elements.any { other ->
+                        other.id != node.id && (other.clickable || other.editable || other.longClickable || other.checkable) &&
+                            other.bounds?.contains(box.centerX(), box.centerY()) == true
+                    }) continue
+                for (part in listOf(node.nodePath.toString(), node.viewId.orEmpty(), node.fixedClass.orEmpty(),
+                        box.flattenToString(), node.role, node.label, node.fullText, node.longClickable.toString(),
+                        node.selected.toString())) {
+                    hash.update("${part.length}:$part".toByteArray())
+                }
+                put(node.id, Base64.getEncoder().encodeToString(hash.digest()))
+            }
+        }
+    }
 }
 
 internal const val SCREEN_TEXT_LIMIT = 300
@@ -244,11 +278,18 @@ private class TreeWalker(
         return current
     }
 
-    private fun walk(node: AccessibilityNodeInfo, depth: Int, insideControl: Boolean, parent: ListContext?) {
+    private fun walk(
+        node: AccessibilityNodeInfo, depth: Int, insideControl: Boolean, parent: ListContext?,
+        fixedArea: Boolean = true,
+    ) {
         if (depth > 48) {
             if (node.childCount > 0) protectedContent = true
             return
         }
+        // A scrolling ancestor can exist even when there is no usable
+        // ScrollRegion (a custom list, off-screen view or truncated tree).
+        val fixed = digest != null && fixedArea && !insideControl && parent == null &&
+            !node.isScrollable && node.collectionInfo == null && node.collectionItemInfo == null
         for (i in 0 until node.childCount) {
             val child = node.getChild(i) ?: continue
             path.add(i)
@@ -262,10 +303,10 @@ private class TreeWalker(
             val interactive = insideControl || child.interactive()
             inspect(child, bounds, text, interactive)
             val index = items.size
-            collectItem(child, bounds, text)
+            collectItem(child, bounds, text, fixed)
             val visible = items.size > index
-            walk(child, depth + 1, interactive, listContext(child, bounds, parent))
-            if (digest != null && visible && items.size == index + 2) {
+            walk(child, depth + 1, interactive, listContext(child, bounds, parent), fixed)
+            if (digest != null && visible && items.size > index + 1) {
                 bindCaption(index)
             }
             path.removeAt(path.lastIndex)
@@ -277,19 +318,36 @@ private class TreeWalker(
     // copy another button's name, or choose one of several row actions.
     private fun bindCaption(index: Int) {
         val parent = items[index]
-        val child = items[index + 1]
         if (parent.label.isNotBlank() || !parent.actionAnchor || parent.editable || parent.checkable ||
-            parent.scrollable || child.role != "文本" || child.clickable || child.longClickable ||
-            child.scrollable || child.label.isBlank() || child.fullText.trim() != child.label.trim() ||
-            child.bounds == null || parent.bounds?.contains(child.bounds) != true) return
-        items[index] = parent.copy(caption = child.label)
+            parent.scrollable || parent.fullText.isNotBlank()) return
+        var caption: String? = null
+        for (i in index + 1 until items.size) {
+            val child = items[i]
+            if (child.clickable || child.longClickable || child.editable || child.password || child.checkable ||
+                child.scrollable || child.selected || child.bounds == null ||
+                parent.bounds?.contains(child.bounds) != true) return
+            // Some apps also expose a blank, focusable decoration in the row.
+            if (child.label.isBlank() && child.fullText.isBlank() && child.role.isBlank()) continue
+            if (caption != null || child.role != "文本" || child.label.isBlank() ||
+                child.fullText.trim() != child.label.trim() || child.label.length >= SCREEN_TEXT_LIMIT) return
+            caption = child.label
+        }
+        if (caption != null) items[index] = parent.copy(caption = caption)
     }
 
-    private fun collectItem(child: AccessibilityNodeInfo, bounds: Rect, text: String) {
+    private fun collectItem(child: AccessibilityNodeInfo, bounds: Rect, text: String, fixed: Boolean = false) {
         if (!child.isVisibleToUser || bounds.isEmpty || !Rect.intersects(display, bounds)) return
         if (!child.isPassword && !child.isFocusable && !child.interactive() && text.isBlank()) return
         val label = if (child.isPassword) "****" else labelText(child).take(SCREEN_TEXT_LIMIT)
+        val fixedClass = if (fixed && digest != null && child.isClickable && child.isEnabled &&
+            child.childCount == 0 && child.collectionItemInfo == null && child.collectionInfo == null &&
+            !child.isPassword && !child.isEditable && !child.isCheckable && !child.isScrollable &&
+            !child.isFocused && child.stateDescription.isNullOrBlank() && child.hintText.isNullOrBlank() &&
+            label.isNotBlank() && display.contains(bounds) &&
+            (label == text || (child.text?.toString() == label && child.contentDescription?.toString() == label))
+        ) child.className?.toString() else null
         items += ScreenElement(
+            fixedClass = fixedClass,
             id = 0, role = roleOf(child), label = label,
             fullText = if (child.isPassword) "" else text.take(SCREEN_TEXT_LIMIT),
             bounds = bounds, clickable = child.isClickable, longClickable = child.isLongClickable,

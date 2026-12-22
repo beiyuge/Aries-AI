@@ -544,6 +544,14 @@ pub fn action(a: &Action, obs: &Observation, level: Level, visited: bool) -> Dec
             "允许在 {pkg} 中把闹钟滚轮调到 {time}？本次仅调整时间，保存需另行确认。"
         ));
     }
+    Decision::Confirm(confirmation(a, obs))
+}
+
+/// Only device facts appear in a prompt. A model-declared final action
+/// needs confirmation even when its label resembles a navigation button.
+pub fn confirmation(a: &Action, obs: &Observation) -> String {
+    let pkg = &obs.package;
+    let target = obs.action_label(a.field("id")).unwrap_or("");
     let operation = match a.name.as_str() {
         "type" => "输入文字",
         "longpress" => "长按",
@@ -560,14 +568,12 @@ pub fn action(a: &Action, obs: &Observation, level: Level, visited: bool) -> Dec
     } else {
         String::new()
     };
-    let detail = if editing {
+    let detail = if a.name == "type" {
         format!("\n输入内容「{}」", excerpt(a.field("text"), 80))
     } else if a.name == "swipe" {
         format!("\n从 [{}] 滑到 [{}]", a.field("start"), a.field("end"))
     } else {
         String::new()
     };
-    Decision::Confirm(format!(
-        "允许在 {pkg} 中{operation}{hint}？仅本次有效。{detail}"
-    ))
+    format!("允许在 {pkg} 中{operation}{hint}？仅本次有效。{detail}")
 }

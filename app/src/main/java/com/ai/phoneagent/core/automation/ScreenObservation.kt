@@ -59,6 +59,12 @@ internal data class ScreenObservation(
     }
 
     fun matchesTree(fresh: ScreenSnapshot?, action: DeviceAction): Boolean {
+        action.tapKey?.let { key ->
+            if (key.isEmpty() || action.name != "tap" || action.fields.keys != setOf("id") ||
+                action.point != null || action.list != null || action.swipe != null) return false
+            val id = action.fields["id"]?.toIntOrNull() ?: return false
+            return snapshot?.fixedTaps?.get(id) == key && fresh?.fixedTaps?.get(id) == key
+        }
         if (action.name == "adjust_time" || action.name == "save_alarm") {
             val original = snapshot?.alarmPicker ?: return false
             val candidate = fresh?.alarmPicker ?: return false
@@ -103,6 +109,10 @@ internal data class ScreenObservation(
         ) return false
         if (action.name == "adjust_time" || action.name == "save_alarm") return true
         if (canBindScroll(action)) return fresh.canBindScroll(action)
+        if (action.tapKey != null) {
+            return windowKey.isNotEmpty() && windowKey == fresh.windowKey &&
+                ((image == null) == (fresh.image == null) || (image == null && target.taskId != null))
+        }
         // Virtual input must have a fresh image at injection. A strictly
         // semantic control can acquire that image lazily, after the read.
         if (image == null && fresh.image != null) {

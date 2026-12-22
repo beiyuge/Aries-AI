@@ -103,7 +103,9 @@ impl Agent {
             );
         }
         if let Some(op) = self.access.approved.take() {
-            if !op.still_applies(&previous, o) || !matches!(self.read_policy(), Decision::Allow) {
+            if !matches!(self.read_policy(), Decision::Allow)
+                || !(op.still_applies(&previous, o) || self.same_navigation(&op, &previous))
+            {
                 if matches!(&op,Operation::Device(a) if a.name == "save_alarm") {
                     return done(Terminal::Stop, "确认后闹钟编辑页发生变化，未保存");
                 }

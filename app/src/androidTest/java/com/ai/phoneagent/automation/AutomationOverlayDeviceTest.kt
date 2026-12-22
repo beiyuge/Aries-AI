@@ -30,6 +30,21 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.koin.core.context.GlobalContext
 
+/** Only draw the test panel with its synthetic question, never other windows. */
+internal suspend fun View.captureTestPanel(name: String) {
+    if (InstrumentationRegistry.getArguments().getString("captureUi") != "true") return
+    delay(600)
+    val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+    try {
+        draw(Canvas(bitmap))
+        File(context.cacheDir, "panel-$name.png").outputStream().use {
+            assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it))
+        }
+    } finally {
+        bitmap.recycle()
+    }
+}
+
 /** Run on the isolated AVD with its accessibility service enabled, without a host Activity. */
 @RunWith(AndroidJUnit4::class)
 class AutomationOverlayDeviceTest {
@@ -63,17 +78,6 @@ class AutomationOverlayDeviceTest {
                     overlay.render(next, "test")
                     return next
                 }
-                suspend fun capture(name: String) {
-                    if (args.getString("captureUi") != "true") return
-                    delay(600)
-                    // Only render the test panel with its hard-coded, synthetic question.
-                    val bitmap = Bitmap.createBitmap(panel.width, panel.height, Bitmap.Config.ARGB_8888)
-                    panel.draw(Canvas(bitmap))
-                    File(service.cacheDir, "panel-$name.png").outputStream().use {
-                        assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it))
-                    }
-                    bitmap.recycle()
-                }
 
                 withTimeout(8_000) { while (!panel.isAttachedToWindow || !panel.isLaidOut) delay(50) }
                 assertEquals(LayoutParams.TYPE_ACCESSIBILITY_OVERLAY, (panel.layoutParams as LayoutParams).type)
@@ -92,7 +96,7 @@ class AutomationOverlayDeviceTest {
                 assertTrue((panel.layoutParams as LayoutParams).flags and LayoutParams.FLAG_NOT_FOCUSABLE != 0)
                 assertFalse(runtime.submit(initial.runId, 3, ControlEvent("accept", token = 2)))
                 awaitPanelLayout(panel)
-                capture("confirm")
+                panel.captureTestPanel("confirm")
                 positive.performClick()
                 positive.performClick()
                 assertEquals(ControlEvent("accept", token = 3), consume())
@@ -106,7 +110,7 @@ class AutomationOverlayDeviceTest {
                 assertFalse(positive.isEnabled)
                 answer.setText("07:30")
                 assertTrue(positive.isEnabled)
-                capture("input")
+                panel.captureTestPanel("input")
                 positive.performClick()
                 assertEquals(ControlEvent("accept", "07:30", 4), consume())
                 assertTrue(answer.text.isEmpty())

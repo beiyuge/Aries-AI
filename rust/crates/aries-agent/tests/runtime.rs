@@ -734,6 +734,41 @@ fn inspection_never_falls_back_to_an_unrelated_app_or_display() {
 }
 
 #[test]
+fn smart_progress_distinguishes_policy_and_user_prompts_from_invalid_reviews() {
+    for (user, intent, reason) in [
+        ("打开文章列表，点击前先问我", "navigate", "smart_requested"),
+        ("打开文章列表", "commit", "smart_critical"),
+        ("打开文章列表", "inspect", "smart_unavailable"),
+    ] {
+        let mut task = request(Some(false), false);
+        task.config.level = aries_core::Level::Smart;
+        task.config.user_request = Some(user.into());
+        let mut events = vec![
+            ready(),
+            frame(false),
+            read(),
+            frame(false),
+            call("tap", json!({"id":1,"intent":intent})),
+        ];
+        if reason == "smart_unavailable" {
+            events.push(Event::Reviewed {
+                message: Some(json!({"role":"assistant","content":"approve"})),
+            });
+        }
+        events.push(Event::Cancel);
+        let (turns, end) = script(task, events);
+        let asks: Vec<_> = turns
+            .iter()
+            .filter(|t| t["status"] == "WAITING_CONFIRM")
+            .collect();
+        assert_eq!(asks.len(), 1);
+        assert_eq!(asks[0]["progress"], reason);
+        assert_eq!(end.steps, 0);
+        assert_eq!(end.status, Status::End(Terminal::Cancelled));
+    }
+}
+
+#[test]
 fn review_timeout_yields_one_human_prompt_without_dispatch_or_planner_retry() {
     for idle in [20_000, 180_000] {
         let mut task = request(Some(false), false);

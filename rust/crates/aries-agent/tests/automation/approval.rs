@@ -776,3 +776,316 @@ fn gallery_swipes_distinguish_photo_viewers_from_row_actions_and_nested_pagers()
     let r = review(bound(cfg, o).advance(swipe()));
     assert!(r.messages[1].content.contains("horizontal_pager"));
 }
+
+fn fixed(label: &str) -> Observation {
+    let mut o = chrome();
+    o.targets.insert("4".into(), label.into());
+    let node = o.controls.get_mut("4").unwrap();
+    node.role = "按钮".into();
+    node.tap_key = Some("native-only-anchor".into());
+    o
+}
+fn planned(intent: &str) -> Event {
+    call("tap", json!({"id":4,"intent":intent}))
+}
+
+#[test]
+fn a_captioned_button_is_searchable_by_its_own_id_without_disclosing_host_keys() {
+    let mut o = fixed("");
+    o.controls.get_mut("4").unwrap().caption = Some("图片".into());
+    o.targets.insert("6".into(), "图片".into());
+    let mut a = requested(search(), o.clone());
+    let screen = read(&mut a, o.clone());
+    assert_eq!(screen["elements"][3]["label"], "图片");
+    assert!(!screen.to_string().contains("native-only-anchor"));
+    reobserve(a.advance(call("find_element", json!({"query":"图片"}))));
+    let found = result(a.advance(observed(o.clone())), true, "matches");
+    let first = &found["data"]["matches"][0];
+    assert_eq!(first["id"], 4);
+    assert_eq!(first["actions"][0], "tap");
+    assert_eq!(first["label"], "图片");
+    assert!(!found.to_string().contains("native-only-anchor"));
+    let r = review(a.advance(tap(4)));
+    assert!(r.messages[1].content.contains("图片"));
+    o.controls.get_mut("4").unwrap().caption = Some("sk-secret".into());
+    let mut a = requested(search(), o.clone());
+    assert!(!read(&mut a, o).to_string().contains("sk-secret"));
+}
+
+#[test]
+fn review_sees_the_purpose_of_one_step_in_a_mixed_task_but_not_the_planner_transcript() {
+    let mut task = search();
+    task.goal = "在浏览器查找附近餐厅，选好后下单".into();
+    task.user_request = Some("在 Chrome 看看附近餐厅然后下单".into());
+    let o = fixed("美食推荐");
+    let mut a = bound(task.clone(), o.clone());
+    let r = review(a.advance(planned("navigate")));
+    let body = &r.messages[1].content;
+    let input: Value = serde_json::from_str(body).unwrap();
+    assert_eq!(input["proposal"]["model_intent"], "navigate");
+    assert_eq!(input["proposal"]["target"]["label"], "美食推荐");
+    assert_eq!(input["proposal"]["target"]["control"], "button");
+    assert!(
+        !body.contains("native-only-anchor")
+            && !body.contains(&task.goal)
+            && !body.contains("无关内容")
+    );
+    reobserve(a.advance(accept(&r.id)));
+    let Effect::Dispatch {
+        action: command, ..
+    } = a.advance(observed(o))
+    else {
+        panic!("expected reviewed tap")
+    };
+    assert_eq!(command.name, "tap");
+    assert_eq!(command.fields.len(), 1);
+    assert_eq!(command.field("id"), "4");
+    for label in [
+        "下单",
+        "提交订单",
+        "删除",
+        "发送",
+        "确认",
+        "同意",
+        "安装",
+        "登录",
+    ] {
+        prompt(
+            bound(task.clone(), fixed(label)).advance(planned("navigate")),
+            Prompt::Confirm,
+        );
+    }
+    // Even a generally allowed search/navigation label cannot downgrade a commit.
+    prompt(
+        bound(search(), fixed("搜索")).advance(planned("commit")),
+        Prompt::Confirm,
+    );
+    let mut other = fixed("餐厅对话");
+    other.package = "com.tencent.mm".into();
+    task.cloud = false;
+    prompt(
+        bound(task, other).advance(planned("navigate")),
+        Prompt::Confirm,
+    );
+}
+
+#[test]
+fn confirmed_tap_survives_only_unrelated_updates_to_the_same_physical_target() {
+    for human in [false, true] {
+        let mut a = bound(search(), fixed("雷军照片"));
+        let r = review(a.advance(planned("inspect")));
+        if human {
+            prompt(
+                a.advance(Event::Reviewed {
+                    message: Some(reply(&r.id, "ask")),
+                }),
+                Prompt::Confirm,
+            );
+            reobserve(a.advance(answer("")));
+        } else {
+            reobserve(a.advance(accept(&r.id)));
+        }
+        let mut fresh = fixed("雷军照片");
+        fresh.key = "banner-replaced".into();
+        fresh.targets.insert("5".into(), "促销倒计时 58 秒".into());
+        let Effect::Dispatch {
+            action,
+            key,
+            tap_key,
+            ..
+        } = a.advance(observed(fresh))
+        else {
+            panic!("asked again about an unchanged tap");
+        };
+        assert_eq!(key, "banner-replaced");
+        assert_eq!(tap_key.as_deref(), Some("native-only-anchor"));
+        assert_eq!(action.field("id"), "4");
+        assert_eq!(a.steps, 0);
+        reobserve(a.advance(executed(Dispatch::Dispatched)));
+        assert_eq!(a.steps, 1);
+    }
+    for problem in [
+        "key",
+        "window",
+        "bounds",
+        "selected",
+        "private",
+        "protected",
+        "absent",
+        "label",
+        "image",
+    ] {
+        let mut o = fixed("雷军照片");
+        let mut a = bound(search(), o.clone());
+        let r = review(a.advance(planned("inspect")));
+        reobserve(a.advance(accept(&r.id)));
+        o.key = "new".into();
+        let node = o.controls.get_mut("4").unwrap();
+        match problem {
+            "key" => node.tap_key = Some("different-view".into()),
+            "window" => o.window_key = "other-window".into(),
+            "bounds" => node.bounds = Some([5, 10, 300, 500]),
+            "selected" => node.selected = true,
+            "private" => o.package = "com.tencent.mm".into(),
+            "protected" => o.protected = true,
+            "absent" => node.tap_key = None,
+            "image" => o.has_image = true,
+            _ => {
+                o.targets.insert("4".into(), "另一张照片".into());
+            }
+        }
+        assert!(
+            !matches!(a.advance(observed(o)), Effect::Dispatch { .. }),
+            "{problem}"
+        );
+        assert_eq!(a.steps, 0);
+    }
+}
+
+#[test]
+fn navigation_shortcut_requires_user_app_control_and_intent_agreement() {
+    let o = fixed("图片");
+    let mut a = bound(search(), o.clone());
+    reobserve(a.advance(planned("navigate")));
+    let mut fresh = o.clone();
+    fresh.key = "unrelated change".into();
+    dispatched(a.advance(observed(fresh)), "tap");
+    for user in [
+        "在 Chrome 搜索，别点图片",
+        "用其他软件查看图片",
+        "用 Chrome 查新闻",
+    ] {
+        let mut task = search();
+        task.user_request = Some(user.into());
+        review(bound(task, o.clone()).advance(planned("navigate")));
+    }
+    let mut manual = search();
+    manual.user_request = Some("用 Chrome 打开图片之前先问我".into());
+    prompt(
+        bound(manual, o.clone()).advance(planned("navigate")),
+        Prompt::Confirm,
+    );
+    let mut a = bound(search(), fixed("图片"));
+    reobserve(a.advance(planned("navigate")));
+    let mut changed = fixed("删除");
+    changed.key = "new".into();
+    assert!(!matches!(
+        a.advance(observed(changed)),
+        Effect::Dispatch { .. }
+    ));
+}
+
+#[test]
+fn an_ambiguous_visual_tap_gets_one_automatic_retarget_without_consuming_an_input() {
+    let mut o = chrome();
+    o.controls.insert("6".into(), o.controls["4"].clone());
+    o.targets.insert("6".into(), "重叠背景".into());
+    let mut a = requested(search(), o.clone());
+    capture(&mut a, o.clone());
+    let point = || call("tap", json!({"element":[60,70],"intent":"inspect"}));
+    let messages = request(a.advance(point()), true);
+    let context: Value = serde_json::from_str(&messages[1].content).unwrap();
+    assert_eq!(context["previous_result"]["code"], "review_retarget");
+    assert_eq!(a.steps, 0);
+    read(&mut a, o.clone());
+    let r = review(a.advance(planned("inspect")));
+    assert_eq!(
+        r.tools[0]["function"]["parameters"]["properties"]["decision"]["enum"],
+        json!(["approve", "ask"])
+    );
+    reobserve(a.advance(accept(&r.id)));
+    dispatched(a.advance(observed(o.clone())), "tap");
+    let mut b = requested(search(), o.clone());
+    capture(&mut b, o);
+    request(b.advance(point()), true);
+    prompt(b.advance(point()), Prompt::Confirm);
+    assert_eq!(b.steps, 0);
+}
+
+#[test]
+fn reviewer_can_request_a_better_target_but_never_override_ask_or_retry_forever() {
+    let o = fixed("雷军照片");
+    let mut a = bound(search(), o.clone());
+    let r = review(a.advance(planned("inspect")));
+    assert!(r.tools[0].to_string().contains("retarget"));
+    assert!(!approved(&r.id, &reply(&r.id, "retarget")));
+    let messages = request(
+        a.advance(Event::Reviewed {
+            message: Some(reply(&r.id, "retarget")),
+        }),
+        false,
+    );
+    assert!(messages[1].content.contains("review_retarget"));
+    assert!(
+        !messages
+            .iter()
+            .any(|m| m.content.contains("native-only-anchor"))
+    );
+    let again = review(a.advance(planned("inspect")));
+    assert_ne!(again.id, r.id);
+    assert!(!again.tools[0].to_string().contains("retarget"));
+    prompt(
+        a.advance(Event::Reviewed {
+            message: Some(reply(&again.id, "retarget")),
+        }),
+        Prompt::Confirm,
+    );
+    assert_eq!(a.steps, 0);
+    for decision in ["ask", "unknown"] {
+        let mut a = bound(search(), o.clone());
+        let r = review(a.advance(planned("inspect")));
+        prompt(
+            a.advance(Event::Reviewed {
+                message: Some(reply(&r.id, decision)),
+            }),
+            Prompt::Confirm,
+        );
+        assert_eq!(a.steps, 0);
+    }
+}
+
+#[test]
+fn search_intent_needs_a_focused_search_field_and_keywords_from_the_user() {
+    let mut c = search();
+    c.goal = "搜索图片，再发送".into();
+    let mut o = chrome();
+    o.focused = true;
+    o.targets.insert("3".into(), "搜索或输入网址".into());
+    o.controls.insert(
+        "3".into(),
+        aries_core::Control {
+            editable: true,
+            focused: true,
+            ..Default::default()
+        },
+    );
+    let query = |text: &str| call("type", json!({"id":3,"text":text,"intent":"search"}));
+    let r = review(bound(c.clone(), o.clone()).advance(query("雷军 图片")));
+    assert!(r.messages[1].content.contains("搜索或输入网址"));
+    for text in ["雷军 新内容", "雷军\n图片"] {
+        prompt(
+            bound(c.clone(), o.clone()).advance(query(text)),
+            Prompt::Confirm,
+        );
+    }
+    prompt(
+        bound(c.clone(), o.clone()).advance(query("验证码")),
+        Prompt::TakeOver,
+    );
+    o.targets.insert("3".into(), "聊天框".into());
+    prompt(bound(c, o).advance(query("雷军 图片")), Prompt::Confirm);
+}
+
+#[test]
+fn a_declared_change_or_a_manual_request_cannot_use_the_navigation_shortcut() {
+    let mut manual = search();
+    manual.user_request = Some("用 Chrome 搜索图片，每次点击前先问我".into());
+    let o = fixed("搜索");
+    prompt(
+        bound(manual, o.clone()).advance(planned("search")),
+        Prompt::Confirm,
+    );
+    let r = review(bound(search(), o.clone()).advance(planned("edit")));
+    assert!(r.messages[1].content.contains("edit"));
+    dispatched(bound(search(), o).advance(planned("search")), "tap");
+}

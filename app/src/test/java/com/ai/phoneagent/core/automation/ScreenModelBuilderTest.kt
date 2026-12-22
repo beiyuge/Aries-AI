@@ -88,6 +88,10 @@ class ScreenModelBuilderTest {
         assertNull(caption(label(), node("删除", Rect(5, 27, 45, 47))).caption)
         assertNull(caption(node("图片", Rect(70, 15, 98, 26))).caption)
         assertNull(caption(label().apply { contentDescription = "删除" }).caption)
+        fun icon() = node(bounds = Rect(40, 8, 50, 26)).apply { isFocusable = true }
+        assertEquals("图片", caption(icon(), label()).caption)
+        assertNull(caption(icon().apply { isClickable = true }, label()).caption)
+        assertNull(caption(icon(), label(), label()).caption)
     }
 
     private fun clockPage(
@@ -108,6 +112,53 @@ class ScreenModelBuilderTest {
         val page = buildScreenSnapshot(root, 100, 100, listOf("确认支付"), bindActions = true)
         return ScreenObservation(1, page, PhoneAgentAccessibilityService.ScreenshotData(100, 100, pixelData),
             100, 100, ScreenTarget(3, "clock.app", false, 17))
+    }
+
+    @Test
+    fun smartTapMayIgnoreAnUnrelatedBannerOnlyWhenTheSameButtonIsBound() {
+        val before = clockPage("今日推荐 1", "图片")
+        val after = clockPage("今日推荐 2", "图片", pixelData = "Yg==")
+        val key = checkNotNull(before.snapshot?.fixedTaps?.get(2))
+        val approved = tapButton.copy(tapKey = key)
+        assertNotEquals(before.bindingKey, after.bindingKey)
+        assertFalse(before.matchesAction(after, tapButton))
+        assertTrue(before.matchesTree(after.snapshot, approved))
+        assertTrue(before.matchesAction(after, approved))
+        for (action in listOf(
+            tapPoint.copy(tapKey = key), approved.copy(name = "longpress"),
+            approved.copy(tapKey = "other"), approved.copy(fields = mapOf("id" to "1")),
+            approved.copy(fields = mapOf("id" to "2", "element" to "[500,650]")),
+        )) assertFalse(before.matchesAction(after, action))
+        for (changed in listOf(
+            clockPage(title = "删除"), clockPage(title = "确认支付"),
+            clockPage(title = "图片", enabled = false),
+            after.copy(target = checkNotNull(after.target).copy(window = 8)),
+            after.copy(width = 99), after.copy(image = null), after.copy(snapshot = null),
+        )) assertFalse(before.matchesAction(changed, approved))
+    }
+
+    @Test
+    fun fixedButtonKeysExcludeRowsDuplicateLabelsOverlapsAndMovedControls() {
+        fun button(label: String = "图片", y: Int = 10) =
+            node(label, Rect(5, y, 65, y + 30), clickable = true).apply { isEnabled = true }
+        fun keys(vararg items: AccessibilityNodeInfo): Map<Int, String> {
+            val root = tree(node(bounds = Rect(0, 0, 100, 100)), items.toList())
+            return buildScreenSnapshot(root, 100, 100, emptyList(), bindActions = true).fixedTaps
+        }
+        val first = checkNotNull(keys(button())[1])
+        assertEquals(first, keys(button(), button("视频", 60))[1])
+        assertNotEquals(first, keys(button(y = 11))[1])
+        assertNotEquals(first, keys(button().apply { isSelected = true })[1])
+        assertNotEquals(first, keys(button().apply { viewIdResourceName = "test:id/other" })[1])
+        assertNotEquals(first, keys(node(bounds = null), button())[1])
+        assertTrue(keys(button(), button(y = 60)).isEmpty())
+        assertTrue(keys(button(), button("发送")).isEmpty())
+        assertTrue(keys(button().apply { isCheckable = true }).isEmpty())
+        assertTrue(keys(button().apply { contentDescription = "删除" }).isEmpty())
+        val scroll = node(bounds = Rect(0, 0, 100, 100)).apply { isScrollable = true }
+        assertTrue(keys(tree(scroll, listOf(button()))).isEmpty())
+        val row = node(bounds = Rect(0, 0, 100, 100), clickable = true)
+        assertTrue(keys(tree(row, listOf(button()))).isEmpty())
     }
 
     @Test

@@ -410,7 +410,10 @@ class AndroidTaskHostDeviceTest {
     }
 
     @Test fun smartApprovalIsIsolatedAndRequiresTheOriginalTargetAfterTheReply(): Unit = runBlocking {
-        for (mode in listOf("approved", "offline", "stale")) {
+        for (mode in listOf("approved", "offline", "invalid", "ask", "stale")) {
+            val manual = mode in listOf("offline", "invalid", "ask")
+            val reason = strings.getString(if (mode == "ask") R.string.automation_smart_manual
+                else R.string.automation_smart_unavailable)
             val device = Device().apply { label = "收藏" }
             val controls = Channel<ControlEvent>(4)
             var reviews = 0
@@ -425,15 +428,15 @@ class AndroidTaskHostDeviceTest {
                 if (mode == "offline") throw java.io.IOException("private-provider-response")
                 if (mode == "stale") device.revision++
                 review.call("review_action", buildJsonObject {
-                    put("request_id", facts.string("request_id"))
-                    put("decision", "approve")
+                    put("request_id", if (mode == "invalid") "wrong-request" else facts.string("request_id"))
+                    put("decision", if (mode == "ask") "ask" else "approve")
                 }.toString())
             }
             val result = task(device, spec(level = AutomationLevel.SMART, original = "收藏文章"),
                 controls, reviewer = reviewer, onFrame = { frame ->
                     if (frame.status == TaskStatus.WAITING_CONFIRM) {
                         confirmations++
-                        assertTrue(frame.message.startsWith(strings.getString(R.string.automation_smart_unavailable)))
+                        assertTrue(frame.message.startsWith(reason))
                         assertTrue("收藏" in frame.message)
                         controls.send(ControlEvent("reject", token = frame.promptId))
                     }
@@ -451,12 +454,65 @@ class AndroidTaskHostDeviceTest {
                 }
             }
             assertEquals(1, reviews)
-            assertEquals(if (mode == "offline") 1 else 0, confirmations)
-            assertEquals(mode == "offline", strings.getString(R.string.automation_smart_unavailable) in result.log)
+            assertEquals(if (manual) 1 else 0, confirmations)
+            assertEquals(manual, reason in result.log)
             assertEquals(if (mode == "approved") 1 else 0, device.actions.size)
             assertEquals(device.actions.size, result.steps)
-            assertEquals(if (mode == "offline") TaskStatus.CANCELLED else TaskStatus.MODEL_REPORTED_COMPLETE, result.status)
+            assertEquals(if (manual) TaskStatus.CANCELLED else TaskStatus.MODEL_REPORTED_COMPLETE, result.status)
         }
+    }
+
+    @Test fun smartReviewCanRequestANewTargetWithoutAskingOrExecutingTheFirstTap(): Unit = runBlocking {
+        val user = "在 Chrome 搜索雷军并查看照片"
+        val device = Device().apply {
+            packageName = "com.android.chrome"
+            label = "推荐内容"
+        }
+        val ids = mutableSetOf<String>()
+        val reviewer = ApprovalAgent { request ->
+            val review = Turn(request, ids.size + 1)
+            val facts = Json.parseToJsonElement(review.messages.last().string("content")).jsonObject
+            val proposal = facts.getValue("proposal").jsonObject
+            assertEquals(user, facts.string("user_request"))
+            assertEquals(device.label, proposal.getValue("target").jsonObject.string("label"))
+            assertEquals("inspect", proposal.string("model_intent"))
+            assertTrue(device.actions.isEmpty())
+            assertEquals(ids.isEmpty(), "retarget" in request.tools.toString())
+            assertTrue(ids.add(facts.string("request_id")))
+            review.call("review_action", buildJsonObject {
+                put("request_id", facts.string("request_id"))
+                put("decision", if (ids.size == 1) "retarget" else "approve")
+            }.toString())
+        }
+        val run = spec(level = AutomationLevel.SMART, original = user, goal = user)
+        val result = task(device, run, reviewer = reviewer, onFrame = {
+            assertEquals(it.message, TaskStatus.RUNNING, it.status)
+        }) {
+            when (number) {
+                1 -> call("read_screen")
+                2, 4 -> {
+                    receipt("screen")
+                    call("tap", """{"id":2,"intent":"inspect"}""")
+                }
+                3 -> {
+                    val state = Json.parseToJsonElement(messages[1].string("content")).jsonObject
+                    assertEquals("review_retarget", state.getValue("previous_result").jsonObject.string("code"))
+                    assertTrue(device.actions.isEmpty())
+                    device.revision++
+                    device.label = "雷军照片"
+                    call("read_screen")
+                }
+                5 -> { receipt("dispatched"); call("read_screen") }
+                6 -> { receipt("screen"); finish() }
+                else -> error("Unexpected planner retry")
+            }
+        }
+        assertEquals(TaskStatus.MODEL_REPORTED_COMPLETE, result.status)
+        assertTrue(strings.getString(R.string.automation_smart_retarget) in result.log)
+        assertEquals(2, ids.size)
+        assertEquals(1, result.steps)
+        val fields = device.actions.single().getValue("action").jsonObject.getValue("fields").jsonObject
+        assertEquals(setOf("id"), fields.keys)
     }
 
     @Test fun smartGallerySubmitsAnActualToolAndNeverApprovesAQuestion(): Unit = runBlocking {

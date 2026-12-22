@@ -77,7 +77,6 @@ fn status(effect: &Effect) -> Status {
 enum Trigger {
     User,
     Review,
-    ReviewUnavailable,
     Retry,
     Tool,
     Executed(Dispatch),
@@ -86,14 +85,8 @@ enum Trigger {
 }
 
 impl Trigger {
-    fn from_event(event: &Event, agent: &Agent) -> Self {
+    fn from_event(event: &Event) -> Self {
         match event {
-            Event::Timeout | Event::RequestFailed { .. }
-                if matches!(agent.awaiting, super::Await::Review(_)) =>
-            {
-                Self::ReviewUnavailable
-            }
-            Event::Reviewed { message: None } => Self::ReviewUnavailable,
             Event::Answer { accepted: true, .. } | Event::Resume => Self::User,
             Event::RequestFailed { .. } => Self::Retry,
             Event::Blocked { .. } => Self::Blocked,
@@ -111,17 +104,20 @@ fn progress(effect: &Effect, trigger: Trigger, session: &Session) -> &'static st
     match effect {
         Effect::Review { .. } => "smart_review",
         Effect::Observe { .. } if matches!(trigger, Trigger::Review) => "smart_approved",
-        Effect::Ask { .. } if matches!(trigger, Trigger::ReviewUnavailable) => "smart_unavailable",
-        Effect::Ask { .. } if matches!(trigger, Trigger::Review) => "smart_manual",
+        Effect::Observe { .. }
+            if matches!(trigger, Trigger::Tool)
+                && matches!(
+                    session.agent.access.approved,
+                    Some(super::guard::Operation::Device(_))
+                ) =>
+        {
+            "smart_navigation"
+        }
         Effect::Ask {
             kind: Prompt::Confirm,
             ..
         } if session.agent.config.level == aries_core::Level::Smart => {
-            if session.agent.config.user_request.is_none() {
-                "smart_no_origin"
-            } else {
-                "smart_required"
-            }
+            session.agent.confirm_notice()
         }
         Effect::Request { .. } if matches!(trigger, Trigger::Retry) => "retry",
         Effect::Request { .. } if matches!(session.phase, Phase::Select) => "route",
@@ -427,12 +423,12 @@ pub fn run<H: Host>(task: Task, host: &mut H) -> Result<Turn, H::Error> {
         sequence += 1;
         // Drop the observation, model text or private user input as soon as
         // the reducer consumes it. Scheduling only needs the type of event.
-        let mut trigger = Trigger::from_event(&event, &session.agent);
+        let mut trigger = Trigger::from_event(&event);
         let mut effect = session.advance(event);
         let background = session.route.as_ref().map(|r| r.background);
         let mut timeout_ms = deadlines.budget(host.now_ms(), trigger, &effect);
         if timeout_ms == Some(0) {
-            trigger = Trigger::from_event(&Event::Timeout, &session.agent);
+            trigger = Trigger::from_event(&Event::Timeout);
             effect = session.advance(Event::Timeout);
             // A reviewer that never got a budget still falls back to a
             // bounded human prompt. All other timeout paths are terminal.

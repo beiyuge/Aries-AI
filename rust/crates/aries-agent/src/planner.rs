@@ -1,6 +1,6 @@
 //! Tool orchestration. The model only chooses a capability and arguments.
 //! Reads, local procedures and policy prompts all return to the same call.
-use super::guard::{Operation, validate};
+use super::guard::{Confirmation, Operation, validate};
 use super::reading::Reading;
 use super::tools::Read;
 use super::{Agent, Effect, Intent, Pending, Prompt, Terminal, Workflow, clock, done, failed};
@@ -48,6 +48,7 @@ impl Planner {
             "unsupported" => "tool_unsupported",
             "retry_tools" => "retry_tools",
             "approval_by_tool" => "smart_need_tool",
+            "review_retarget" => "smart_retarget",
             "invalid_arguments" | "invalid_swipe" | "invalid_point" | "invalid_list_target" => {
                 "tool_error"
             }
@@ -136,7 +137,7 @@ impl Agent {
             ),
             tools: p
                 .scope(&self.observation, c.inspect_app.is_some())
-                .schemas(),
+                .schemas_for(c.level),
             image: p.image && self.observation.has_image,
             delay_ms,
         }
@@ -165,7 +166,7 @@ impl Agent {
         self.retry_proposal("retry_tools", reason)
     }
 
-    fn retry_proposal(&mut self, code: &'static str, reason: &str) -> Effect {
+    pub(super) fn retry_proposal(&mut self, code: &'static str, reason: &str) -> Effect {
         let p = &mut self.planner;
         p.invalid_turns += 1;
         p.last_error = Some(code);
@@ -224,7 +225,7 @@ impl Agent {
         // Validate the whole proposal before asking, observing, writing a
         // note, finishing or dispatching anything. Unknown tools fail closed.
         for call in calls {
-            let a = match scope.action(call) {
+            let a = match scope.action_for(call, self.config.level) {
                 Ok(a) => a,
                 Err(error) if calls.len() > 1 || bounded => return self.retry_tools(error.reason),
                 Err(error) => return self.reject(error.code, error.reason),
@@ -376,7 +377,7 @@ impl Agent {
             .expect("metadata query")
             .confirmation(&o.package, reads.len());
         self.ask(
-            Pending::Approve(Operation::Query(reads)),
+            Pending::Approve(Operation::Query(reads), Confirmation::Policy),
             Prompt::Confirm,
             question,
         )

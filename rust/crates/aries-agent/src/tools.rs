@@ -16,10 +16,22 @@ pub(super) enum Read {
 }
 
 fn targets(o: &Observation) -> Vec<(u32, &str)> {
+    // The host can bind a single visible child caption to a blank button.
+    // Offer the same labelled, actionable ID in both read_screen and
+    // find_element that the reviewer will actually be asked about.
     let mut nodes: Vec<_> = o
         .targets
         .iter()
-        .filter_map(|(id, label)| Some((id.parse::<u32>().ok()?, label.as_str())))
+        .filter_map(|(id, label)| {
+            let visible = if label.trim().is_empty() {
+                o.action_label(id)
+                    .filter(|s| aries_policy::reportable(s))
+                    .unwrap_or(label)
+            } else {
+                label
+            };
+            Some((id.parse::<u32>().ok()?, visible))
+        })
         .collect();
     nodes.sort_unstable_by_key(|(id, _)| *id);
     nodes

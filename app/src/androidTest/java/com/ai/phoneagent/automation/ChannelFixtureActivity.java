@@ -33,8 +33,13 @@ public final class ChannelFixtureActivity extends Activity {
     private final Runnable tick = new Runnable() {
         @Override public void run() {
             int seconds = 7 * 3600 + 30 * 60 + elapsedSeconds++;
-            clock.setText(String.format(Locale.ROOT, "%02d:%02d:%02d",
-                    seconds / 3600 % 24, seconds / 60 % 60, seconds % 60));
+            if (getIntent().getBooleanExtra("rollingRecommendation", false)) {
+                // Unlike passive clock ticks, these edits change the page's action identity.
+                clock.setText(String.format(Locale.ROOT, "今日推荐 %05d", seconds));
+            } else {
+                clock.setText(String.format(Locale.ROOT, "%02d:%02d:%02d",
+                        seconds / 3600 % 24, seconds / 60 % 60, seconds % 60));
+            }
             clock.postDelayed(this, 300);
         }
     };

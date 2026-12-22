@@ -1,7 +1,8 @@
 //! A tool has one contract for generation and admission. Fields outside the
 //! current scope (including host-only alarm and display commands) are rejected.
 use crate::Call;
-use aries_core::{Action, Observation};
+use aries_core::{Action, Level, Observation};
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 /// Stable feedback for the planner and a separate instruction for the model.
@@ -9,6 +10,46 @@ use serde_json::{Map, Value, json};
 pub struct ToolError {
     pub code: &'static str,
     pub reason: &'static str,
+}
+
+/// A bounded description of the planner's immediate purpose. It is neither
+/// device input nor evidence of the user's consent. Never forward prose, an
+/// alleged verdict, a target description or the model's reasoning as intent.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum StepIntent {
+    Navigate,
+    Inspect,
+    Focus,
+    Search,
+    Menu,
+    Browse,
+    Edit,
+    Commit,
+}
+
+impl StepIntent {
+    fn choices(tool: &str) -> &'static [Self] {
+        use StepIntent::*;
+        match tool {
+            "tap" => &[Navigate, Inspect, Focus, Search, Menu, Edit, Commit],
+            "long_press" | "double_tap" => &[Inspect, Menu, Edit, Commit],
+            "type" => &[Search, Edit, Commit],
+            "swipe" => &[Browse, Edit, Commit],
+            _ => &[],
+        }
+    }
+}
+
+impl Call {
+    pub fn step_intent(&self) -> Option<StepIntent> {
+        let raw = self.arguments.get("intent")?;
+        raw.as_str()?;
+        let intent = StepIntent::deserialize(raw).ok()?;
+        StepIntent::choices(&self.name)
+            .contains(&intent)
+            .then_some(intent)
+    }
 }
 
 /// A closing turn cannot cause another observation or input. No image bytes
@@ -132,15 +173,23 @@ impl Scope {
     }
 
     pub fn schemas(self) -> Vec<Value> {
-        self.tools().map(Tool::schema).collect()
+        self.schemas_for(Level::Balanced)
+    }
+
+    pub fn schemas_for(self, level: Level) -> Vec<Value> {
+        self.tools().map(|tool| tool.schema(level)).collect()
     }
 
     pub fn action(self, call: &Call) -> Result<Action, ToolError> {
+        self.action_for(call, Level::Balanced)
+    }
+
+    pub fn action_for(self, call: &Call, level: Level) -> Result<Action, ToolError> {
         let known = CATALOG.iter().copied().find(|s| s.name == call.name);
         let spec = known
             .filter(|s| self.permits(s))
             .ok_or_else(|| self.unavailable(known))?;
-        spec.parse(call).map_err(|reason| ToolError {
+        spec.parse(call, level).map_err(|reason| ToolError {
             code: "invalid_arguments",
             reason,
         })
@@ -243,9 +292,17 @@ struct Tool {
 }
 
 impl Tool {
-    fn parse(self, call: &Call) -> Result<Action, &'static str> {
+    fn parse(self, call: &Call, level: Level) -> Result<Action, &'static str> {
         let mut action = Action::new(self.name);
         for key in call.arguments.keys() {
+            if key == "intent"
+                && level == Level::Smart
+                && !StepIntent::choices(self.name).is_empty()
+            {
+                call.step_intent()
+                    .ok_or("intent 必须是本工具提供的单步目的之一")?;
+                continue;
+            }
             if !self.args.iter().any(|(k, _, _)| k == key) {
                 return Err("存在未声明的参数");
             }
@@ -285,7 +342,7 @@ impl Tool {
         Ok(action)
     }
 
-    fn schema(self) -> Value {
+    fn schema(self, level: Level) -> Value {
         let mut properties = Map::new();
         let mut required = vec![];
         for (name, kind, mandatory) in self.args {
@@ -293,6 +350,11 @@ impl Tool {
             if *mandatory {
                 required.push(*name);
             }
+        }
+        let intents = StepIntent::choices(self.name);
+        if level == Level::Smart && !intents.is_empty() {
+            properties.insert("intent".into(),json!({"type":"string","enum":intents,
+                "description":"本次调用的直接目的。只描述这一步，修改用 edit，最终提交或对外生效用 commit。"}));
         }
         json!({"type":"function","function":{"name":self.name,"description":self.description,
             "parameters":{"type":"object","properties":properties,"required":required,"additionalProperties":false}}})

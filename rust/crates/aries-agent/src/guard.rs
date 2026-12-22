@@ -9,6 +9,9 @@ pub(super) struct Access {
     pub pending: Option<Pending>,
     pub approved: Option<Operation>,
     pub review: Option<(Operation, String)>,
+    /// Only a dispatched input renews this budget. Reads, waits and changing
+    /// model arguments must not create an endless sequence of repair calls.
+    pub retargeted: bool,
     pub consent: HashSet<String>,
     pub visited: HashSet<String>,
 }
@@ -70,10 +73,19 @@ impl Operation {
     }
 }
 
+/// Preserve the reason along with the exact operation. Transport failures and
+/// invalid receipts must never appear to be deliberate reviewer decisions.
+#[derive(Clone, Copy)]
+pub(super) enum Confirmation {
+    Policy,
+    Reviewer,
+    Unavailable,
+}
+
 #[derive(Clone)]
 pub(super) enum Pending {
     Read(String),
-    Approve(Operation),
+    Approve(Operation, Confirmation),
     Input,
     TakeOver,
     Verify,

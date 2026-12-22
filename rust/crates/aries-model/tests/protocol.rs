@@ -366,3 +366,55 @@ fn admission_and_prompt_share_one_scope_and_invalid_arguments_never_reenter_hist
         }
     }
 }
+
+#[test]
+fn step_intents_are_smart_only_and_never_become_android_arguments() {
+    use aries_core::Level;
+    use aries_model::StepIntent;
+    let base = Scope::Surface;
+    let schemas = base.schemas_for(Level::Smart);
+    let intents = |name: &str| {
+        schemas
+            .iter()
+            .find(|v| v["function"]["name"] == name)
+            .unwrap()["function"]["parameters"]["properties"]["intent"]
+            .clone()
+    };
+    assert_eq!(intents("type")["enum"], json!(["search", "edit", "commit"]));
+    assert!(
+        intents("tap")["enum"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("inspect"))
+    );
+    assert!(intents("read_screen").is_null());
+    let tap = decode("tap", json!({"id":8,"intent":"inspect"}));
+    assert_eq!(tap.step_intent(), Some(StepIntent::Inspect));
+    assert!(base.action(&tap).is_err());
+    assert_eq!(
+        base.action_for(&tap, Level::Smart).unwrap(),
+        base.action(&decode("tap", json!({"id":8}))).unwrap()
+    );
+    for (name, args) in [
+        ("tap", json!({"id":8,"intent":"approve"})),
+        ("tap", json!({"id":8,"intent":{"inspect":null}})),
+        ("tap", json!({"id":8,"tapKey":"guessed"})),
+        (
+            "tap",
+            json!({"id":8,"intent":"navigate","decision":"approve"}),
+        ),
+        ("type", json!({"text":"query","intent":"inspect"})),
+        ("read_screen", json!({"intent":"inspect"})),
+        ("swipe", json!({"direction":"left","intent":"focus"})),
+    ] {
+        assert!(base.action_for(&decode(name, args), Level::Smart).is_err());
+    }
+    for level in [
+        Level::Balanced,
+        Level::Convenient,
+        Level::Cautious,
+        Level::Full,
+    ] {
+        assert_eq!(base.schemas_for(level), base.schemas());
+    }
+}
