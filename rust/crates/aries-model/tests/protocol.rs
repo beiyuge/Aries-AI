@@ -100,13 +100,15 @@ fn schema_and_validator_share_one_allowlist_per_phase() {
             assert!(scope.action(&decode(name, json!({}))).is_err());
         }
         assert_eq!(names.contains("select_display"), scope == Scope::Route);
-        assert_eq!(
-            names.contains("read_screen"),
-            matches!(scope, Scope::Surface | Scope::Picker)
-        );
-        assert_eq!(names.contains("set_time"), scope == Scope::Picker);
-        for op in ["swipe", "scroll", "scroll_to"] {
-            assert_eq!(names.contains(op), scope == Scope::Surface);
+        for op in [
+            "read_screen",
+            "tap",
+            "set_time",
+            "swipe",
+            "scroll",
+            "scroll_to",
+        ] {
+            assert_eq!(names.contains(op), scope != Scope::Route);
         }
     }
 }
@@ -240,7 +242,7 @@ fn each_prompt_names_only_tools_present_in_its_schema() {
         (
             Observation::default(),
             vec!["launch", "interact"],
-            vec!["read_screen", "read_clock", "finish"],
+            vec!["select_display"],
         ),
         (
             Observation {
@@ -249,7 +251,7 @@ fn each_prompt_names_only_tools_present_in_its_schema() {
                 ..Default::default()
             },
             vec!["launch"],
-            vec!["read_screen", "observe_image", "private-host"],
+            vec!["private-host", "select_display"],
         ),
         (
             Observation {
@@ -258,7 +260,7 @@ fn each_prompt_names_only_tools_present_in_its_schema() {
                 ..Default::default()
             },
             vec!["launch"],
-            vec!["read_screen", "observe_image", "private-host"],
+            vec!["private-host", "select_display"],
         ),
         (
             Observation {
@@ -266,7 +268,7 @@ fn each_prompt_names_only_tools_present_in_its_schema() {
                 ..Default::default()
             },
             vec!["read_screen", "observe_image"],
-            vec!["set_time", "read_clock", "select_display"],
+            vec!["select_display"],
         ),
     ] {
         let messages = Conversation::default().messages(&Config::default(), &o, "");
@@ -294,7 +296,7 @@ fn retired_or_unregistered_tools_do_not_poison_the_next_request_or_release_ids()
         ..Default::default()
     };
     let mut c = Conversation::default();
-    for name in ["select_display", "invented_tool", "set_time"] {
+    for name in ["select_display", "invented_tool"] {
         let msg = message(name, name, json!({"text":"private-arguments"}));
         c.begin(&msg).unwrap();
         c.complete(Receipt::error("scope", "try again"), 10);
@@ -380,7 +382,10 @@ fn step_intents_are_smart_only_and_never_become_android_arguments() {
             .unwrap()["function"]["parameters"]["properties"]["intent"]
             .clone()
     };
-    assert_eq!(intents("type")["enum"], json!(["search", "edit", "commit"]));
+    assert_eq!(
+        intents("type")["enum"],
+        json!(["search", "edit", "commit", "send", "credential"])
+    );
     assert!(
         intents("tap")["enum"]
             .as_array()
@@ -416,5 +421,46 @@ fn step_intents_are_smart_only_and_never_become_android_arguments() {
         Level::Full,
     ] {
         assert_eq!(base.schemas_for(level), base.schemas());
+    }
+}
+
+#[test]
+fn all_general_tasks_keep_the_same_tool_schemas_during_handoffs() {
+    use aries_core::Level;
+    for level in [Level::Balanced, Level::Smart, Level::Full] {
+        let surface = Scope::Surface.schemas_for(level);
+        for scope in [Scope::Start, Scope::Picker] {
+            assert_eq!(scope.schemas_for(level), surface);
+            assert!(scope.offers("read_screen") && scope.offers("tap"));
+        }
+    }
+    assert!(
+        Scope::Start
+            .action(&decode("read_screen", json!({})))
+            .is_ok()
+    );
+    assert_eq!(
+        Scope::Start
+            .action(&decode("tap", json!({"id":1})))
+            .unwrap_err()
+            .code,
+        "no_surface"
+    );
+    assert_eq!(
+        Scope::Surface
+            .action(&decode("set_time", json!({"hour":8,"minute":40})))
+            .unwrap_err()
+            .code,
+        "clock_unavailable"
+    );
+    assert_eq!(
+        Scope::Picker
+            .action(&decode("scroll", json!({"direction":"up"})))
+            .unwrap_err()
+            .code,
+        "picker_scope"
+    );
+    for scope in [Scope::Inspect, Scope::Route, Scope::Report, Scope::Describe] {
+        assert!(!scope.offers("tap"));
     }
 }

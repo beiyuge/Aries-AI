@@ -49,8 +49,7 @@ data class ScreenElement(
     val visible: Boolean = true,
     val selected: Boolean = false,
     val focused: Boolean = false,
-    val pager: Boolean = false,
-    /** A single visible text child can name an otherwise empty tap target.
+    /** A passive label, or an OS resolver row's title and subtitle.
      * Kept separate so read_screen IDs and driver fingerprints do not change. */
     val caption: String? = null,
     /** Class of a fixed, individually named button. Never set on list items. */
@@ -109,6 +108,18 @@ data class ScreenSnapshot(
 
 internal const val SCREEN_TEXT_LIMIT = 300
 
+/** Use the exact same text during collection and click revalidation.
+ * This is called for every node, including those with no text or description. */
+internal fun AccessibilityNodeInfo.automationText(): String {
+    val label = text
+    val description = contentDescription
+    return when {
+        label == null -> description?.toString().orEmpty()
+        description == null -> label.toString()
+        else -> "$label $description"
+    }
+}
+
 /** Android collects only facts. Rust paginates and searches this same ordered
  * set, so read_screen, find_element, confirmed IDs and the driver stay aligned. */
 internal fun buildScreenSnapshot(
@@ -140,7 +151,6 @@ internal fun buildScreenSnapshot(
 }
 
 private val imageClasses = setOf("ImageView", "PhotoView", "ThumbnailView")
-private val pagerClasses = setOf("ViewPager", "ViewPager2", "HorizontalScrollView")
 
 private val clockWithSeconds = Regex("""(?:[01]?\d|2[0-3])[:：][0-5]\d[:：][0-5]\d""")
 private val clockDisplay = Regex(
@@ -190,7 +200,7 @@ private class TreeWalker(
         if (root == null) return
         val interactive = root.interactive()
         val bounds = Rect().also(root::getBoundsInScreen)
-        val text = nodeText(root)
+        val text = root.automationText()
         inspect(root, bounds, text, interactive)
         if (root.childCount == 0) collectItem(root, bounds, text)
         walk(root, depth = 0, insideControl = interactive, parent = listContext(root, bounds, null))
@@ -280,7 +290,7 @@ private class TreeWalker(
 
     private fun walk(
         node: AccessibilityNodeInfo, depth: Int, insideControl: Boolean, parent: ListContext?,
-        fixedArea: Boolean = true,
+        fixedArea: Boolean = true, insideResolver: Boolean = false,
     ) {
         if (depth > 48) {
             if (node.childCount > 0) protectedContent = true
@@ -290,6 +300,11 @@ private class TreeWalker(
         // ScrollRegion (a custom list, off-screen view or truncated tree).
         val fixed = digest != null && fixedArea && !insideControl && parent == null &&
             !node.isScrollable && node.collectionInfo == null && node.collectionItemInfo == null
+        val resolver = insideResolver || (node.viewIdResourceName?.endsWith(":id/resolver_list") == true &&
+            when (node.packageName?.toString()) {
+                "android", "com.android.intentresolver", "com.google.android.intentresolver" -> true
+                else -> false
+            })
         for (i in 0 until node.childCount) {
             val child = node.getChild(i) ?: continue
             path.add(i)
@@ -299,28 +314,29 @@ private class TreeWalker(
             }
             val bounds = Rect()
             child.getBoundsInScreen(bounds)
-            val text = nodeText(child)
+            val text = child.automationText()
             val interactive = insideControl || child.interactive()
             inspect(child, bounds, text, interactive)
             val index = items.size
             collectItem(child, bounds, text, fixed)
             val visible = items.size > index
-            walk(child, depth + 1, interactive, listContext(child, bounds, parent), fixed)
+            walk(child, depth + 1, interactive, listContext(child, bounds, parent), fixed, resolver)
             if (digest != null && visible && items.size > index + 1) {
-                bindCaption(index)
+                bindCaption(index, resolver)
             }
             path.removeAt(path.lastIndex)
         }
     }
 
-    // The subtree was just traversed in order. Only a single passive text
-    // descendant may describe its parent. Never infer a label by proximity,
-    // copy another button's name, or choose one of several row actions.
-    private fun bindCaption(index: Int) {
+    // The subtree was just traversed in order. Never infer a label by
+    // proximity or copy another button's name. Android's app chooser
+    // disambiguates two activities of one package with text1 + text2.
+    private fun bindCaption(index: Int, resolver: Boolean) {
         val parent = items[index]
         if (parent.label.isNotBlank() || !parent.actionAnchor || parent.editable || parent.checkable ||
             parent.scrollable || parent.fullText.isNotBlank()) return
         var caption: String? = null
+        var acceptsSubtitle = false
         for (i in index + 1 until items.size) {
             val child = items[i]
             if (child.clickable || child.longClickable || child.editable || child.password || child.checkable ||
@@ -328,9 +344,17 @@ private class TreeWalker(
                 parent.bounds?.contains(child.bounds) != true) return
             // Some apps also expose a blank, focusable decoration in the row.
             if (child.label.isBlank() && child.fullText.isBlank() && child.role.isBlank()) continue
-            if (caption != null || child.role != "文本" || child.label.isBlank() ||
+            if (child.role != "文本" || child.label.isBlank() ||
                 child.fullText.trim() != child.label.trim() || child.label.length >= SCREEN_TEXT_LIMIT) return
-            caption = child.label
+            if (caption == null) {
+                caption = child.label
+                acceptsSubtitle = resolver && parent.clickable && child.viewId?.endsWith(":id/text1") == true
+            } else {
+                if (!acceptsSubtitle || child.viewId?.endsWith(":id/text2") != true) return
+                caption = "$caption\n${child.label}"
+                if (caption.length >= SCREEN_TEXT_LIMIT) return
+                acceptsSubtitle = false
+            }
         }
         if (caption != null) items[index] = parent.copy(caption = caption)
     }
@@ -356,20 +380,16 @@ private class TreeWalker(
             checked = if (child.isCheckable) child.checkState() == 1 else null,
             selected = child.isSelected, scrollable = child.isScrollable,
             focused = child.isEditable && child.isFocused,
-            pager = child.isScrollable && !child.isEditable && child.rangeInfo == null &&
-                child.className?.toString()?.substringAfterLast('.') in pagerClasses,
             viewId = child.viewIdResourceName, enabled = child.isEnabled,
             actionAnchor = child.isEnabled && !child.isPassword &&
                 (child.isClickable || child.isLongClickable || child.isCheckable || child.isEditable),
         )
     }
 
-    private fun nodeText(node: AccessibilityNodeInfo): String =
-        listOfNotNull(node.text, node.contentDescription).joinToString(" ")
-
     private fun labelText(node: AccessibilityNodeInfo): String =
-        listOfNotNull(node.text?.toString(), node.contentDescription?.toString(),
-            if (node.isEditable) node.hintText?.toString() else null).firstOrNull { it.isNotBlank() } ?: ""
+        node.text?.toString()?.takeIf(String::isNotBlank)
+            ?: node.contentDescription?.toString()?.takeIf(String::isNotBlank)
+            ?: if (node.isEditable) node.hintText?.toString()?.takeIf(String::isNotBlank).orEmpty() else ""
 
     private fun roleOf(node: AccessibilityNodeInfo): String = when {
         node.isPassword || node.isEditable -> "输入框"

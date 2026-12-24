@@ -140,7 +140,7 @@ class AlarmPickerDeviceTest {
             var prompts = 0
             val rejectSave = approval == Approval.ASK_BEFORE_SAVE
             // This clock procedure has no planner. The only model calls must be
-            // single-use reviews for the three decisions, never for individual ticks.
+            // single-use reviews for the two decisions, never for individual ticks.
             val reviewer = if (approval == null) null else ApprovalAgent { request ->
                 assertTrue(spec.reviewEnabled && !spec.modelRequired)
                 assertEquals(2, request.messages.size)
@@ -153,12 +153,9 @@ class AlarmPickerDeviceTest {
                 assertEquals(fixture, proposal.string("package"))
                 val operation = proposal.string("operation")
                 val targetData = proposal.getValue("target").jsonObject
-                if (operation == "tap") {
-                    assertEquals("添加闹钟", targetData.string("label"))
-                } else {
-                    assertEquals("10:00", targetData.string("time"))
-                    assertEquals("true", targetData["once"].toString())
-                }
+                assertTrue(operation == "set_time" || operation == "save_alarm")
+                assertEquals("10:00", targetData.string("time"))
+                assertEquals("true", targetData["once"].toString())
                 decisions += operation
                 request.fixtureTool("review_action") {
                     put("request_id", id)
@@ -240,7 +237,7 @@ class AlarmPickerDeviceTest {
                     assertTrue(detail, "8/48/0" in readings && "10/0/0" in readings)
                     assertTrue(detail, actions.none { "scroll" in it || "swipe" in it })
                     if (approval != null) {
-                        assertEquals(detail, listOf("tap", "set_time", "save_alarm"), decisions)
+                        assertEquals(detail, listOf("set_time", "save_alarm"), decisions)
                         assertEquals(if (rejectSave) 1 else 0, prompts)
                     }
                     val saves = actions.count { "save_alarm" in it }

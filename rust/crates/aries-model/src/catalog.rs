@@ -26,16 +26,26 @@ pub enum StepIntent {
     Browse,
     Edit,
     Commit,
+    Order,
+    Send,
+    Pay,
+    Credential,
+    Authorize,
 }
 
 impl StepIntent {
     fn choices(tool: &str) -> &'static [Self] {
         use StepIntent::*;
         match tool {
-            "tap" => &[Navigate, Inspect, Focus, Search, Menu, Edit, Commit],
-            "long_press" | "double_tap" => &[Inspect, Menu, Edit, Commit],
-            "type" => &[Search, Edit, Commit],
-            "swipe" => &[Browse, Edit, Commit],
+            "tap" => &[
+                Navigate, Inspect, Focus, Search, Menu, Edit, Commit, Order, Send, Pay, Credential,
+                Authorize,
+            ],
+            "long_press" | "double_tap" => &[
+                Inspect, Menu, Edit, Commit, Order, Send, Pay, Credential, Authorize,
+            ],
+            "type" => &[Search, Edit, Commit, Send, Credential],
+            "swipe" => &[Browse, Edit, Commit, Order, Send, Pay, Authorize],
             _ => &[],
         }
     }
@@ -106,14 +116,10 @@ impl Scope {
                         "read_screen" | "find_element" | "read_list" | "observe_image" | "wait"
                     ));
         }
-        let group = tool.group;
-        match group {
-            Route => self == Self::Route,
-            Always => self != Self::Route,
-            Screen => matches!(self, Self::Surface | Self::Picker),
-            Browse => self == Self::Surface,
-            Clock => self == Self::Picker,
-        }
+        // A change of foreground window must not retire tools from the
+        // provider's schema or erase valid tool history. Check readiness
+        // for this particular call in action_for, before any side effects.
+        matches!(tool.group, Route) == (self == Self::Route)
     }
 
     fn tools(self) -> impl Iterator<Item = Tool> {
@@ -158,7 +164,7 @@ impl Scope {
             ),
             Self::Start => (
                 "no_surface",
-                "还没有可读取的目标应用。任务已指定应用时用 launch 打开，否则可用 interact 询问应用名",
+                "目标窗口尚未就绪。刚跳转时用 read_screen 刷新，未打开指定应用时用 launch",
             ),
             Self::Picker => (
                 "picker_scope",
@@ -189,6 +195,15 @@ impl Scope {
         let spec = known
             .filter(|s| self.permits(s))
             .ok_or_else(|| self.unavailable(known))?;
+        match (self, spec.group) {
+            // Text observation is live. It can discover a dialog that appeared
+            // while the model was deciding, without ever reading our own UI.
+            (Self::Start, Screen) if matches!(spec.name, "read_screen" | "find_element") => {}
+            (Self::Start, Screen | Browse | Clock)
+            | (Self::Picker, Browse)
+            | (Self::Surface, Clock) => return Err(self.unavailable(known)),
+            _ => {}
+        }
         spec.parse(call, level).map_err(|reason| ToolError {
             code: "invalid_arguments",
             reason,
@@ -354,7 +369,7 @@ impl Tool {
         let intents = StepIntent::choices(self.name);
         if level == Level::Smart && !intents.is_empty() {
             properties.insert("intent".into(),json!({"type":"string","enum":intents,
-                "description":"本次调用的直接目的。只描述这一步，修改用 edit，最终提交或对外生效用 commit。"}));
+                "description":"仅本步的直接效果。创建未付款订单用 order，发出消息用 send，扣款或支付用 pay，凭据用 credential，敏感授权用 authorize。"}));
         }
         json!({"type":"function","function":{"name":self.name,"description":self.description,
             "parameters":{"type":"object","properties":properties,"required":required,"additionalProperties":false}}})

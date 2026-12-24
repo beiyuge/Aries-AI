@@ -24,7 +24,6 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
@@ -92,10 +91,10 @@ internal class AndroidTaskHost(
                         put("runId", task.runId)
                         put("sequence", task.sequence - initial.sequence)
                         put("event", event)
-                    }.toString()
+                    }.encodeForAgent()
                 }
             }
-            val result = checkNotNull(NativeAgent.run(spec.configJson().toString(), port))
+            val result = checkNotNull(NativeAgent.run(spec.configJson().encodeForAgent(), port))
             project(task, Json.parseToJsonElement(result).jsonObject, initial.sequence).also { check(it.status.isTerminal) }
         }
 
@@ -170,10 +169,7 @@ internal class AndroidTaskHost(
         "read" -> R.string.automation_engine_log_read
         "retry" -> R.string.automation_engine_log_retry
         "smart_review" -> R.string.automation_smart_review
-        "smart_navigation" -> R.string.automation_smart_navigation
-        "smart_retarget" -> R.string.automation_smart_retarget
         "smart_requested" -> R.string.automation_smart_requested
-        "smart_target" -> R.string.automation_smart_target
         "smart_critical" -> R.string.automation_smart_critical
         "smart_read_consent" -> R.string.automation_smart_read_consent
         "smart_approved" -> R.string.automation_smart_approved
@@ -232,10 +228,10 @@ internal class AndroidTaskHost(
     private suspend fun perform(effect: JsonObject): JsonObject = when (effect.string("type")) {
         "prepare" -> buildJsonObject {
             put("type", "prepared")
-            put("ready", device.prepare(effect.getValue("background").jsonPrimitive.boolean))
+            put("ready", device.prepare(effect.effectFlag("background")))
         }
         "observe" -> {
-            val image = effect.getValue("image").jsonPrimitive.boolean
+            val image = effect.effectFlag("image")
             device.observe(image)
         }
         "resolve" -> buildJsonObject {
@@ -270,7 +266,7 @@ internal class AndroidTaskHost(
 
     private suspend fun request(effect: JsonObject): JsonObject {
         val data = effect.getValue("messages").jsonArray
-        val image = if (effect.getValue("image").jsonPrimitive.boolean) checkNotNull(device.image()) else null
+        val image = if (effect.effectFlag("image")) checkNotNull(device.image()) else null
         // Keep tool results adjacent to their calls. Images are transient host
         // attachments and never enter the Rust transcript or persisted logs.
         val messages = if (image == null) data else buildJsonArray {

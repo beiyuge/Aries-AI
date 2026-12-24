@@ -87,6 +87,9 @@ enum Workflow {
 #[derive(Default)]
 struct Evidence {
     sent: Option<Sent>,
+    /// A system chooser can interrupt a launch for several tool turns.
+    /// Never accept a different destination as evidence for that launch.
+    pending_package: Option<String>,
     blocked: Vec<(String, Action)>,
     reached: Option<Destination>,
     failed_list: Option<(String, Destination)>,

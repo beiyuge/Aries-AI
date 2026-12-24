@@ -190,14 +190,11 @@ impl Host for Phone {
                 assert_eq!(input["user_request"], GOAL);
                 assert_eq!(input["proposal"]["package"], CLOCK);
                 let op = input["proposal"]["operation"].as_str().unwrap();
-                if op == "tap" {
-                    assert_eq!(input["proposal"]["target"]["label"], "添加闹钟");
-                } else {
-                    assert_eq!(
-                        input["proposal"]["target"],
-                        json!({"time":"10:00","once":true})
-                    );
-                }
+                assert!(matches!(op, "set_time" | "save_alarm"));
+                assert_eq!(
+                    input["proposal"]["target"],
+                    json!({"time":"10:00","once":true})
+                );
                 self.reviews.push(op.to_string());
                 Event::Reviewed {
                     message: Some(json!({"role":"assistant",
@@ -277,6 +274,6 @@ fn smart_verification_reviews_each_decision_not_each_wheel_tick_and_never_plans(
         let end = runtime::run(task, &mut phone).unwrap();
         assert_eq!(end.status, Status::End(Terminal::Succeeded));
         assert_eq!((phone.saves, phone.reads), (1, 3));
-        assert_eq!(phone.reviews, ["tap", "set_time", "save_alarm"]);
+        assert_eq!(phone.reviews, ["set_time", "save_alarm"]);
     }
 }

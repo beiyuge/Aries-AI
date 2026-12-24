@@ -21,11 +21,8 @@ impl Agent {
             );
         }
         let visited = self.access.visited.contains(action.field("package"));
-        match aries_policy::action(&action, &self.observation, self.config.level, visited) {
-            Decision::Allow if self.needs_step_review(&action) => {
-                let message = aries_policy::confirmation(&action, &self.observation);
-                self.confirm_device(action, message)
-            }
+        let device = aries_policy::action(&action, &self.observation, self.config.level, visited);
+        match self.step_policy(&action, device) {
             Decision::Allow => self.dispatch(action),
             Decision::Manual(m) => self.manual(m),
             Decision::Deny(m) => failed(m),
@@ -104,7 +101,6 @@ impl Agent {
         );
         if sent {
             self.steps += 1;
-            self.access.retargeted = false;
             self.recovery = Recovery::default();
         }
         match action.name.as_str() {

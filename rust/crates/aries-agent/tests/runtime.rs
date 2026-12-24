@@ -561,8 +561,9 @@ fn unavailable_tool_recovers_by_launching_without_replaying_a_retired_route() {
         vec![
             route(false),
             ready(),
-            host,
+            host.clone(),
             read(),
+            host,
             call("launch", json!({"app":"阅读器"})),
             Event::Resolved {
                 package: "example.reader".into(),
@@ -576,13 +577,14 @@ fn unavailable_tool_recovers_by_launching_without_replaying_a_retired_route() {
             finish(),
         ],
     );
-    assert_eq!(turns[4]["progress"], "tool_no_surface");
+    assert_eq!(turns[5]["progress"], "tool_no_surface");
     assert_eq!(end.steps, 1);
     assert_eq!(end.status, Status::End(Terminal::ModelReportedComplete));
-    for turn in &turns[3..=4] {
+    for turn in [&turns[3], &turns[5]] {
         let messages = &turn["effect"]["messages"];
         assert_eq!(messages.as_array().unwrap().len(), 2);
-        for hidden in ["private.host", "select_display", "read_screen"] {
+        assert!(messages.to_string().contains("read_screen"));
+        for hidden in ["private.host", "select_display"] {
             assert!(!messages.to_string().contains(hidden));
         }
     }
@@ -734,83 +736,97 @@ fn inspection_never_falls_back_to_an_unrelated_app_or_display() {
 }
 
 #[test]
-fn smart_progress_distinguishes_policy_and_user_prompts_from_invalid_reviews() {
+fn smart_progress_distinguishes_everyday_actions_and_manual_or_critical_requests() {
     for (user, intent, reason) in [
-        ("打开文章列表，点击前先问我", "navigate", "smart_requested"),
-        ("打开文章列表", "commit", "smart_critical"),
-        ("打开文章列表", "inspect", "smart_unavailable"),
+        (
+            "打开文章列表，点击前先问我",
+            "navigate",
+            Some("smart_requested"),
+        ),
+        ("打开文章列表", "pay", Some("smart_critical")),
+        ("打开文章列表", "send", Some("smart_critical")),
+        ("打开文章列表", "inspect", None),
+        ("打开文章列表", "commit", None),
     ] {
         let mut task = request(Some(false), false);
         task.config.level = aries_core::Level::Smart;
         task.config.user_request = Some(user.into());
-        let mut events = vec![
-            ready(),
-            frame(false),
-            read(),
-            frame(false),
-            call("tap", json!({"id":1,"intent":intent})),
-        ];
-        if reason == "smart_unavailable" {
-            events.push(Event::Reviewed {
-                message: Some(json!({"role":"assistant","content":"approve"})),
-            });
+        let (turns, end) = script(
+            task,
+            vec![
+                ready(),
+                frame(false),
+                read(),
+                frame(false),
+                call("tap", json!({"id":1,"intent":intent})),
+                Event::Cancel,
+            ],
+        );
+        assert!(!turns.iter().any(|t| t["progress"] == "smart_review"));
+        if let Some(code) = reason {
+            assert_eq!(turns[5]["progress"], code);
+            assert_eq!(turns[5]["status"], "WAITING_CONFIRM");
+        } else {
+            assert_eq!(turns[5]["effect"]["type"], "dispatch");
         }
-        events.push(Event::Cancel);
-        let (turns, end) = script(task, events);
-        let asks: Vec<_> = turns
-            .iter()
-            .filter(|t| t["status"] == "WAITING_CONFIRM")
-            .collect();
-        assert_eq!(asks.len(), 1);
-        assert_eq!(asks[0]["progress"], reason);
         assert_eq!(end.steps, 0);
         assert_eq!(end.status, Status::End(Terminal::Cancelled));
     }
 }
 
+fn smart_editor(idle: u64) -> (Task, Event) {
+    let goal = "设置明天上午10点的闹钟";
+    let task = serde_json::from_value(json!({
+        "runId":"r","goal":goal,"userRequest":goal,"level":"SMART","verifyAlarmList":true,
+        "clockGoal":{"package":"com.android.deskclock","time":{"hour":10,"minute":0}},
+        "background":false,"idleTimeoutMs":idle,
+    }))
+    .unwrap();
+    let page=serde_json::from_value(json!({"type":"observed","observation":{
+        "key":"clock","windowKey":"clock","package":"com.android.deskclock","width":1080,"height":2400,
+        "picker":{"key":"picker","adding":true,"canSaveOnce":true,
+            "hour":{"value":8,"forward":true,"backward":true},
+            "minute":{"value":0,"forward":true,"backward":true}}
+    }})).unwrap();
+    (task, page)
+}
+
 #[test]
-fn review_timeout_yields_one_human_prompt_without_dispatch_or_planner_retry() {
+fn clock_review_errors_yield_one_bound_prompt_and_never_auto_approve() {
     for idle in [20_000, 180_000] {
-        let mut task = request(Some(false), false);
-        task.config.level = aries_core::Level::Smart;
-        task.config.user_request = Some("打开文章列表".into());
-        task.idle_timeout_ms = idle;
-        let events = vec![
-            ready(),
-            frame(false),
-            read(),
-            frame(false),
-            call("tap", json!({"id":1})),
+        for error in [
             Event::Timeout,
-            Event::Cancel,
-        ];
-        let (turns, end) = script(task, events);
-        assert_eq!(turns[5]["progress"], "smart_review");
-        assert_eq!(turns[5]["timeoutMs"], idle.min(30_000));
-        assert_eq!(turns[6]["progress"], "smart_unavailable");
-        assert_eq!(turns[6]["status"], "WAITING_CONFIRM");
-        assert_eq!(turns[6]["timeoutMs"], 300_000);
-        assert_eq!(end.steps, 0);
-        assert_eq!(end.status, Status::End(Terminal::Cancelled));
+            Event::RequestFailed {
+                retryable: true,
+                retry_after_ms: None,
+            },
+            Event::Reviewed { message: None },
+            Event::Reviewed {
+                message: Some(json!({"role":"assistant","content":"approve"})),
+            },
+            Event::Reviewed {
+                message: Some(
+                    json!({"role":"assistant","content":json!({"name":"review_action","arguments":{"request_id":"old","decision":"approve"}}).to_string()}),
+                ),
+            },
+        ] {
+            let (task, page) = smart_editor(idle);
+            let (turns, end) = script(task, vec![ready(), page, error, Event::Cancel]);
+            assert_eq!(turns[2]["progress"], "smart_review");
+            // Prepare and first capture consumed 100 ms each from the idle budget.
+            assert_eq!(turns[2]["timeoutMs"], (idle - 200).min(30_000));
+            assert_eq!(turns[3]["progress"], "smart_unavailable");
+            assert_eq!(turns[3]["status"], "WAITING_CONFIRM");
+            assert_eq!(turns[3]["timeoutMs"], 300_000);
+            assert_eq!(end.steps, 0);
+            assert_eq!(end.status, Status::End(Terminal::Cancelled));
+        }
     }
 }
 
 #[test]
 fn expired_budget_before_a_clock_review_still_bounds_the_user_prompt() {
-    let goal = "打开手机的时钟应用，进入闹钟页面，新建一个闹钟，时间设置为明天上午10点，重复方式设为仅一次（不重复），保存后返回闹钟列表并确认该闹钟已创建";
-    let task: Task = serde_json::from_value(json!({
-        "runId":"r","goal":goal,"userRequest":goal,"level":"SMART","verifyAlarmList":true,
-        "clockGoal":{"package":"com.android.deskclock","time":{"hour":10,"minute":0}},
-        "background":false,"idleTimeoutMs":150,
-    }))
-    .unwrap();
-    let list = serde_json::from_value(json!({"type":"observed","observation":{
-        "key":"clock", "package":"com.android.deskclock","width":1080,"height":2400,
-        "targets":{"3":"添加闹钟"}, "alarmCells":[
-            {"id":2,"text":"闹钟","selected":true,"path":[0]},
-            {"id":3,"text":"添加闹钟","clickable":true,"anchor":true,"path":[1]}]
-    }}))
-    .unwrap();
+    let (task, list) = smart_editor(150);
     let (turns, end) = script(task, vec![ready(), list, Event::Cancel]);
     assert_eq!(turns[2]["progress"], "smart_unavailable");
     assert_eq!(turns[2]["timeoutMs"], 300_000);

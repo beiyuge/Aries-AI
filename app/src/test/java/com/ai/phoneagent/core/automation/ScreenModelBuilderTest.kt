@@ -94,6 +94,58 @@ class ScreenModelBuilderTest {
         assertNull(caption(icon(), label(), label()).caption)
     }
 
+    @Test fun observationAndRecheckUseTheSameNodeTextWithMissingOrEmptyDescriptions() {
+        for ((label, description, expected) in listOf(
+            Triple(null, null, ""),
+            Triple("打开", null, "打开"),
+            Triple(null, "阅读器", "阅读器"),
+            Triple("", "发送", " 发送"),
+            Triple("打开", "", "打开 "),
+            Triple("确定", "确认付款", "确定 确认付款"),
+        )) {
+            val item = node(label, Rect(0, 2, 50, 30), clickable = true).apply {
+                contentDescription = description
+                isEnabled = true
+            }
+            val root = tree(node(bounds = Rect(0, 0, 100, 100)), listOf(item))
+            val button = buildScreenSnapshot(root, 100, 100, emptyList(), bindActions = true).elements.single()
+            assertEquals(expected, item.automationText())
+            assertEquals(expected, button.fullText)
+            assertEquals(label?.takeIf { it.isNotEmpty() } ?: description.orEmpty(), button.label)
+        }
+    }
+
+    @Test fun onlySystemResolverRowsBindAnAppAndItsActivityLabelTogether() {
+        fun choice(
+            pkg: String = "android",
+            subtitle: String = "text2",
+            interactive: Boolean = false,
+            extra: Boolean = false,
+        ): ScreenElement {
+            val children = mutableListOf(
+                node("example.reader", Rect(5, 20, 74, 30)).apply { viewIdResourceName = "android:id/text1" },
+                node("Reader", Rect(5, 30, 74, 40), clickable = interactive)
+                    .apply { viewIdResourceName = "android:id/$subtitle" },
+            )
+            if (extra) children += node("Other", Rect(5, 40, 74, 48))
+            val row = tree(node(bounds = Rect(0, 0, 80, 50), clickable = true).apply {
+                isEnabled = true
+                isLongClickable = true
+            }, children)
+            val list = tree(node(bounds = Rect(0, 0, 100, 100)).apply {
+                packageName = pkg
+                viewIdResourceName = "android:id/resolver_list"
+            }, listOf(row))
+            return buildScreenSnapshot(list, 100, 100, emptyList(), bindActions = true)
+                .elements.first { it.clickable }
+        }
+        assertEquals("example.reader\nReader", choice().caption)
+        assertNull(choice(pkg = "example.app").caption)
+        assertNull(choice(subtitle = "other").caption)
+        assertNull(choice(interactive = true).caption)
+        assertNull(choice(extra = true).caption)
+    }
+
     private fun clockPage(
         time: String = "07:30:00",
         title: String = "添加闹钟",

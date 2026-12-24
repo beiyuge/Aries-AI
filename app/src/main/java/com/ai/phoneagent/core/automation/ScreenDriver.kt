@@ -6,6 +6,7 @@ import android.hardware.display.DisplayManager
 import android.os.SystemClock
 import android.view.Display
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
 import com.ai.phoneagent.PhoneAgentAccessibilityService
 import com.ai.phoneagent.VirtualDisplayController
 import com.ai.phoneagent.AutomationOverlay
@@ -88,18 +89,33 @@ internal class AndroidScreenDriver(
         VirtualDisplayController.latestFrameTime()
     } else service.lastWindowEventTime()
 
-    private fun readTarget(root: AccessibilityNodeInfo?): ScreenTarget? {
-        val rootPackage = root?.packageName?.toString()?.takeIf(String::isNotBlank)
-        val editor = root?.let { service.automationFocusKey(it) }
-        val focused = editor != null
-        if (mode == ScreenMode.VIRTUAL) {
-            val task = ShizukuServiceHub.foregroundTaskOnDisplay(displayId) ?: return null
-            if (root != null && rootPackage != task.packageName) return null
-            return ScreenTarget(root?.windowId ?: -1, task.packageName,
-                focused, task.taskId, editor)
+    private data class SelectedWindow(val root: AccessibilityNodeInfo?, val target: ScreenTarget)
+
+    private fun readWindow(): SelectedWindow? {
+        val window = service.targetWindow(displayId)
+        val root = window?.root
+        val pkg = root?.packageName?.toString()?.takeIf(String::isNotBlank)
+        // Some ROMs expose a resolver as an activity. The Rust policy must
+        // additionally recognise a benign handoff before disclosing any data.
+        val system = window?.type == AccessibilityWindowInfo.TYPE_SYSTEM || when (pkg) {
+            "android", "com.android.intentresolver", "com.google.android.intentresolver",
+            "com.android.systemui", "com.miui.securitycenter", "com.miui.securitycore",
+            "com.miui.systemui", "com.huawei.systemmanager", "com.oplus.safecenter",
+            "com.coloros.safecenter", "com.vivo.permissionmanager", "com.iqoo.secure" -> true
+            else -> false
         }
-        return ScreenTarget(root?.windowId ?: return null, rootPackage ?: return null,
-            focused, focusKey = editor)
+        if (system && (root == null || pkg == null)) return null
+        val editor = root?.let { service.automationFocusKey(it) }
+        val target = if (mode == ScreenMode.VIRTUAL) {
+            val task = ShizukuServiceHub.foregroundTaskOnDisplay(displayId) ?: return null
+            if (root != null && !system && pkg != task.packageName) return null
+            ScreenTarget(root?.windowId ?: -1, pkg ?: task.packageName,
+                editor != null, task.taskId, editor, system)
+        } else {
+            ScreenTarget(root?.windowId ?: return null, pkg ?: return null,
+                editor != null, focusKey = editor, systemWindow = system)
+        }
+        return SelectedWindow(root, target)
     }
 
     private fun readSnapshot(
@@ -128,17 +144,16 @@ internal class AndroidScreenDriver(
             return ScreenObservation(revision, null, null, width, height, null)
         }
         if (!current()) return unavailable()
-        val root = service.targetRoot(displayId)
-        val target = readTarget(root) ?: return unavailable()
+        val (root, target) = readWindow() ?: return unavailable()
         if (expected != null && target != expected) return unavailable()
         val snapshot = readSnapshot(root, width, height)
         // The reducer first checks the target and text, then requests an image separately.
-        val screenshot = if (forceImage && snapshot?.protectedContent != true && target.packageName != context.packageName) {
+        val screenshot = if (forceImage && !target.systemWindow && snapshot?.protectedContent != true && target.packageName != context.packageName) {
             lastFrameAt = SystemClock.elapsedRealtime()
             screenshots.capture(service, config, target.window, width, height)
         } else null
-        val latestRoot = service.targetRoot(displayId)
-        if (!current() || target != readTarget(latestRoot) || size() != (width to height)) return unavailable()
+        val (latestRoot, latestTarget) = readWindow() ?: return unavailable()
+        if (!current() || target != latestTarget || size() != (width to height)) return unavailable()
         // Hiding the overlay and ticking clocks also produce window events. If a frame
         // was captured, check the actual content again before releasing it to the model.
         val latest = if (screenshot != null) readSnapshot(latestRoot, width, height) else snapshot
@@ -169,7 +184,7 @@ internal class AndroidScreenDriver(
             val id = value.toIntOrNull() ?: return DispatchResult.INVALID_ARGUMENT
             if (observation?.snapshot?.element(id) == null) return DispatchResult.TARGET_NOT_FOUND
         }
-        if (mode == ScreenMode.VIRTUAL && requiresTarget && observation?.image == null) {
+        if (mode == ScreenMode.VIRTUAL && requiresTarget && expected?.systemWindow != true && observation?.image == null) {
             return DispatchResult.STALE
         }
         // AndroidTaskDevice already checked the decision's original pixels against this frame.
@@ -182,8 +197,8 @@ internal class AndroidScreenDriver(
             if (requiresTarget) {
                 if (bound == null || cached !== bound || expected == null) return false
                 val event = revision()
-                val root = service.targetRoot(displayId)
-                if (readTarget(root) != expected) return false
+                val (root, target) = readWindow() ?: return false
+                if (target != expected) return false
                 val (width, height) = size()
                 if (bound.width != width || bound.height != height) return false
                 // Revalidate on first use even without an event. On subsequent guard calls,

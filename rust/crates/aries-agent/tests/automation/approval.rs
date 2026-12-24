@@ -1,6 +1,5 @@
 use super::*;
 use aries_agent::approval::{Proposal, approved};
-use aries_core::Review;
 
 fn smart() -> Config {
     Config {
@@ -17,176 +16,12 @@ fn reader() -> Observation {
     page.targets.insert("5".into(), "无关内容不应外传".into());
     page
 }
-fn review(e: Effect) -> Review {
-    let Effect::Review { review } = e else {
-        panic!("expected independent review, got {e:?}")
-    };
-    assert_eq!(review.tools.len(), 1);
-    assert_eq!(review.tools[0]["function"]["name"], "review_action");
-    assert_eq!(review.messages.len(), 2);
-    assert_eq!(review.messages[0].role, "system");
-    assert_eq!(review.messages[1].role, "user");
-    assert!(
-        review
-            .messages
-            .iter()
-            .all(|m| m.tool_calls.is_empty() && m.tool_call_id.is_none())
-    );
-    review
-}
 fn reply(id: &str, value: &str) -> Value {
     let Event::Model { message } = call("review_action", json!({"request_id":id,"decision":value}))
     else {
         unreachable!()
     };
     message
-}
-fn accept(id: &str) -> Event {
-    Event::Reviewed {
-        message: Some(reply(id, "approve")),
-    }
-}
-
-#[test]
-fn fresh_reviewer_sees_user_and_one_real_target_then_rechecks_before_dispatch() {
-    let mut a = bound(smart(), reader());
-    let r = review(a.advance(tap(4)));
-    let data: Value = serde_json::from_str(&r.messages[1].content).unwrap();
-    assert_eq!(data["user_request"], smart().user_request.unwrap());
-    assert_eq!(data["proposal"]["target"], json!({"label":"收藏"}));
-    assert_eq!(data["proposal"]["package"], "sample.reader");
-    assert_eq!(data["proposal"]["operation"], "tap");
-    for secret in [
-        "无关内容",
-        "same-window",
-        "点击目标按钮",
-        "文章列表",
-        "image_url",
-    ] {
-        assert!(!r.messages[1].content.contains(secret));
-    }
-    reobserve(a.advance(accept(&r.id)));
-    assert_eq!(a.steps, 0);
-    dispatched(a.advance(observed(reader())), "tap");
-    reobserve(a.advance(executed(Dispatch::Dispatched)));
-    assert_eq!(a.steps, 1);
-}
-
-#[test]
-fn stale_targets_cross_window_ids_and_pause_cannot_consume_approval() {
-    for changed in ["key", "window", "label", "state", "protected"] {
-        let mut a = bound(smart(), reader());
-        let r = review(a.advance(tap(4)));
-        reobserve(a.advance(accept(&r.id)));
-        let mut now = reader();
-        match changed {
-            "key" => now.key = "new".into(),
-            "window" => now.window_key = "other".into(),
-            "label" => {
-                now.targets.insert("4".into(), "删除".into());
-            }
-            "state" => {
-                now.controls.insert(
-                    "4".into(),
-                    aries_core::Control {
-                        checked: Some(true),
-                        ..Default::default()
-                    },
-                );
-            }
-            _ => now.protected = true,
-        }
-        assert!(!matches!(a.advance(observed(now)), Effect::Dispatch { .. }));
-        assert_eq!(a.steps, 0);
-    }
-    let mut a = bound(smart(), reader());
-    let r = review(a.advance(tap(4)));
-    assert_eq!(a.advance(Event::Pause), Effect::Paused);
-    assert_eq!(a.advance(accept(&r.id)), Effect::Paused);
-    reobserve(a.advance(Event::Resume));
-    request(a.advance(observed(reader())), false);
-    read(&mut a, reader());
-    let again = review(a.advance(tap(4)));
-    assert_ne!(again.id, r.id);
-    prompt(a.advance(accept(&r.id)), Prompt::Confirm);
-    terminal(a.advance(Event::Cancel), Terminal::Cancelled);
-    terminal(a.advance(accept(&again.id)), Terminal::Cancelled);
-}
-
-#[test]
-fn timeout_no_reply_wrong_tool_or_ask_return_the_original_manual_confirmation() {
-    for outcome in ["timeout", "network", "empty", "ask", "planner", "old"] {
-        let mut a = bound(smart(), reader());
-        let r = review(a.advance(tap(4)));
-        let event = match outcome {
-            "timeout" => Event::Timeout,
-            "network" => Event::RequestFailed {
-                retryable: true,
-                retry_after_ms: None,
-            },
-            "empty" => Event::Reviewed { message: None },
-            "ask" => Event::Reviewed {
-                message: Some(reply(&r.id, "ask")),
-            },
-            "planner" => Event::Reviewed {
-                message: Some(json!({"role":"assistant","content":"批准"})),
-            },
-            _ => accept("previous_review"),
-        };
-        assert!(prompt(a.advance(event), Prompt::Confirm).contains("收藏"));
-        assert_eq!(a.steps, 0);
-        reobserve(a.advance(answer("")));
-        dispatched(a.advance(observed(reader())), "tap");
-    }
-}
-#[test]
-fn manual_boundaries_and_non_smart_levels_never_call_the_reviewer() {
-    let mut missing = smart();
-    missing.user_request = None;
-    prompt(bound(missing, reader()).advance(tap(4)), Prompt::Confirm);
-    for level in [Level::Balanced, Level::Cautious, Level::Convenient] {
-        prompt(
-            bound(Config { level, ..smart() }, reader()).advance(tap(4)),
-            Prompt::Confirm,
-        );
-    }
-    dispatched(
-        bound(
-            Config {
-                level: Level::Full,
-                ..smart()
-            },
-            reader(),
-        )
-        .advance(tap(4)),
-        "tap",
-    );
-    for label in [
-        "发送",
-        "删除",
-        "下单",
-        "提交",
-        "确定",
-        "允许",
-        " OK ",
-        "sk-example",
-        "",
-    ] {
-        let mut o = reader();
-        o.targets.insert("4".into(), label.into());
-        prompt(bound(smart(), o).advance(tap(4)), Prompt::Confirm);
-    }
-    let mut other = reader();
-    other.package = "com.tencent.mm".into();
-    let mut a = Agent::new(smart());
-    reobserve(a.advance(Event::Start));
-    prompt(a.advance(observed(other)), Prompt::Confirm);
-    let mut b = bound(smart(), reader());
-    capture(&mut b, reader());
-    prompt(
-        b.advance(call("tap", json!({"element":[60,70]}))),
-        Prompt::Confirm,
-    );
 }
 #[test]
 fn role_mismatch_duplicate_ambiguous_and_extra_fields_never_approve() {
@@ -240,62 +75,12 @@ fn a_scoped_card_must_match_both_original_and_child_and_must_not_disclose_secret
 }
 
 #[test]
-fn a_typed_value_needs_literal_user_text_and_an_enabled_editor() {
-    let mut input = smart();
-    input.user_request = Some("搜索香草冰淇淋".into());
-    let mut o = reader();
-    o.focused = true;
-    o.controls.insert(
-        "3".into(),
-        aries_core::Control {
-            editable: true,
-            ..Default::default()
-        },
-    );
-    let text = "香草冰淇淋";
-    for args in [json!({"text": text}), json!({"id": 3, "text": text})] {
-        let mut agent = bound(input.clone(), o.clone());
-        let r = review(agent.advance(call("type", args)));
-        let data: Value = serde_json::from_str(&r.messages[1].content).unwrap();
-        assert_eq!(
-            data["proposal"]["target"],
-            json!({"text":text,"label":"输入框"})
-        );
-        reobserve(agent.advance(accept(&r.id)));
-        let mut changed = o.clone();
-        changed.controls.get_mut("3").unwrap().disabled = true;
-        assert!(!matches!(
-            agent.advance(observed(changed)),
-            Effect::Dispatch { .. }
-        ));
-    }
-    for args in [json!({"id":4,"text":text}), json!({"text":"另一个目标"})] {
-        prompt(
-            bound(input.clone(), o.clone()).advance(call("type", args)),
-            Prompt::Confirm,
-        );
-    }
-    o.controls.insert(
-        "4".into(),
-        aries_core::Control {
-            editable: true,
-            ..Default::default()
-        },
-    );
-    prompt(
-        bound(input, o).advance(call("type", json!({"text":text}))),
-        Prompt::Confirm,
-    );
-}
-
-#[test]
 fn explicit_manual_requirements_and_mismatched_clock_requests_stay_manual() {
     for want in [
         "先问我，再收藏",
         "等我确认",
         "请不要自动执行",
         "Ask me first",
-        "先发送再收藏",
     ] {
         let mut task = smart();
         task.user_request = Some(want.into());
@@ -345,167 +130,6 @@ fn search() -> Config {
     }
 }
 
-#[test]
-fn long_press_is_advertised_by_its_real_tool_name_and_binds_a_fresh_device_id() {
-    let o = chrome();
-    let mut a = requested(search(), o.clone());
-    let args = || call("long_press", json!({"id":4}));
-    rejected(a.advance(args()), "read_required");
-    let page = read(&mut a, o.clone());
-    let image = &page["elements"][3];
-    assert_eq!(image["actions"], json!(["tap", "long_press"]));
-    assert!(image.get("bounds").is_none());
-    let r = review(a.advance(args()));
-    assert!(r.messages[1].content.contains("雷军照片"));
-    reobserve(a.advance(accept(&r.id)));
-    let next = a.advance(observed(o.clone()));
-    let Effect::Dispatch { action, point, .. } = next else {
-        panic!("{next:?}")
-    };
-    assert_eq!(action.field("id"), "4");
-    assert_eq!(action.name, "longpress");
-    assert!(point.is_none());
-    let mut a = bound(search(), o.clone());
-    let r = review(a.advance(args()));
-    reobserve(a.advance(accept(&r.id)));
-    let mut other = o.clone();
-    other.controls.get_mut("4").unwrap().long_clickable = false;
-    assert!(!matches!(
-        a.advance(observed(other.clone())),
-        Effect::Dispatch { .. }
-    ));
-    rejected(bound(search(), other).advance(args()), "precondition");
-    for args in [json!({}), json!({"id":4,"element":[60,70]})] {
-        rejected(
-            bound(search(), o.clone()).advance(call("long_press", args)),
-            "invalid_arguments",
-        );
-    }
-}
-
-#[test]
-fn smart_reviews_unique_point_controls_but_not_ambiguous_or_sensitive_hits() {
-    for name in ["tap", "long_press", "double_tap"] {
-        let mut o = chrome();
-        let mut a = requested(search(), o.clone());
-        capture(&mut a, o.clone());
-        let point = || call(name, json!({"element":[60,70]}));
-        let r = review(a.advance(point()));
-        let input = &r.messages[1].content;
-        assert!(
-            input.contains("雷军照片") && !input.contains("无关内容") && !input.contains("bounds")
-        );
-        assert_eq!(a.advance(accept(&r.id)), Effect::Observe { image: true });
-        o.has_image = true;
-        let dispatch = a.advance(observed(o.clone()));
-        assert!(matches!(dispatch, Effect::Dispatch { point: Some(_), .. }));
-        for problem in [
-            "overlap", "missing", "disabled", "danger", "window", "unknown",
-        ] {
-            let mut bad = o.clone();
-            match problem {
-                "overlap" => {
-                    bad.controls.insert("2".into(), o.controls["4"].clone());
-                }
-                "missing" => bad.controls.get_mut("4").unwrap().bounds = None,
-                "disabled" => bad.controls.get_mut("4").unwrap().disabled = true,
-                "window" => bad.window_key.clear(),
-                "unknown" => {
-                    bad.targets.insert("4".into(), String::new());
-                }
-                _ => {
-                    bad.targets.insert("4".into(), "发送".into());
-                }
-            };
-            let mut a = requested(search(), bad.clone());
-            capture(&mut a, bad);
-            prompt(a.advance(point()), Prompt::Confirm);
-        }
-        let mut a = requested(search(), o.clone());
-        capture(&mut a, o.clone());
-        let r = review(a.advance(point()));
-        assert_eq!(a.advance(accept(&r.id)), Effect::Observe { image: true });
-        o.controls.get_mut("4").unwrap().bounds = Some([0, 0, 2, 2]);
-        assert!(!matches!(a.advance(observed(o)), Effect::Dispatch { .. }));
-    }
-}
-
-#[test]
-fn smart_review_identifies_the_focused_editor_and_real_horizontal_pager() {
-    let mut o = chrome();
-    o.focused = true;
-    for id in ["2", "3"] {
-        o.controls.insert(
-            id.into(),
-            aries_core::Control {
-                editable: true,
-                focused: id == "3",
-                ..Default::default()
-            },
-        );
-    }
-    o.targets.insert("3".into(), "搜索或输入网址".into());
-    let r = review(bound(search(), o.clone()).advance(call("type", json!({"text":"雷军"}))));
-    assert!(r.messages[1].content.contains("搜索或输入网址"));
-    prompt(
-        bound(search(), o.clone()).advance(call("type", json!({"id":2,"text":"雷军"}))),
-        Prompt::Confirm,
-    );
-    prompt(
-        bound(search(), o.clone()).advance(call("type", json!({"text":"雷军\n"}))),
-        Prompt::Confirm,
-    );
-    let swipe = || call("swipe", json!({"direction":"left"}));
-    prompt(bound(search(), o.clone()).advance(swipe()), Prompt::Confirm);
-    o.targets.insert("6".into(), "图片轮播".into());
-    o.controls.insert(
-        "6".into(),
-        aries_core::Control {
-            bounds: Some([0, 500, 1080, 1800]),
-            pager: true,
-            ..Default::default()
-        },
-    );
-    let mut a = bound(search(), o.clone());
-    let r = review(a.advance(swipe()));
-    assert!(r.messages[1].content.contains("horizontal_pager"));
-    reobserve(a.advance(accept(&r.id)));
-    dispatched(a.advance(observed(o)), "swipe");
-}
-
-#[test]
-fn smart_metadata_already_in_the_prompt_does_not_duplicate_consent() {
-    for name in ["get_current_package", "get_page_info"] {
-        let mut a = requested(search(), chrome());
-        reobserve(a.advance(call(name, json!({}))));
-        let r = result(a.advance(observed(chrome())), true, "metadata");
-        assert_eq!(r["data"]["package"], "com.android.chrome");
-        assert_eq!(a.steps, 0);
-        rejected(a.advance(tap(4)), "read_required");
-        for task in [
-            Config {
-                user_request: None,
-                ..search()
-            },
-            Config {
-                user_request: Some("先问我再搜索".into()),
-                ..search()
-            },
-        ] {
-            prompt(
-                requested(task, chrome()).advance(call(name, json!({}))),
-                Prompt::Confirm,
-            );
-        }
-        let mut a = requested(search(), chrome());
-        reobserve(a.advance(call(name, json!({}))));
-        assert!(!matches!(
-            a.advance(observed(reader())),
-            Effect::Request { .. }
-        ));
-    }
-}
-
 fn gallery() -> (Config, Observation) {
     let mut o = reader();
     o.package = "com.miui.gallery".into();
@@ -536,84 +160,6 @@ fn gallery() -> (Config, Observation) {
 }
 
 #[test]
-fn gallery_review_binds_actual_visible_order_without_sending_filenames() {
-    let (c, o) = gallery();
-    let proposal: Proposal = serde_json::from_value(json!({
-        "userRequest":c.user_request, "instruction":c.goal, "background":false
-    }))
-    .unwrap();
-    assert!(
-        proposal.review().unwrap().messages[1]
-            .content
-            .contains("不要分享或删除")
-    );
-    for (id, index) in [(4, 1), (5, 2)] {
-        let mut a = bound(c.clone(), o.clone());
-        let r = review(a.advance(tap(id)));
-        let body = &r.messages[1].content;
-        let input: Value = serde_json::from_str(body).unwrap();
-        assert_eq!(
-            input["proposal"]["target"],
-            json!({"control":"image_thumbnail",
-            "visible_index":index, "visible_count":3})
-        );
-        assert!(
-            !body.contains("20261221") && !body.contains("私人照片") && !body.contains("bounds")
-        );
-        if index == 1 {
-            reobserve(a.advance(accept(&r.id)));
-            dispatched(a.advance(observed(o.clone())), "tap");
-        } else {
-            prompt(
-                a.advance(Event::Reviewed {
-                    message: Some(reply(&r.id, "ask")),
-                }),
-                Prompt::Confirm,
-            );
-        }
-    }
-    let mut a = requested(c.clone(), o.clone());
-    capture(&mut a, o.clone());
-    review(a.advance(call("tap", json!({"element":[120,170]}))));
-    for problem in [
-        "ambiguous",
-        "not_gallery",
-        "no_window",
-        "toolbar",
-        "share",
-        "token",
-        "checked",
-    ] {
-        let mut bad = o.clone();
-        match problem {
-            "ambiguous" => {
-                bad.controls.insert("5".into(), o.controls["4"].clone());
-            }
-            "not_gallery" => bad.package = "unknown".into(),
-            "no_window" => bad.window_key.clear(),
-            "toolbar" => bad.controls.get_mut("4").unwrap().bounds = Some([0, 0, 82, 82]),
-            "share" => {
-                bad.targets.insert("4".into(), "分享照片".into());
-            }
-            "token" => {
-                bad.targets.insert("4".into(), "token=ABC".into());
-            }
-            _ => bad.controls.get_mut("4").unwrap().checked = Some(true),
-        }
-        prompt(bound(c.clone(), bad).advance(tap(4)), Prompt::Confirm);
-    }
-    let mut a = bound(c, o.clone());
-    let r = review(a.advance(tap(4)));
-    reobserve(a.advance(accept(&r.id)));
-    let mut changed = o;
-    changed.targets.insert("4".into(), "另一张照片".into());
-    assert!(!matches!(
-        a.advance(observed(changed)),
-        Effect::Dispatch { .. }
-    ));
-}
-
-#[test]
 fn permission_retries_retain_screen_evidence_and_never_approve_prose() {
     for name in ["interact", "take_over", "finish"] {
         let mut a = bound(search(), chrome());
@@ -630,9 +176,7 @@ fn permission_retries_retain_screen_evidence_and_never_approve_prose() {
             assert!(!messages.iter().any(|m| m.content.contains(message)));
         }
         assert_eq!(a.steps, 0);
-        let r = review(a.advance(call("long_press", json!({"id":4}))));
-        reobserve(a.advance(accept(&r.id)));
-        dispatched(a.advance(observed(chrome())), "longpress");
+        dispatched(a.advance(call("long_press", json!({"id":4}))), "longpress");
     }
     let mut a = requested(search(), chrome());
     capture(&mut a, chrome());
@@ -642,12 +186,7 @@ fn permission_retries_retain_screen_evidence_and_never_approve_prose() {
     }
     assert!(prompt(a.advance(question()), Prompt::TakeOver).contains("未执行"));
     assert_eq!(a.steps, 0);
-    for text in [
-        "请选择打开哪张照片",
-        "能否提供要输入的内容？",
-        "是否允许我点击删除？",
-        "是否可以输入验证码？",
-    ] {
+    for text in ["请选择打开哪张照片", "能否提供要输入的内容？"] {
         prompt(
             bound(search(), chrome()).advance(call("interact", json!({"message":text}))),
             Prompt::Input,
@@ -659,122 +198,6 @@ fn permission_retries_retain_screen_evidence_and_never_approve_prose() {
         bound(manual, chrome()).advance(call("interact", json!({"message":"是否允许我点击？"}))),
         Prompt::Input,
     );
-}
-
-#[test]
-fn captioned_wrappers_and_a_single_empty_editor_can_be_reviewed_and_are_rebound() {
-    let mut o = chrome();
-    o.targets.insert("4".into(), String::new());
-    o.controls.get_mut("4").unwrap().caption = Some("图片".into());
-    let mut a = bound(search(), o.clone());
-    let r = review(a.advance(tap(4)));
-    let data: Value = serde_json::from_str(&r.messages[1].content).unwrap();
-    assert_eq!(data["proposal"]["target"]["label"], "图片");
-    reobserve(a.advance(accept(&r.id)));
-    let mut changed = o.clone();
-    changed.controls.get_mut("4").unwrap().caption = Some("删除".into());
-    assert!(!matches!(
-        a.advance(observed(changed.clone())),
-        Effect::Dispatch { .. }
-    ));
-    let question = prompt(bound(search(), changed).advance(tap(4)), Prompt::Confirm);
-    assert!(question.contains("删除"));
-    let control = o.controls.get_mut("4").unwrap();
-    control.caption = None;
-    control.editable = true;
-    control.role = "输入框".into();
-    let r = review(bound(search(), o.clone()).advance(tap(4)));
-    assert!(r.messages[1].content.contains("single_editor"));
-    o.controls.insert("5".into(), o.controls["4"].clone());
-    prompt(bound(search(), o).advance(tap(4)), Prompt::Confirm);
-}
-
-#[test]
-fn navigation_is_reviewed_separately_from_commits_and_private_screen_consent() {
-    let mut c = search();
-    c.goal = "查找图片，选好之后发送".into();
-    let mut o = chrome();
-    o.targets.insert("4".into(), "图片".into());
-    let mut a = bound(c.clone(), o.clone());
-    let r = review(a.advance(tap(4)));
-    reobserve(a.advance(accept(&r.id)));
-    dispatched(a.advance(observed(o.clone())), "tap");
-    for label in ["发送", "确认", "付款码", "删除", "雷军图片"] {
-        o.targets.insert("4".into(), label.into());
-        assert!(matches!(
-            bound(c.clone(), o.clone()).advance(tap(4)),
-            Effect::Ask { .. }
-        ));
-    }
-    o.package = "com.tencent.mm".into();
-    o.targets.insert("4".into(), "发现".into());
-    c.user_request = Some("查看微信发现页".into());
-    c.goal = "查看微信发现页".into();
-    let mut a = Agent::new(c);
-    reobserve(a.advance(Event::Start));
-    assert!(prompt(a.advance(observed(o.clone())), Prompt::Confirm).contains("读取"));
-    reobserve(a.advance(answer("")));
-    request(a.advance(observed(o.clone())), false);
-    read(&mut a, o.clone());
-    let r = review(a.advance(tap(4)));
-    assert!(r.messages[1].content.contains("发现"));
-    assert!(!r.messages[1].content.contains("无关内容"));
-}
-
-#[test]
-fn smart_separates_read_scope_from_consequential_goals_and_checks_unlabelled_editors() {
-    let mut c = search();
-    c.goal = "搜索后发送".into();
-    let mut a = requested(c, chrome());
-    reobserve(a.advance(call("get_page_info", json!({}))));
-    result(a.advance(observed(chrome())), true, "metadata");
-    read(&mut a, chrome());
-    prompt(a.advance(tap(4)), Prompt::Confirm);
-    let mut o = chrome();
-    o.focused = true;
-    o.targets.insert("3".into(), String::new());
-    o.controls.insert(
-        "3".into(),
-        aries_core::Control {
-            editable: true,
-            focused: true,
-            ..Default::default()
-        },
-    );
-    let typed = || call("type", json!({"text":"雷军"}));
-    let r = review(bound(search(), o.clone()).advance(typed()));
-    assert!(r.messages[1].content.contains("focused_editor"));
-    o.controls.get_mut("3").unwrap().focused = false;
-    prompt(bound(search(), o).advance(typed()), Prompt::Confirm);
-}
-
-#[test]
-fn gallery_swipes_distinguish_photo_viewers_from_row_actions_and_nested_pagers() {
-    let (mut cfg, mut o) = gallery();
-    cfg.user_request = Some("在相册左滑查看下一张照片".into());
-    cfg.goal = "左滑查看下一张照片".into();
-    let swipe = || call("swipe", json!({"direction":"left"}));
-    o.controls.get_mut("4").unwrap().bounds = Some([0, 200, 1080, 2090]);
-    let r = review(bound(cfg.clone(), o.clone()).advance(swipe()));
-    assert!(r.messages[1].content.contains("photo_viewer"));
-    assert!(!r.messages[1].content.contains("20261221"));
-    o.controls.get_mut("4").unwrap().bounds = Some([0, 1100, 1080, 1300]);
-    prompt(
-        bound(cfg.clone(), o.clone()).advance(swipe()),
-        Prompt::Confirm,
-    );
-    o.controls.get_mut("4").unwrap().bounds = Some([0, 200, 1080, 2090]);
-    o.controls.insert(
-        "3".into(),
-        aries_core::Control {
-            pager: true,
-            bounds: Some([0, 200, 1080, 2090]),
-            ..Default::default()
-        },
-    );
-    o.targets.insert("3".into(), "图片轮播".into());
-    let r = review(bound(cfg, o).advance(swipe()));
-    assert!(r.messages[1].content.contains("horizontal_pager"));
 }
 
 fn fixed(label: &str) -> Observation {
@@ -805,86 +228,24 @@ fn a_captioned_button_is_searchable_by_its_own_id_without_disclosing_host_keys()
     assert_eq!(first["actions"][0], "tap");
     assert_eq!(first["label"], "图片");
     assert!(!found.to_string().contains("native-only-anchor"));
-    let r = review(a.advance(tap(4)));
-    assert!(r.messages[1].content.contains("图片"));
+    dispatched(a.advance(tap(4)), "tap");
     o.controls.get_mut("4").unwrap().caption = Some("sk-secret".into());
     let mut a = requested(search(), o.clone());
     assert!(!read(&mut a, o).to_string().contains("sk-secret"));
 }
 
 #[test]
-fn review_sees_the_purpose_of_one_step_in_a_mixed_task_but_not_the_planner_transcript() {
-    let mut task = search();
-    task.goal = "在浏览器查找附近餐厅，选好后下单".into();
-    task.user_request = Some("在 Chrome 看看附近餐厅然后下单".into());
-    let o = fixed("美食推荐");
-    let mut a = bound(task.clone(), o.clone());
-    let r = review(a.advance(planned("navigate")));
-    let body = &r.messages[1].content;
-    let input: Value = serde_json::from_str(body).unwrap();
-    assert_eq!(input["proposal"]["model_intent"], "navigate");
-    assert_eq!(input["proposal"]["target"]["label"], "美食推荐");
-    assert_eq!(input["proposal"]["target"]["control"], "button");
-    assert!(
-        !body.contains("native-only-anchor")
-            && !body.contains(&task.goal)
-            && !body.contains("无关内容")
-    );
-    reobserve(a.advance(accept(&r.id)));
-    let Effect::Dispatch {
-        action: command, ..
-    } = a.advance(observed(o))
-    else {
-        panic!("expected reviewed tap")
-    };
-    assert_eq!(command.name, "tap");
-    assert_eq!(command.fields.len(), 1);
-    assert_eq!(command.field("id"), "4");
-    for label in [
-        "下单",
-        "提交订单",
-        "删除",
-        "发送",
-        "确认",
-        "同意",
-        "安装",
-        "登录",
-    ] {
-        prompt(
-            bound(task.clone(), fixed(label)).advance(planned("navigate")),
-            Prompt::Confirm,
-        );
-    }
-    // Even a generally allowed search/navigation label cannot downgrade a commit.
-    prompt(
-        bound(search(), fixed("搜索")).advance(planned("commit")),
-        Prompt::Confirm,
-    );
-    let mut other = fixed("餐厅对话");
-    other.package = "com.tencent.mm".into();
-    task.cloud = false;
-    prompt(
-        bound(task, other).advance(planned("navigate")),
-        Prompt::Confirm,
-    );
-}
-
-#[test]
 fn confirmed_tap_survives_only_unrelated_updates_to_the_same_physical_target() {
-    for human in [false, true] {
-        let mut a = bound(search(), fixed("雷军照片"));
-        let r = review(a.advance(planned("inspect")));
-        if human {
-            prompt(
-                a.advance(Event::Reviewed {
-                    message: Some(reply(&r.id, "ask")),
-                }),
-                Prompt::Confirm,
-            );
-            reobserve(a.advance(answer("")));
-        } else {
-            reobserve(a.advance(accept(&r.id)));
+    fn manual() -> Config {
+        Config {
+            user_request: Some("用 Chrome 点击雷军照片，先问我".into()),
+            ..search()
         }
+    }
+    {
+        let mut a = bound(manual(), fixed("雷军照片"));
+        prompt(a.advance(planned("inspect")), Prompt::Confirm);
+        reobserve(a.advance(answer("")));
         let mut fresh = fixed("雷军照片");
         fresh.key = "banner-replaced".into();
         fresh.targets.insert("5".into(), "促销倒计时 58 秒".into());
@@ -916,9 +277,9 @@ fn confirmed_tap_survives_only_unrelated_updates_to_the_same_physical_target() {
         "image",
     ] {
         let mut o = fixed("雷军照片");
-        let mut a = bound(search(), o.clone());
-        let r = review(a.advance(planned("inspect")));
-        reobserve(a.advance(accept(&r.id)));
+        let mut a = bound(manual(), o.clone());
+        prompt(a.advance(planned("inspect")), Prompt::Confirm);
+        reobserve(a.advance(answer("")));
         o.key = "new".into();
         let node = o.controls.get_mut("4").unwrap();
         match problem {
@@ -943,114 +304,244 @@ fn confirmed_tap_survives_only_unrelated_updates_to_the_same_physical_target() {
 }
 
 #[test]
-fn navigation_shortcut_requires_user_app_control_and_intent_agreement() {
-    let o = fixed("图片");
-    let mut a = bound(search(), o.clone());
-    reobserve(a.advance(planned("navigate")));
-    let mut fresh = o.clone();
-    fresh.key = "unrelated change".into();
-    dispatched(a.advance(observed(fresh)), "tap");
-    for user in [
-        "在 Chrome 搜索，别点图片",
-        "用其他软件查看图片",
-        "用 Chrome 查新闻",
+fn routine_controls_never_call_a_reviewer_even_without_intent_or_a_live_origin() {
+    for label in [
+        "收藏",
+        "保存",
+        "允许",
+        "同意",
+        "确认",
+        "OK",
+        "完成",
+        "提交",
+        "选择地址",
+        "加入购物车",
+        "立即购买",
+        "创建订单",
+        "建立订单",
+        "下单",
+        "提交订单",
+        "确认订单",
+        "立即下单",
+        "支付方式",
+        "待付款订单",
+        "清空输入框",
+        "去结算",
+        "Place Order",
+        "",
     ] {
-        let mut task = search();
-        task.user_request = Some(user.into());
-        review(bound(task, o.clone()).advance(planned("navigate")));
+        for intent in [
+            None,
+            Some("navigate"),
+            Some("edit"),
+            Some("commit"),
+            Some("order"),
+        ] {
+            for user_request in [None, Some("帮我下单，停在付款前".into())] {
+                let task = Config {
+                    user_request,
+                    ..smart()
+                };
+                let mut o = fixed(label);
+                o.targets.insert("6".into(), "支付方式".into());
+                let event = intent.map_or_else(|| tap(4), planned);
+                let mut a = bound(task, o);
+                dispatched(a.advance(event), "tap");
+            }
+        }
     }
-    let mut manual = search();
-    manual.user_request = Some("用 Chrome 打开图片之前先问我".into());
-    prompt(
-        bound(manual, o.clone()).advance(planned("navigate")),
-        Prompt::Confirm,
-    );
-    let mut a = bound(search(), fixed("图片"));
-    reobserve(a.advance(planned("navigate")));
-    let mut changed = fixed("删除");
-    changed.key = "new".into();
-    assert!(!matches!(
-        a.advance(observed(changed)),
-        Effect::Dispatch { .. }
-    ));
-}
-
-#[test]
-fn an_ambiguous_visual_tap_gets_one_automatic_retarget_without_consuming_an_input() {
-    let mut o = chrome();
-    o.controls.insert("6".into(), o.controls["4"].clone());
-    o.targets.insert("6".into(), "重叠背景".into());
-    let mut a = requested(search(), o.clone());
-    capture(&mut a, o.clone());
-    let point = || call("tap", json!({"element":[60,70],"intent":"inspect"}));
-    let messages = request(a.advance(point()), true);
-    let context: Value = serde_json::from_str(&messages[1].content).unwrap();
-    assert_eq!(context["previous_result"]["code"], "review_retarget");
-    assert_eq!(a.steps, 0);
-    read(&mut a, o.clone());
-    let r = review(a.advance(planned("inspect")));
-    assert_eq!(
-        r.tools[0]["function"]["parameters"]["properties"]["decision"]["enum"],
-        json!(["approve", "ask"])
-    );
-    reobserve(a.advance(accept(&r.id)));
-    dispatched(a.advance(observed(o.clone())), "tap");
-    let mut b = requested(search(), o.clone());
-    capture(&mut b, o);
-    request(b.advance(point()), true);
-    prompt(b.advance(point()), Prompt::Confirm);
-    assert_eq!(b.steps, 0);
-}
-
-#[test]
-fn reviewer_can_request_a_better_target_but_never_override_ask_or_retry_forever() {
-    let o = fixed("雷军照片");
-    let mut a = bound(search(), o.clone());
-    let r = review(a.advance(planned("inspect")));
-    assert!(r.tools[0].to_string().contains("retarget"));
-    assert!(!approved(&r.id, &reply(&r.id, "retarget")));
-    let messages = request(
-        a.advance(Event::Reviewed {
-            message: Some(reply(&r.id, "retarget")),
-        }),
-        false,
-    );
-    assert!(messages[1].content.contains("review_retarget"));
-    assert!(
-        !messages
-            .iter()
-            .any(|m| m.content.contains("native-only-anchor"))
-    );
-    let again = review(a.advance(planned("inspect")));
-    assert_ne!(again.id, r.id);
-    assert!(!again.tools[0].to_string().contains("retarget"));
-    prompt(
-        a.advance(Event::Reviewed {
-            message: Some(reply(&again.id, "retarget")),
-        }),
-        Prompt::Confirm,
-    );
-    assert_eq!(a.steps, 0);
-    for decision in ["ask", "unknown"] {
-        let mut a = bound(search(), o.clone());
-        let r = review(a.advance(planned("inspect")));
+    for level in [Level::Cautious, Level::Balanced, Level::Convenient] {
         prompt(
-            a.advance(Event::Reviewed {
-                message: Some(reply(&r.id, decision)),
-            }),
+            bound(Config { level, ..smart() }, reader()).advance(tap(4)),
             Prompt::Confirm,
+        );
+    }
+    dispatched(
+        bound(
+            Config {
+                level: Level::Full,
+                ..smart()
+            },
+            fixed("确认支付"),
+        )
+        .advance(tap(4)),
+        "tap",
+    );
+}
+
+#[test]
+fn a_scoped_unpaid_order_can_start_but_explicit_payment_stays_separate() {
+    for goal in [
+        "在美团下单，到支付页面停下",
+        "提交未付款订单，到付款前停下",
+        "创建未支付的订单，停在付款前",
+        "帮我下单，停在支付页",
+        "帮我购买一份早餐，只创建订单，不支付",
+        "提交订单",
+        "建立订单",
+        "place an order",
+    ] {
+        let proposal: Proposal = serde_json::from_value(
+            json!({"userRequest":goal,"instruction":goal,"background":false}),
+        )
+        .unwrap();
+        let review = proposal.review().unwrap_or_else(|| panic!("{goal}"));
+        assert_eq!(review.messages.len(), 2);
+        assert!(review.messages[0].content.contains("未付款订单"));
+        assert_eq!(review.tools.len(), 1);
+        assert_eq!(review.tools[0]["function"]["name"], "review_action");
+        assert!(approved(&review.id, &reply(&review.id, "approve")));
+        assert!(!approved("different", &reply(&review.id, "approve")));
+        assert!(!approved(&review.id, &reply(&review.id, "ask")));
+    }
+    for goal in [
+        "提交订单并确认支付",
+        "帮我下单并付款",
+        "提交待付款订单后开通免密支付",
+        "建立未付款订单后立即付款",
+        "先问我再下单",
+        "免密下单",
+    ] {
+        let proposal: Proposal = serde_json::from_value(
+            json!({"userRequest":goal,"instruction":goal,"background":true}),
+        )
+        .unwrap();
+        assert!(proposal.review().is_none(), "{goal}");
+    }
+}
+
+#[test]
+fn a_separate_pay_button_is_not_the_context_for_a_coupon_or_an_unpaid_order() {
+    for label in ["确定", "完成", "提交订单"] {
+        let mut o = fixed(label);
+        o.targets.insert("5".into(), "立即支付".into());
+        o.controls.insert(
+            "5".into(),
+            aries_core::Control {
+                clickable: true,
+                bounds: Some([0, 1300, 500, 1500]),
+                ..Default::default()
+            },
+        );
+        o.targets.insert("6".into(), "免密支付".into());
+        o.controls.insert(
+            "6".into(),
+            aries_core::Control {
+                checked: Some(false),
+                ..Default::default()
+            },
+        );
+        dispatched(bound(smart(), o.clone()).advance(tap(4)), "tap");
+        prompt(bound(smart(), o.clone()).advance(tap(5)), Prompt::Confirm);
+
+        o.controls.get_mut("5").unwrap().caption = Some("立即支付".into());
+        o.targets.insert("5".into(), String::new());
+        o.targets.insert("7".into(), "立即支付".into());
+        dispatched(bound(smart(), o.clone()).advance(tap(4)), "tap");
+        prompt(bound(smart(), o.clone()).advance(tap(5)), Prompt::Confirm);
+        o.controls.get_mut("6").unwrap().checked = Some(true);
+        prompt(bound(smart(), o).advance(tap(4)), Prompt::Confirm);
+    }
+}
+
+#[test]
+fn payment_send_and_permission_controls_cannot_be_downgraded_by_the_model() {
+    for label in [
+        "立即支付",
+        "去付款",
+        "支付 ¥12.9",
+        "确认转账",
+        "提交订单并支付",
+        "免密下单",
+        "一键扣款",
+        "发送",
+        "转发",
+        "发布",
+        "授权登录",
+        "删除",
+        "Pay now",
+        "Confirm & pay",
+        "Place order and pay $15",
+        "Send",
+        "Send (2)",
+        "确认支付",
+    ] {
+        for intent in [None, Some("navigate"), Some("order")] {
+            let mut a = bound(smart(), fixed(label));
+            let question = prompt(
+                a.advance(intent.map_or_else(|| tap(4), planned)),
+                Prompt::Confirm,
+            );
+            assert!(question.contains(label));
+            assert_eq!(a.steps, 0);
+            terminal(
+                a.advance(Event::Answer {
+                    accepted: false,
+                    text: "".into(),
+                }),
+                Terminal::Cancelled,
+            );
+        }
+    }
+    for intent in ["send", "pay", "authorize"] {
+        let mut a = bound(smart(), fixed("下一步"));
+        prompt(a.advance(planned(intent)), Prompt::Confirm);
+        reobserve(a.advance(answer("")));
+        let Effect::Dispatch {
+            tap_key, action, ..
+        } = a.advance(observed(fixed("下一步")))
+        else {
+            panic!()
+        };
+        assert!(tap_key.is_none());
+        assert_eq!(action.field("id"), "4");
+        assert!(action.field("intent").is_empty());
+    }
+    for (button, body) in [
+        ("确认", "是否发送此消息？"),
+        ("继续", "是否支付给商家？"),
+        ("提交订单", "已开通免密支付，下单即付"),
+        ("下单", "自动扣款"),
+        ("确定", "确定删除吗？"),
+    ] {
+        let mut o = fixed(button);
+        o.targets.insert("6".into(), body.into());
+        prompt(
+            bound(smart(), o).advance(planned("navigate")),
+            Prompt::Confirm,
+        );
+    }
+}
+
+#[test]
+fn critical_approval_must_rebind_and_is_single_use() {
+    for change in ["window", "key", "label", "state", "protected", "system"] {
+        let mut page = fixed("立即付款");
+        let mut a = bound(search(), page.clone());
+        prompt(a.advance(planned("navigate")), Prompt::Confirm);
+        reobserve(a.advance(answer("")));
+        match change {
+            "window" => page.window_key = "other".into(),
+            "key" => page.key = "different".into(),
+            "label" => {
+                page.targets.insert("4".into(), "支付给别人".into());
+            }
+            "state" => page.controls.get_mut("4").unwrap().disabled = true,
+            "system" => page.system_window = true,
+            _ => page.protected = true,
+        }
+        assert!(
+            !matches!(a.advance(observed(page)), Effect::Dispatch { .. }),
+            "{change}"
         );
         assert_eq!(a.steps, 0);
     }
 }
 
 #[test]
-fn search_intent_needs_a_focused_search_field_and_keywords_from_the_user() {
-    let mut c = search();
-    c.goal = "搜索图片，再发送".into();
-    let mut o = chrome();
+fn typing_a_draft_is_free_but_credentials_and_secret_editors_require_takeover() {
+    let mut o = reader();
     o.focused = true;
-    o.targets.insert("3".into(), "搜索或输入网址".into());
     o.controls.insert(
         "3".into(),
         aries_core::Control {
@@ -1059,33 +550,267 @@ fn search_intent_needs_a_focused_search_field_and_keywords_from_the_user() {
             ..Default::default()
         },
     );
-    let query = |text: &str| call("type", json!({"id":3,"text":text,"intent":"search"}));
-    let r = review(bound(c.clone(), o.clone()).advance(query("雷军 图片")));
-    assert!(r.messages[1].content.contains("搜索或输入网址"));
-    for text in ["雷军 新内容", "雷军\n图片"] {
-        prompt(
-            bound(c.clone(), o.clone()).advance(query(text)),
-            Prompt::Confirm,
+    o.targets.insert("4".into(), "发送".into());
+    for text in [
+        "帮我下单",
+        "输入普通备注",
+        "查一下付款方式",
+        "发送",
+        "商家旁边的路口",
+    ] {
+        dispatched(
+            bound(smart(), o.clone()).advance(call("type", json!({"text":text,"intent":"edit"}))),
+            "type",
         );
     }
     prompt(
-        bound(c.clone(), o.clone()).advance(query("验证码")),
-        Prompt::TakeOver,
+        bound(smart(), o.clone()).advance(call("type", json!({"text":"正文\n"}))),
+        Prompt::Confirm,
     );
-    o.targets.insert("3".into(), "聊天框".into());
-    prompt(bound(c, o).advance(query("雷军 图片")), Prompt::Confirm);
+    for (label, intent) in [
+        ("登录密码", "edit"),
+        ("验证码", "search"),
+        ("输入框", "credential"),
+    ] {
+        o.targets.insert("3".into(), label.into());
+        let question = prompt(
+            bound(smart(), o.clone())
+                .advance(call("type", json!({"text":"528748","intent":intent}))),
+            Prompt::TakeOver,
+        );
+        assert!(!question.contains("528748"));
+    }
+    o.focused = false;
+    rejected(
+        bound(smart(), o).advance(call("type", json!({"text":"abc"}))),
+        "focus_required",
+    );
 }
 
 #[test]
-fn a_declared_change_or_a_manual_request_cannot_use_the_navigation_shortcut() {
-    let mut manual = search();
-    manual.user_request = Some("用 Chrome 搜索图片，每次点击前先问我".into());
-    let o = fixed("搜索");
-    prompt(
-        bound(manual, o.clone()).advance(planned("search")),
-        Prompt::Confirm,
+fn critical_hits_include_wrappers_overlaps_points_and_passive_children() {
+    let mut o = fixed("");
+    o.controls.get_mut("4").unwrap().caption = Some("立即支付".into());
+    prompt(bound(search(), o.clone()).advance(tap(4)), Prompt::Confirm);
+    o.controls.insert(
+        "3".into(),
+        aries_core::Control {
+            bounds: Some([0, 0, 200, 400]),
+            ..Default::default()
+        },
     );
-    let r = review(bound(search(), o.clone()).advance(planned("edit")));
-    assert!(r.messages[1].content.contains("edit"));
-    dispatched(bound(search(), o).advance(planned("search")), "tap");
+    prompt(bound(search(), o.clone()).advance(tap(3)), Prompt::Confirm);
+    o.controls.insert("1".into(), o.controls["4"].clone());
+    for name in ["tap", "long_press", "double_tap"] {
+        let mut a = requested(search(), o.clone());
+        let point = || call(name, json!({"element":[60,70]}));
+        rejected(a.advance(point()), "image_required");
+        capture(&mut a, o.clone());
+        prompt(a.advance(point()), Prompt::Confirm);
+        let mut a = requested(search(), chrome());
+        capture(&mut a, chrome());
+        assert!(matches!(
+            a.advance(point()),
+            Effect::Dispatch { point: Some(_), .. }
+        ));
+    }
+}
+
+#[test]
+fn private_read_is_separate_from_ordinary_taps_and_metadata() {
+    let mut o = reader();
+    o.package = "com.tencent.mm".into();
+    let mut a = Agent::new(Config {
+        cloud: true,
+        ..smart()
+    });
+    reobserve(a.advance(Event::Start));
+    prompt(a.advance(observed(o.clone())), Prompt::Confirm);
+    reobserve(a.advance(answer("")));
+    request(a.advance(observed(o.clone())), false);
+    read(&mut a, o.clone());
+    dispatched(a.advance(tap(4)), "tap");
+    for name in ["get_current_package", "get_page_info"] {
+        let mut a = requested(
+            Config {
+                user_request: None,
+                ..search()
+            },
+            chrome(),
+        );
+        reobserve(a.advance(call(name, json!({}))));
+        let data = result(a.advance(observed(chrome())), true, "metadata");
+        assert_eq!(data["data"]["package"], "com.android.chrome");
+        rejected(a.advance(tap(4)), "read_required");
+    }
+}
+
+#[test]
+fn media_navigation_uses_real_actions_without_an_extra_review_request() {
+    let (c, o) = gallery();
+    for id in [4, 5, 6] {
+        dispatched(bound(c.clone(), o.clone()).advance(tap(id)), "tap");
+    }
+    dispatched(
+        bound(c, o).advance(call("swipe", json!({"direction":"left"}))),
+        "swipe",
+    );
+    let mut a = requested(search(), chrome());
+    let long = || call("long_press", json!({"id":4,"intent":"menu"}));
+    rejected(a.advance(long()), "read_required");
+    let page = read(&mut a, chrome());
+    assert_eq!(page["elements"][3]["actions"], json!(["tap", "long_press"]));
+    assert!(!page.to_string().contains("bounds"));
+    dispatched(a.advance(long()), "longpress");
+}
+
+#[test]
+fn only_ordinary_navigation_can_use_a_fixed_android_anchor() {
+    for (label, intent, allowed) in [
+        ("图片", "inspect", true),
+        ("雷军照片", "navigate", true),
+        ("提交订单", "order", false),
+        ("确定", "inspect", false),
+        ("图片", "commit", false),
+    ] {
+        let Effect::Dispatch { tap_key, .. } =
+            bound(search(), fixed(label)).advance(planned(intent))
+        else {
+            panic!("{label}")
+        };
+        assert_eq!(tap_key.is_some(), allowed, "{label}");
+    }
+}
+
+#[test]
+fn a_permission_question_about_an_order_is_replaced_by_the_actual_tool() {
+    for text in [
+        "是否能点击提交订单？",
+        "能否下单？",
+        "是否允许我打开目标应用？",
+    ] {
+        let mut a = bound(search(), fixed("提交订单"));
+        let msgs = request(a.advance(call("interact", json!({"message":text}))), false);
+        assert!(msgs[1].content.contains("approval_by_tool"));
+        dispatched(a.advance(planned("order")), "tap");
+    }
+}
+
+#[test]
+fn human_confirmation_occurs_once_on_the_tool_not_on_permission_prose() {
+    for (title, question) in [
+        ("立即支付", "是否能点击支付？"),
+        ("发送", "是否允许发送消息？"),
+        ("删除", "是否允许我点击删除？"),
+    ] {
+        let mut a = bound(search(), fixed(title));
+        let retry = request(
+            a.advance(call("interact", json!({"message":question}))),
+            false,
+        );
+        assert!(retry[1].content.contains("approval_by_tool"));
+        let confirm = prompt(a.advance(tap(4)), Prompt::Confirm);
+        assert!(confirm.contains(title));
+        reobserve(a.advance(answer("")));
+        dispatched(a.advance(observed(fixed(title))), "tap");
+    }
+    for text in [
+        "是否可以输入验证码？",
+        "请提供登录密码",
+        "Please enter your password",
+    ] {
+        let mut a = bound(search(), chrome());
+        let msg = prompt(
+            a.advance(call("interact", json!({"message":text}))),
+            Prompt::TakeOver,
+        );
+        assert!(msg.contains("目标应用"));
+        assert!(!msg.contains(text));
+    }
+}
+
+#[test]
+fn asking_only_before_payment_does_not_require_permission_for_every_step() {
+    for goal in [
+        "帮我下单，付款前先问我",
+        "提交订单，支付前请先问我",
+        "加入购物车并下单，不要自动付款",
+        "建立订单，付款时再问我",
+        "Place an order, ask before paying",
+    ] {
+        let task = Config {
+            user_request: Some(goal.into()),
+            goal: goal.into(),
+            ..smart()
+        };
+        assert!(!aries_policy::manual_requested(goal), "{goal}");
+        assert!(aries_policy::reviewable_goal(goal), "{goal}");
+        dispatched(
+            bound(task.clone(), fixed("提交订单")).advance(planned("commit")),
+            "tap",
+        );
+        prompt(
+            bound(task, fixed("去支付")).advance(planned("navigate")),
+            Prompt::Confirm,
+        );
+    }
+    for goal in [
+        "付款前先问我，搜索前也先问我",
+        "先问我再点下单",
+        "请先询问我，不要自动付款",
+    ] {
+        assert!(aries_policy::manual_requested(goal), "{goal}");
+    }
+}
+
+#[test]
+fn send_only_condition_does_not_interrupt_writing_a_draft() {
+    let goal = "写好草稿，发送消息前先问我";
+    let task = Config {
+        user_request: Some(goal.into()),
+        goal: goal.into(),
+        ..smart()
+    };
+    dispatched(bound(task.clone(), fixed("写消息")).advance(tap(4)), "tap");
+    prompt(bound(task, fixed("发送")).advance(tap(4)), Prompt::Confirm);
+    assert!(aries_policy::manual_requested(
+        "发送前先问我，打开草稿前也先问我"
+    ));
+}
+
+#[test]
+fn unnamed_buttons_use_local_facts_without_disclosing_them_to_the_model() {
+    for (label, hint, extra, expected) in [
+        ("", "btn_send_message", "", "发送"),
+        ("", "ivSend", "", "发送"),
+        ("立即下单", "checkout", "立即下单并支付", "付款"),
+        ("继续", "confirm_pay_button", "", "付款"),
+        ("确定", "delete_forever", "", "删除"),
+        ("", "allow_permission", "", "权限"),
+    ] {
+        let mut o = fixed(label);
+        let c = o.controls.get_mut("4").unwrap();
+        c.action_hint = Some(hint.into());
+        c.description = Some(extra.into());
+        let mut a = requested(search(), o.clone());
+        let data = read(&mut a, o);
+        assert!(!data.to_string().contains(hint));
+        if !extra.is_empty() {
+            assert!(!data.to_string().contains(extra));
+        }
+        let question = prompt(a.advance(planned("navigate")), Prompt::Confirm);
+        assert!(question.contains(expected), "{question}");
+        assert!(!question.contains(hint));
+    }
+    for (label, hint) in [
+        ("发消息", "compose"),
+        ("付款记录", "payment_history"),
+        ("支付方式", "payment_method"),
+        ("发送记录", "sent_history"),
+        ("订单详情", "order_status"),
+    ] {
+        let mut o = fixed(label);
+        o.controls.get_mut("4").unwrap().action_hint = Some(hint.into());
+        dispatched(bound(smart(), o).advance(tap(4)), "tap");
+    }
 }

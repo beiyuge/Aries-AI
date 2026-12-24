@@ -15,6 +15,10 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -25,6 +29,38 @@ class AutomationRuntimeTest {
     }
     private val results = mockk<AutomationResultsRepository>(relaxUnitFun = true) {
         coEvery { recoverInterrupted() } returns AutomationResultsRepository.LastResult(false, "", 0, 0, "")
+    }
+
+    @Test fun nestedObservationSurvivesNativeEncodingWithTypesAndEscapesIntact() {
+        val payload = buildJsonObject {
+            put("runId", "跳转")
+            put("sequence", 12345678910L)
+            put("event", buildJsonObject {
+                put("key", "窗口\n\"阅读器\"\\条目")
+                put("hasImage", false)
+                put("controls", buildJsonObject {
+                    repeat(120) { index ->
+                        put(index.toString(), buildJsonObject {
+                            put("caption", "同一应用\n入口 $index")
+                            put("clickable", index % 2 == 0)
+                            put("label", "001")
+                        })
+                    }
+                })
+            })
+        }
+        assertEquals(payload, Json.parseToJsonElement(payload.encodeForAgent()))
+    }
+
+    @Test fun displayAndImageFlagsRequireNativeBooleans() {
+        val effect = Json.parseToJsonElement("""{"background":false,"image":true}""").jsonObject
+        assertFalse(effect.effectFlag("background"))
+        assertTrue(effect.effectFlag("image"))
+        for (invalid in listOf("\"true\"", "\"false\"", "null", "0", "1")) {
+            val malformed = Json.parseToJsonElement("""{"image":$invalid}""").jsonObject
+            assertThrows(IllegalArgumentException::class.java) { malformed.effectFlag("image") }
+        }
+        assertThrows(NoSuchElementException::class.java) { effect.effectFlag("unknown") }
     }
 
     @Test fun rapidReservationsCannotConflateTerminalReceipts() = runTest {

@@ -107,6 +107,7 @@ internal class AndroidTaskDevice(
                 put("poorTree", screen?.poorTree != false)
                 put("protected", sensitive)
                 put("host", host)
+                if (o.target?.systemWindow == true) put("systemWindow", true)
                 put("focused", o.target?.inputFocused == true)
                 put("width", o.width)
                 put("height", o.height)
@@ -127,7 +128,7 @@ internal class AndroidTaskDevice(
                     })
                     put("controls", buildJsonObject {
                         for (node in screen.elements) {
-                            if (node.role == "文本" && !node.selected && !node.longClickable && node.checked == null) continue
+                            if (spec.level != AutomationLevel.SMART && node.role == "文本" && !node.selected && !node.longClickable && node.checked == null) continue
                             put(node.id.toString(), buildJsonObject {
                                 put("role", node.role)
                                 if (!node.enabled) put("disabled", true)
@@ -136,20 +137,30 @@ internal class AndroidTaskDevice(
                                 if (node.clickable) put("clickable", true)
                                 if (node.longClickable) put("longClickable", true)
                                 if (node.editable) put("editable", true)
-                                if (spec.reviewEnabled) {
-                                    screen.fixedTaps[node.id]?.let { put("tapKey", it) }
+                                if (spec.level == AutomationLevel.SMART || o.target.systemWindow) {
                                     node.caption?.let { put("caption", it) }
+                                }
+                                if (spec.level == AutomationLevel.SMART) {
+                                    if (spec.reviewEnabled && !o.target.systemWindow) {
+                                        screen.fixedTaps[node.id]?.let { put("tapKey", it) }
+                                    }
                                     if (node.focused) put("focused", true)
-                                    if (node.pager) put("pager", true)
-                                    if (node.clickable || node.longClickable || node.editable || node.checked != null || node.pager) {
-                                        node.bounds?.let { rect ->
-                                            put("bounds", buildJsonArray {
-                                                add(JsonPrimitive(rect.left))
-                                                add(JsonPrimitive(rect.top))
-                                                add(JsonPrimitive(rect.right))
-                                                add(JsonPrimitive(rect.bottom))
-                                            })
+                                    if (node.clickable || node.longClickable || node.editable) {
+                                        // Only local policy sees these extra clues for generic or icon buttons.
+                                        node.viewId?.substringAfterLast('/')?.takeIf { it.length in 1..96 }
+                                            ?.let { put("actionHint", it) }
+                                        if (node.fullText.isNotBlank() && node.fullText != node.label && !node.editable) {
+                                            put("description", node.fullText)
                                         }
+                                    }
+                                    // A passive child can be tapped by ID inside a consequential parent.
+                                    node.bounds?.let { rect ->
+                                        put("bounds", buildJsonArray {
+                                            add(JsonPrimitive(rect.left))
+                                            add(JsonPrimitive(rect.top))
+                                            add(JsonPrimitive(rect.right))
+                                            add(JsonPrimitive(rect.bottom))
+                                        })
                                     }
                                 }
                             })
@@ -213,11 +224,12 @@ internal class AndroidTaskDevice(
                 if (previous.snapshot?.element(id) == null) return dispatchEvent("TARGET_NOT_FOUND")
             }
             if (!original.matchesAction(previous, action)) return dispatchEvent("STALE")
-            val needsImage = mode == ScreenMode.VIRTUAL || (previous.image != null && !original.canBindScroll(action))
+            val needsImage = !previous.target.systemWindow &&
+                (mode == ScreenMode.VIRTUAL || (previous.image != null && !original.canBindScroll(action)))
             val fresh = driver.observeTarget(needsImage, previous.target)
             if (fresh.snapshot?.protectedContent == true) return blocked("protected_surface")
             if (fresh.target == null || !original.matchesAction(fresh, action)) return dispatchEvent("STALE")
-            if (mode == ScreenMode.VIRTUAL && fresh.image == null) return dispatchEvent("STALE")
+            if (mode == ScreenMode.VIRTUAL && !fresh.target.systemWindow && fresh.image == null) return dispatchEvent("STALE")
             if (name == "type" && !fresh.target.inputFocused) return dispatchEvent("FOCUS_REQUIRED")
             fresh
         }

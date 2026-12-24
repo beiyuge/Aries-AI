@@ -9,9 +9,6 @@ pub(super) struct Access {
     pub pending: Option<Pending>,
     pub approved: Option<Operation>,
     pub review: Option<(Operation, String)>,
-    /// Only a dispatched input renews this budget. Reads, waits and changing
-    /// model arguments must not create an endless sequence of repair calls.
-    pub retargeted: bool,
     pub consent: HashSet<String>,
     pub visited: HashSet<String>,
 }
@@ -58,6 +55,7 @@ impl Operation {
         match self {
             Self::Device(a) => {
                 validate(a, now).is_ok()
+                    && (!now.system_window || (before.targets == now.targets && before.controls == now.controls))
                     && (!matches!(a.name.as_str(), "set_time" | "save_alarm")
                         || before.picker == now.picker)
                     && before.targets.get(a.field("id")) == now.targets.get(a.field("id"))
@@ -141,6 +139,9 @@ fn validate_target(a: &Action, o: &Observation) -> Result<(), &'static str> {
         } else {
             "参数冲突或不受支持，请只使用提示中的参数"
         });
+    }
+    if o.system_window && !aries_policy::handoff_target(o, a) {
+        return Err("请用 read_screen 重新定位跳转弹窗中可点击的按钮 ID，只能调用 tap");
     }
     if let Some(id) = a.fields.get("id")
         && !o.targets.contains_key(id)

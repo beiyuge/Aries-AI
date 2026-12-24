@@ -138,7 +138,7 @@ fn model_asks_for_complete_24h_time_once_with_one_confirmation_and_no_implicit_s
         panic!()
     };
     assert!(tools.iter().any(|t| t["function"]["name"] == "set_time"));
-    assert!(!tools.iter().any(|t| t["function"]["name"] == "scroll_to"));
+    assert!(tools.iter().any(|t| t["function"]["name"] == "scroll_to"));
     let prompt = read_clock(&mut a, &frame);
     assert!(prompt.contains(r#""hour":19"#) && prompt.contains(r#""minute":49"#));
     let Effect::Ask {

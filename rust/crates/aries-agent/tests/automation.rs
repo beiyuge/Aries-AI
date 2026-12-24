@@ -9,6 +9,8 @@ use common::call;
 
 #[path = "automation/approval.rs"]
 mod approval;
+#[path = "automation/handoff.rs"]
+mod handoff;
 
 #[path = "automation/recovery.rs"]
 mod recovery;
@@ -687,8 +689,8 @@ fn host_content_is_never_shared_or_automated() {
     let Effect::Request { tools, .. } = effect else {
         unreachable!()
     };
-    for forbidden in ["read_screen", "observe_image", "tap", "finish"] {
-        assert!(!tools.iter().any(|t| t["function"]["name"] == forbidden));
+    for available in ["read_screen", "observe_image", "tap", "finish"] {
+        assert!(tools.iter().any(|t| t["function"]["name"] == available));
     }
     rejected(a.advance(tap(1)), "no_surface");
     assert_eq!(a.steps, 0);
@@ -855,9 +857,11 @@ fn tools_never_query_the_host_or_an_empty_virtual_display() {
                 isolated: true,
                 ..config()
             },
-            o,
+            o.clone(),
         );
-        for tool in ["get_page_info", "read_screen", "observe_image"] {
+        reobserve(a.advance(call("read_screen", json!({}))));
+        rejected(a.advance(observed(o)), "no_surface");
+        for tool in ["get_page_info", "observe_image"] {
             rejected(a.advance(call(tool, json!({}))), "no_surface");
         }
         assert_eq!(a.steps, 0);

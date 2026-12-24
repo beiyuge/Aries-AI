@@ -33,6 +33,7 @@ import com.ai.phoneagent.core.automation.ScreenElement
 import com.ai.phoneagent.core.automation.ScreenMode
 import com.ai.phoneagent.core.automation.ScreenObservation
 import com.ai.phoneagent.core.automation.ScreenPoint
+import com.ai.phoneagent.core.automation.automationText
 import com.ai.phoneagent.core.automation.scrollRegion
 import com.ai.phoneagent.core.automation.perform
 import com.ai.phoneagent.core.config.AgentConfiguration
@@ -62,6 +63,13 @@ internal class ActionExecutor(
         if (action.name == "launch") return launch(fields["package"], displayId, guard)
         val target = screen?.target ?: return DispatchResult.TARGET_NOT_FOUND
         if (screen.snapshot?.protectedContent == true) return DispatchResult.REFUSED
+        if (target.systemWindow) {
+            if (action.name != "tap" || fields.keys != setOf("id") || action.point != null ||
+                action.list != null || action.tapKey != null || action.swipe != null) return DispatchResult.REFUSED
+            val id = fields["id"]?.toIntOrNull() ?: return DispatchResult.INVALID_ARGUMENT
+            val element = screen.snapshot?.element(id) ?: return DispatchResult.TARGET_NOT_FOUND
+            return nodeClick(element, displayId, target.window, target.packageName, false, guard)
+        }
         if (screen.width <= 0 || screen.height <= 0) return DispatchResult.INVALID_ARGUMENT
         if (action.point != null && !action.point.fits(screen.width, screen.height)) return DispatchResult.INVALID_ARGUMENT
         return when (action.name) {
@@ -79,7 +87,7 @@ internal class ActionExecutor(
                     if ("element" in fields || action.point != null || action.name == "doubletap") return DispatchResult.INVALID_ARGUMENT
                     val id = fields["id"]?.toIntOrNull()?.takeIf { it > 0 } ?: return DispatchResult.INVALID_ARGUMENT
                     val element = screen.snapshot?.element(id) ?: return DispatchResult.TARGET_NOT_FOUND
-                    if (action.name == "longpress") return longClick(element, displayId, target.window, target.packageName, guard)
+                    if (action.name == "longpress") return nodeClick(element, displayId, target.window, target.packageName, true, guard)
                     val bounds = element.bounds ?: return DispatchResult.TARGET_NOT_FOUND
                     val x = bounds.centerX()
                     val y = bounds.centerY()
@@ -123,21 +131,24 @@ internal class ActionExecutor(
         }
     }
 
-    // A semantic long press must use the exact same node, never fall through
-    // to coordinates when the view is gone or Android returns no receipt.
-    private fun longClick(
-        element: ScreenElement, displayId: Int, window: Int, pkg: String, guard: () -> Boolean,
+    // An OS dialog can disappear between validation and input. Never fall
+    // back to a gesture that could hit the app behind it.
+    private fun nodeClick(
+        element: ScreenElement, displayId: Int, window: Int, pkg: String, long: Boolean, guard: () -> Boolean,
     ): DispatchResult {
-        if (!element.longClickable || !element.enabled || element.password) return DispatchResult.UNSUPPORTED
+        val supported = if (long) element.longClickable else element.clickable && !element.checkable && !element.editable
+        if (!supported || !element.enabled || element.password || !element.visible) return DispatchResult.UNSUPPORTED
         var node = service.targetRoot(displayId) ?: return DispatchResult.STALE
         if (node.windowId != window || node.packageName?.toString() != pkg) return DispatchResult.STALE
         for (index in element.nodePath) node = node.getChild(index) ?: return DispatchResult.STALE
+        val canClick = if (long) node.isLongClickable else node.isClickable && !node.isCheckable && !node.isEditable
         if (node.windowId != window || node.packageName?.toString() != pkg ||
-            node.viewIdResourceName != element.viewId || !node.isLongClickable || !node.isVisibleToUser ||
+            node.viewIdResourceName != element.viewId || !canClick || !node.isVisibleToUser ||
             !node.isEnabled || node.isPassword || Rect().also(node::getBoundsInScreen) != element.bounds ||
-            listOfNotNull(node.text, node.contentDescription).joinToString(" ").take(SCREEN_TEXT_LIMIT) != element.fullText ||
+            node.automationText().take(SCREEN_TEXT_LIMIT) != element.fullText ||
             !guard()) return DispatchResult.STALE
-        return node.performAction(AccessibilityNodeInfo.ACTION_LONG_CLICK).outcome()
+        val action = if (long) AccessibilityNodeInfo.ACTION_LONG_CLICK else AccessibilityNodeInfo.ACTION_CLICK
+        return node.performAction(action).outcome()
     }
 
     private fun Boolean.outcome() = if (this) DispatchResult.DISPATCHED else DispatchResult.UNKNOWN

@@ -61,6 +61,7 @@ class AndroidTaskHostDeviceTest {
         var caption: String? = null
         var packageName = "example.fixture"
         var protectedPage = false
+        var routeThroughDialog = false
         var result = "DISPATCHED"
         var failure: Exception? = null
         var lists: (() -> JsonArray)? = null
@@ -93,6 +94,13 @@ class AndroidTaskHostDeviceTest {
                 put("observation", buildJsonObject {
                     put("package", packageName)
                     if (packageName == "com.ai.phoneagent") put("host", true)
+                    if (packageName == "com.miui.securitycenter") {
+                        put("windowKey", "system-dialog")
+                        put("systemWindow", true)
+                        put("controls", buildJsonObject {
+                            put("2", buildJsonObject { put("clickable", true) })
+                        })
+                    }
                     if (packageName == "com.android.chrome") {
                         put("windowKey", "chrome-window")
                         put("controls", buildJsonObject {
@@ -121,7 +129,7 @@ class AndroidTaskHostDeviceTest {
                     put("height", 2400)
                     put("hasImage", image)
                     put("targets", buildJsonObject {
-                        put("1", "详情")
+                        put("1", if (packageName == "com.miui.securitycenter") "浏览器尝试打开地图" else "详情")
                         put("2", label)
                     })
                     lists?.invoke()?.let { put("lists", it) }
@@ -138,7 +146,13 @@ class AndroidTaskHostDeviceTest {
             if (result == "DISPATCHED") {
                 if (advanceOnDispatch) revision++
                 if (action.string("name") == "launch") {
-                    packageName = action.getValue("fields").jsonObject.string("package")
+                    packageName = if (routeThroughDialog) "com.miui.securitycenter"
+                        else action.getValue("fields").jsonObject.string("package")
+                } else if (packageName == "com.miui.securitycenter") {
+                    assertEquals("tap", action.string("name"))
+                    assertEquals("2", action.getValue("fields").jsonObject.string("id"))
+                    packageName = "example.maps"
+                    label = "地图首页"
                 }
             }
             return dispatchEvent(result)
@@ -409,110 +423,76 @@ class AndroidTaskHostDeviceTest {
         assertTrue(device.actions.isEmpty())
     }
 
-    @Test fun smartApprovalIsIsolatedAndRequiresTheOriginalTargetAfterTheReply(): Unit = runBlocking {
-        for (mode in listOf("approved", "offline", "invalid", "ask", "stale")) {
-            val manual = mode in listOf("offline", "invalid", "ask")
-            val reason = strings.getString(if (mode == "ask") R.string.automation_smart_manual
-                else R.string.automation_smart_unavailable)
-            val device = Device().apply { label = "收藏" }
+    private val noReview = ApprovalAgent { error("A routine or sensitive device input reached the remote reviewer") }
+
+    @Test fun smartUnpaidOrderProceedsUntilTheActualPaymentButton(): Unit = runBlocking {
+        for (mode in listOf(ScreenMode.ACCESSIBILITY, ScreenMode.VIRTUAL)) {
+            val labels = listOf("加入购物车", "去结算", "提交订单", "立即付款")
+            val device = Device().apply { label = labels.first() }
             val controls = Channel<ControlEvent>(4)
-            var reviews = 0
             var confirmations = 0
-            val reviewer = ApprovalAgent { request ->
-                val review = Turn(request, ++reviews)
-                assertEquals(listOf("review_action"), review.tools)
-                assertEquals(2, review.messages.size)
-                val facts = Json.parseToJsonElement(review.messages.last().string("content")).jsonObject
-                assertEquals("收藏文章", facts.string("user_request"))
-                assertFalse("private-" in request.toString())
-                if (mode == "offline") throw java.io.IOException("private-provider-response")
-                if (mode == "stale") device.revision++
-                review.call("review_action", buildJsonObject {
-                    put("request_id", if (mode == "invalid") "wrong-request" else facts.string("request_id"))
-                    put("decision", if (mode == "ask") "ask" else "approve")
-                }.toString())
-            }
-            val result = task(device, spec(level = AutomationLevel.SMART, original = "收藏文章"),
-                controls, reviewer = reviewer, onFrame = { frame ->
+            val goal = "加入购物车并提交订单，付款前停下"
+            val result = task(device, spec(mode, AutomationLevel.SMART, goal, original = goal),
+                controls, reviewer = noReview, onFrame = { frame ->
                     if (frame.status == TaskStatus.WAITING_CONFIRM) {
+                        assertEquals(3, device.actions.size)
+                        assertTrue(frame.message.startsWith(strings.getString(R.string.automation_smart_critical)))
+                        assertTrue(frame.message.contains("立即付款"))
                         confirmations++
-                        assertTrue(frame.message.startsWith(reason))
-                        assertTrue("收藏" in frame.message)
                         controls.send(ControlEvent("reject", token = frame.promptId))
-                    }
+                    } else assertEquals(TaskStatus.RUNNING, frame.status)
                 }) {
-                assertFalse("review_action" in tools || "收藏文章" in messages.toString())
                 when (number) {
                     1 -> call("read_screen")
-                    2 -> tap(2)
-                    3 -> {
-                        if (mode == "stale") receipt("stale", false) else receipt("dispatched")
+                    2, 4, 6, 8 -> {
+                        assertTrue(labels[device.actions.size] in receipt("screen").toString())
+                        val intent = if (number == 6) "commit" else "navigate"
+                        call("tap", """{"id":2,"intent":"$intent"}""")
+                    }
+                    3, 5, 7 -> {
+                        receipt("dispatched")
+                        device.label = labels[device.actions.size]
                         call("read_screen")
                     }
-                    4 -> { receipt("screen"); finish() }
                     else -> error("Unexpected planner retry")
                 }
             }
-            assertEquals(1, reviews)
-            assertEquals(if (manual) 1 else 0, confirmations)
-            assertEquals(manual, reason in result.log)
-            assertEquals(if (mode == "approved") 1 else 0, device.actions.size)
-            assertEquals(device.actions.size, result.steps)
-            assertEquals(if (manual) TaskStatus.CANCELLED else TaskStatus.MODEL_REPORTED_COMPLETE, result.status)
+            assertEquals(TaskStatus.CANCELLED, result.status)
+            assertEquals(1, confirmations)
+            assertEquals(3, result.steps)
+            assertEquals(3, device.actions.size)
         }
     }
 
-    @Test fun smartReviewCanRequestANewTargetWithoutAskingOrExecutingTheFirstTap(): Unit = runBlocking {
-        val user = "在 Chrome 搜索雷军并查看照片"
-        val device = Device().apply {
-            packageName = "com.android.chrome"
-            label = "推荐内容"
-        }
-        val ids = mutableSetOf<String>()
-        val reviewer = ApprovalAgent { request ->
-            val review = Turn(request, ids.size + 1)
-            val facts = Json.parseToJsonElement(review.messages.last().string("content")).jsonObject
-            val proposal = facts.getValue("proposal").jsonObject
-            assertEquals(user, facts.string("user_request"))
-            assertEquals(device.label, proposal.getValue("target").jsonObject.string("label"))
-            assertEquals("inspect", proposal.string("model_intent"))
-            assertTrue(device.actions.isEmpty())
-            assertEquals(ids.isEmpty(), "retarget" in request.tools.toString())
-            assertTrue(ids.add(facts.string("request_id")))
-            review.call("review_action", buildJsonObject {
-                put("request_id", facts.string("request_id"))
-                put("decision", if (ids.size == 1) "retarget" else "approve")
-            }.toString())
-        }
-        val run = spec(level = AutomationLevel.SMART, original = user, goal = user)
-        val result = task(device, run, reviewer = reviewer, onFrame = {
-            assertEquals(it.message, TaskStatus.RUNNING, it.status)
-        }) {
-            when (number) {
-                1 -> call("read_screen")
-                2, 4 -> {
-                    receipt("screen")
-                    call("tap", """{"id":2,"intent":"inspect"}""")
-                }
-                3 -> {
-                    val state = Json.parseToJsonElement(messages[1].string("content")).jsonObject
-                    assertEquals("review_retarget", state.getValue("previous_result").jsonObject.string("code"))
-                    assertTrue(device.actions.isEmpty())
-                    device.revision++
-                    device.label = "雷军照片"
-                    call("read_screen")
-                }
-                5 -> { receipt("dispatched"); call("read_screen") }
-                6 -> { receipt("screen"); finish() }
-                else -> error("Unexpected planner retry")
+    @Test fun routingDialogKeepsTheCatalogAndBindsTheNextApp(): Unit = runBlocking {
+        for (mode in listOf(ScreenMode.ACCESSIBILITY, ScreenMode.VIRTUAL)) {
+            val device = Device().apply {
+                packageName = "com.ai.phoneagent"
+                label = "允许"
+                routeThroughDialog = true
             }
+            val goal = "打开地图"
+            var catalog: List<String>? = null
+            val result = task(device, spec(mode, AutomationLevel.SMART, goal, original = goal), reviewer = noReview) {
+                if (catalog == null) catalog = tools
+                assertEquals(catalog, tools)
+                assertTrue(tools.containsAll(listOf("launch", "read_screen", "tap", "long_press", "type", "swipe")))
+                when (number) {
+                    1 -> call("launch", """{"app":"地图"}""")
+                    2 -> { receipt("handoff"); call("read_screen") }
+                    3 -> {
+                        assertTrue("尝试打开地图" in receipt("screen").toString())
+                        call("tap", """{"id":2,"intent":"navigate"}""")
+                    }
+                    4 -> { receipt("dispatched"); call("read_screen") }
+                    5 -> { assertTrue("地图首页" in receipt("screen").toString()); finish() }
+                    else -> error("Unexpected planner retry")
+                }
+            }
+            assertEquals(TaskStatus.MODEL_REPORTED_COMPLETE, result.status)
+            assertEquals(2, result.steps)
+            assertEquals("example.maps", device.packageName)
         }
-        assertEquals(TaskStatus.MODEL_REPORTED_COMPLETE, result.status)
-        assertTrue(strings.getString(R.string.automation_smart_retarget) in result.log)
-        assertEquals(2, ids.size)
-        assertEquals(1, result.steps)
-        val fields = device.actions.single().getValue("action").jsonObject.getValue("fields").jsonObject
-        assertEquals(setOf("id"), fields.keys)
     }
 
     @Test fun smartGallerySubmitsAnActualToolAndNeverApprovesAQuestion(): Unit = runBlocking {
@@ -523,23 +503,7 @@ class AndroidTaskHostDeviceTest {
         val user = "打开相册，点开第一张照片"
         val run = spec(level = AutomationLevel.SMART, original = user, goal = "$user，不要分享。",
             effort = ReasoningEffort.ULTRA)
-        var reviews = 0
-        val result = task(device, run, reviewer = ApprovalAgent { request ->
-            val review = Turn(request, ++reviews)
-            assertEquals(listOf("review_action"), review.tools)
-            assertFalse("Screenshot_" in request.toString() || "private-page" in request.toString())
-            val facts = Json.parseToJsonElement(review.messages.last().string("content")).jsonObject
-            assertEquals(user, facts.string("user_request"))
-            val proposal = facts.getValue("proposal").jsonObject
-            assertEquals("tap", proposal.string("operation"))
-            val target = proposal.getValue("target").jsonObject
-            assertEquals("image_thumbnail", target.string("control"))
-            assertEquals(1, target.getValue("visible_index").jsonPrimitive.int)
-            review.call("review_action", buildJsonObject {
-                put("request_id", facts.string("request_id"))
-                put("decision", "approve")
-            }.toString())
-        }) {
+        val result = task(device, run, reviewer = noReview) {
             when (number) {
                 1 -> call("read_screen")
                 2 -> call("interact", """{"message":"是否能点击第一张照片？"}""")
@@ -547,7 +511,6 @@ class AndroidTaskHostDeviceTest {
                     val state = Json.parseToJsonElement(messages[1].string("content")).jsonObject
                     assertEquals("approval_by_tool", state.getValue("previous_result").jsonObject.string("code"))
                     receipt("screen")
-                    assertEquals(0, reviews)
                     if (number == 3) call("take_over", """{"message":"可以点击这张照片吗？"}""") else tap(2)
                 }
                 5 -> { receipt("dispatched"); call("read_screen") }
@@ -556,12 +519,11 @@ class AndroidTaskHostDeviceTest {
             }
         }
         assertEquals(TaskStatus.MODEL_REPORTED_COMPLETE, result.status)
-        assertEquals(1, reviews)
         assertEquals(1, result.steps)
         assertEquals("tap", device.actions.single().getValue("action").jsonObject.string("name"))
     }
 
-    @Test fun smartReviewsEachRealTapInSequenceWithoutAskingTheUser(): Unit = runBlocking {
+    @Test fun smartTapsInSequenceWithoutAReviewerOrHumanPrompt(): Unit = runBlocking {
         val labels = listOf("图片", "推荐", "分类")
         val user = "打开浏览器，依次点图片、推荐和分类，不要下单或支付"
         for (mode in listOf(ScreenMode.ACCESSIBILITY, ScreenMode.VIRTUAL)) {
@@ -570,22 +532,8 @@ class AndroidTaskHostDeviceTest {
                 label = ""
                 caption = labels.first()
             }
-            val ids = mutableSetOf<String>()
             val run = spec(mode, AutomationLevel.SMART, user, original = user)
-            val result = task(device, run, reviewer = ApprovalAgent { request ->
-                val review = Turn(request, ids.size + 1)
-                assertEquals(listOf("review_action"), review.tools)
-                val facts = Json.parseToJsonElement(review.messages.last().string("content")).jsonObject
-                val proposal = facts.getValue("proposal").jsonObject
-                assertEquals(user, facts.string("user_request"))
-                assertEquals("tap", proposal.string("operation"))
-                assertEquals(labels[ids.size], proposal.getValue("target").jsonObject.string("label"))
-                assertTrue(ids.add(facts.string("request_id")))
-                review.call("review_action", buildJsonObject {
-                    put("request_id", facts.string("request_id"))
-                    put("decision", "approve")
-                }.toString())
-            }) {
+            val result = task(device, run, reviewer = noReview) {
                 when (number) {
                     1 -> call("read_screen")
                     2, 4, 6 -> {
@@ -602,7 +550,6 @@ class AndroidTaskHostDeviceTest {
                 }
             }
             assertEquals(TaskStatus.MODEL_REPORTED_COMPLETE, result.status)
-            assertEquals(3, ids.size)
             assertEquals(3, result.steps)
             assertEquals(3, device.actions.size)
         }
@@ -614,22 +561,10 @@ class AndroidTaskHostDeviceTest {
             label = "雷军图片"
         }
         val goal = "在浏览器搜索雷军并长按图片查看菜单"
-        var reviews = 0
-        val reviewer = ApprovalAgent { request ->
-            val review = Turn(request, ++reviews)
-            val facts = Json.parseToJsonElement(review.messages.last().string("content")).jsonObject
-            assertEquals(goal, facts.string("user_request"))
-            assertFalse("private-page-text" in request.toString())
-            assertEquals("雷军图片", facts.getValue("proposal").jsonObject.getValue("target").jsonObject.string("label"))
-            review.call("review_action", buildJsonObject {
-                put("request_id", facts.string("request_id"))
-                put("decision", "approve")
-            }.toString())
-        }
-        val result = task(device, spec(level = AutomationLevel.SMART, original = goal, goal = goal), reviewer = reviewer) {
+        val result = task(device, spec(level = AutomationLevel.SMART, original = goal, goal = goal), reviewer = noReview) {
             when (number) {
                 1 -> {
-                    assertEquals(listOf("launch", "wait", "note", "interact", "take_over"), tools)
+                    assertTrue(tools.containsAll(listOf("launch", "read_screen", "tap", "long_press", "wait")))
                     call("launch", """{"app":"com.android.chrome"}""")
                 }
                 2 -> {
@@ -652,7 +587,6 @@ class AndroidTaskHostDeviceTest {
             }
         }
         assertEquals(TaskStatus.MODEL_REPORTED_COMPLETE, result.status)
-        assertEquals(1, reviews)
         assertEquals(listOf("launch", "longpress"), device.actions.map { it.getValue("action").jsonObject.string("name") })
         assertEquals(2, result.steps)
     }

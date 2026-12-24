@@ -104,15 +104,6 @@ fn progress(effect: &Effect, trigger: Trigger, session: &Session) -> &'static st
     match effect {
         Effect::Review { .. } => "smart_review",
         Effect::Observe { .. } if matches!(trigger, Trigger::Review) => "smart_approved",
-        Effect::Observe { .. }
-            if matches!(trigger, Trigger::Tool)
-                && matches!(
-                    session.agent.access.approved,
-                    Some(super::guard::Operation::Device(_))
-                ) =>
-        {
-            "smart_navigation"
-        }
         Effect::Ask {
             kind: Prompt::Confirm,
             ..

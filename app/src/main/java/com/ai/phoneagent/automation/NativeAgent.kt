@@ -8,6 +8,7 @@ import com.ai.phoneagent.core.automation.alarm.ClockGoal
 import com.ai.phoneagent.core.automation.alarm.ReviewedAlarm
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerialName
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -102,9 +103,14 @@ internal class RunSpec(
     val modelRequired: Boolean get() = reviewedAlarm == null && clockGoal?.verifyList != true
     val reviewEnabled: Boolean get() = level == AutomationLevel.SMART && !userRequest.isNullOrBlank() &&
         reviewedAlarm == null && inspectApp == null
-    val config = if (level == AutomationLevel.FULL) {
-        config.copy(sensitiveKeywords = AgentConfiguration.credentials)
-    } else config
+    val config = when (level) {
+        AutomationLevel.FULL -> config.copy(sensitiveKeywords = AgentConfiguration.credentials)
+        // Smart checks the actual payment control before dispatch. A visible
+        // payment button must not prevent reading an ordinary order page.
+        AutomationLevel.SMART -> config.copy(sensitiveKeywords = config.sensitiveKeywords -
+            setOf("确认支付", "确认付款", "确认转账"))
+        else -> config
+    }
 
     fun configJson() = buildJsonObject {
         put("runId", runId)
@@ -133,3 +139,19 @@ internal class RunSpec(
 
 internal fun signal(type: String) = buildJsonObject { put("type", type) }
 internal fun JsonObject.string(key: String): String = getValue(key).jsonPrimitive.content
+
+// Encode the whole frame into one writer. JsonObject.toString() recursively
+// builds intermediate strings for each control and its nested fields.
+internal fun JsonObject.encodeForAgent(): String = Json.encodeToString(JsonObject.serializer(), this)
+
+/** Rust emits JSON booleans. Never coerce a string or default a malformed
+ * display or screenshot request to the other mode. */
+internal fun JsonObject.effectFlag(key: String): Boolean {
+    val value = getValue(key).jsonPrimitive
+    require(!value.isString) { "Expected a boolean for $key" }
+    return when (value.content) {
+        "true" -> true
+        "false" -> false
+        else -> throw IllegalArgumentException("Expected a boolean for $key")
+    }
+}

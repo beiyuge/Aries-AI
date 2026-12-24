@@ -27,6 +27,7 @@ import android.os.Bundle
 import android.util.Base64
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
 import com.ai.phoneagent.core.automation.DeviceAction
 import com.ai.phoneagent.core.automation.ScrollEvent
 import com.ai.phoneagent.core.automation.ScrollReceipt
@@ -37,6 +38,16 @@ import java.util.concurrent.Executors
 import kotlin.coroutines.resume
 import kotlinx.coroutines.suspendCancellableCoroutine
 import org.koin.android.ext.android.inject
+
+// The active app may still be the one behind an OS dialog. Pick the
+// focused window first, without falling through when its root is missing.
+internal fun taskWindow(windows: List<AccessibilityWindowInfo>): AccessibilityWindowInfo? {
+    val applications = windows.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
+    return windows.firstOrNull { it.type == AccessibilityWindowInfo.TYPE_SYSTEM && it.isFocused }
+        ?: applications.firstOrNull { it.isFocused }
+        ?: applications.firstOrNull { it.isActive }
+        ?: applications.firstOrNull()
+}
 
 class PhoneAgentAccessibilityService : AccessibilityService() {
 
@@ -239,16 +250,10 @@ class PhoneAgentAccessibilityService : AccessibilityService() {
             }
         }
 
-    internal fun targetRoot(displayId: Int): AccessibilityNodeInfo? {
-        val windows = getWindowsOnAllDisplays()[displayId].orEmpty()
-        if (windows.any { it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_SYSTEM && it.isFocused }) {
-            return null
-        }
-        val applicationWindows = windows.filter { it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION }
-        val window = applicationWindows.firstOrNull { it.isActive || it.isFocused }
-                ?: applicationWindows.firstOrNull()
-        return window?.root
-    }
+    internal fun targetWindow(displayId: Int): AccessibilityWindowInfo? =
+        taskWindow(getWindowsOnAllDisplays()[displayId].orEmpty())
+
+    internal fun targetRoot(displayId: Int): AccessibilityNodeInfo? = targetWindow(displayId)?.root
 
     /** Bind Type to the same window root used to read the rest of the observation. */
     internal fun automationFocusKey(root: AccessibilityNodeInfo): String? {

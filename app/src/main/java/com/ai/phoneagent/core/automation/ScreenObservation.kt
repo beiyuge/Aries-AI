@@ -10,6 +10,7 @@ internal data class ScreenTarget(
     val inputFocused: Boolean,
     val taskId: Int? = null,
     val focusKey: String? = null,
+    val systemWindow: Boolean = false,
 )
 
 /**
@@ -59,6 +60,11 @@ internal data class ScreenObservation(
     }
 
     fun matchesTree(fresh: ScreenSnapshot?, action: DeviceAction): Boolean {
+        if (target?.systemWindow == true) {
+            if (action.name != "tap" || action.fields.keys != setOf("id") || action.point != null ||
+                action.tapKey != null || action.swipe != null || action.list != null ||
+                snapshot?.treeIdentity == null || snapshot.treeIdentity != fresh?.treeIdentity) return false
+        }
         action.tapKey?.let { key ->
             if (key.isEmpty() || action.name != "tap" || action.fields.keys != setOf("id") ||
                 action.point != null || action.list != null || action.swipe != null) return false

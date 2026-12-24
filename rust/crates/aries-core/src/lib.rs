@@ -15,7 +15,7 @@ pub enum Level {
     #[default]
     Balanced,
     Convenient,
-    /// An independent review may grant one otherwise confirmable operation.
+    /// Task review plus local checks of the immediate effect of each input.
     Smart,
     /// Explicit user opt-in for unattended operations during this run.
     Full,
@@ -101,8 +101,8 @@ impl Default for Config {
     }
 }
 
-/// Only displayable facts from accessibility nodes. No node paths, app views,
-/// raw resource IDs or arbitrary provider-defined fields are serialized.
+/// Accessibility facts from Android. Model-visible fields are explicitly
+/// projected by the read tools. Host-only fields never leave the device.
 #[derive(Debug, Default, Clone, Deserialize, PartialEq, Eq)]
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub struct Control {
@@ -118,7 +118,10 @@ pub struct Control {
     pub tap_key: Option<String>,
     pub bounds: Option<[i32; 4]>,
     pub focused: bool,
-    pub pager: bool,
+    /// Local-only evidence for an icon or a generic label. The model cannot
+    /// see or supply the widget's resource name or its additional description.
+    pub action_hint: Option<String>,
+    pub description: Option<String>,
     pub disabled: bool,
     pub selected: bool,
     pub checked: Option<bool>,
@@ -146,6 +149,8 @@ pub struct Observation {
     pub has_image: bool,
     pub poor_tree: bool,
     pub protected: bool,
+    /// Set by the Android window selector, never accepted as a tool argument.
+    pub system_window: bool,
     pub host: bool,
     pub focused: bool,
     pub width: u32,
@@ -174,6 +179,7 @@ impl Observation {
     /// A missing window key needs an exact frame match in addition to this check.
     pub fn same_window(&self, other: &Self) -> bool {
         self.package == other.package
+            && self.system_window == other.system_window
             && self.window_key == other.window_key
             && (self.width, self.height) == (other.width, other.height)
     }

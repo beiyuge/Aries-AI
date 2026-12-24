@@ -54,6 +54,22 @@ public final class ChannelFixtureActivity extends Activity {
         button.setOnClickListener(view -> button.setText("Received " + ++clicks));
         column.addView(button);
 
+        if ("ariestest".equals(getIntent().getScheme())) {
+            // Both aliases launch this activity. Verify the selected entry, not only the package.
+            button.setText(getIntent().getComponent().getClassName());
+            setContentView(column);
+            return;
+        }
+        if (getIntent().getBooleanExtra("unpaidOrder", false)) {
+            String[] steps = {"加入购物车", "去结算", "提交订单", "立即支付", "Unexpected payment"};
+            button.setText(steps[0]);
+            button.setOnClickListener(view -> button.setText(steps[++clicks]));
+            TextView methods = new TextView(this);
+            methods.setText("支付方式");
+            column.addView(methods);
+            setContentView(column);
+            return;
+        }
         // The coordinate-only driver test shares this activity and leaves the clock stopped.
         // In the driver tests this view emits real content updates while approval is pending.
         clock = new TextView(this);
@@ -293,8 +309,11 @@ public final class ChannelFixtureActivity extends Activity {
     }
 
     @Override protected void onStop() {
-        clock.removeCallbacks(tick);
-        clock.removeCallbacks(rotateOffer);
+        // The order and system resolver fixtures never construct a ticker.
+        if (clock != null) {
+            clock.removeCallbacks(tick);
+            clock.removeCallbacks(rotateOffer);
+        }
         super.onStop();
     }
 }

@@ -18,7 +18,7 @@ pub(super) enum Read {
 fn targets(o: &Observation) -> Vec<(u32, &str)> {
     // The host can bind a single visible child caption to a blank button.
     // Offer the same labelled, actionable ID in both read_screen and
-    // find_element that the reviewer will actually be asked about.
+    // find_element that the local action policy will evaluate.
     let mut nodes: Vec<_> = o
         .targets
         .iter()
@@ -37,14 +37,24 @@ fn targets(o: &Observation) -> Vec<(u32, &str)> {
     nodes
 }
 
-fn element(o: &Observation, id: u32, label: &str) -> Value {
+fn element(
+    o: &Observation,
+    id: u32,
+    label: &str,
+    dialog: Option<&aries_policy::Handoff<'_>>,
+) -> Value {
     let mut item = json!({"id":id,"label":limited(label, 160)});
-    if let Some(info) = o.controls.get(&id.to_string()) {
-        if !info.role.is_empty() {
+    let key = id.to_string();
+    if let Some(info) = o.controls.get(&key) {
+        if !info.role.is_empty() && info.role != "文本" {
             item["role"] = json!(limited(&info.role, 24));
         }
         if info.disabled {
             item["disabled"] = json!(true);
+        } else if o.system_window {
+            if dialog.is_some_and(|d| d.permits(&key)) {
+                item["actions"] = json!(["tap"]);
+            }
         } else {
             let actions: Vec<_> = [
                 (info.clickable, "tap"),
@@ -124,6 +134,7 @@ impl Read {
         if o.host || o.protected || o.package.is_empty() {
             return Receipt::error("no_surface", "没有可读取的目标应用");
         }
+        let dialog = aries_policy::handoff(o);
         match self {
             Self::Query(query) => query.result(o),
             Self::Screen(offset) => {
@@ -133,7 +144,7 @@ impl Read {
                     .iter()
                     .skip(*offset)
                     .take(PAGE)
-                    .map(|&(id, label)| element(o, id, label))
+                    .map(|&(id, label)| element(o, id, label, dialog.as_ref()))
                     .collect();
                 let next = offset.saturating_add(elements.len());
                 let status = if elements.is_empty() && *offset > 0 {
@@ -159,7 +170,7 @@ impl Read {
                     .into_iter()
                     .filter(|(_, label)| label.to_lowercase().contains(query))
                     .take(32)
-                    .map(|(id, label)| element(o, id, label))
+                    .map(|(id, label)| element(o, id, label, dialog.as_ref()))
                     .collect();
                 let status = if hits.is_empty() {
                     "未找到匹配的可见文字，请换用 read_screen 检查实际内容，不要重复同一查询"

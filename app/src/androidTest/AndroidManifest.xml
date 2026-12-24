@@ -21,5 +21,29 @@
                 <category android:name="android.intent.category.INFO" />
             </intent-filter>
         </activity-alias>
+        <activity-alias
+            android:name="com.ai.phoneagent.automation.ChooserReader"
+            android:exported="true"
+            android:label="Fixture Reader"
+            android:permission="com.ai.phoneagent.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
+            android:targetActivity="com.ai.phoneagent.automation.ChannelFixtureActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="ariestest" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name="com.ai.phoneagent.automation.ChooserAlternate"
+            android:exported="true"
+            android:label="Fixture Alternate"
+            android:permission="com.ai.phoneagent.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
+            android:targetActivity="com.ai.phoneagent.automation.ChannelFixtureActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="ariestest" />
+            </intent-filter>
+        </activity-alias>
     </application>
 </manifest>

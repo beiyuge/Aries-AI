@@ -48,7 +48,6 @@ impl Planner {
             "unsupported" => "tool_unsupported",
             "retry_tools" => "retry_tools",
             "approval_by_tool" => "smart_need_tool",
-            "review_retarget" => "smart_retarget",
             "invalid_arguments" | "invalid_swipe" | "invalid_point" | "invalid_list_target" => {
                 "tool_error"
             }
@@ -241,6 +240,13 @@ impl Agent {
                 ));
             }
         }
+        if self.config.level == Level::Smart
+            && let Some((a, _)) = &action
+            && matches!(a.name.as_str(), "interact" | "take_over")
+            && aries_policy::credential_request(a.message())
+        {
+            return self.manual("请直接在目标应用输入密码或验证码，完成后继续。不要将凭据发给助手");
+        }
         // Asking permission in prose is not a tool proposal. Do not expose
         // repeated variants as user prompts or erase the last real read. A
         // corrected call still crosses validation, review and re-observation.
@@ -256,7 +262,8 @@ impl Agent {
         self.planner.invalid_turns = 0;
         self.planner.calls_without_progress += 1;
         let Some((mut a, explicit_path)) = action else {
-            let image = reads.iter().any(|r| matches!(r, Read::Image(_)));
+            let image = !self.observation.system_window
+                && reads.iter().any(|r| matches!(r, Read::Image(_)));
             // Capture an explicitly requested image before binding a metadata
             // approval to that frame. Nothing is sent until all checks pass.
             if Read::metadata(&reads).is_some() && (!image || self.observation.has_image) {
@@ -274,6 +281,17 @@ impl Agent {
             self.planner.invalidate();
             self.flow = Workflow::RefreshTools;
             return self.observe(false);
+        }
+        if self.observation.system_window
+            && !matches!(
+                a.name.as_str(),
+                "tap" | "wait" | "interact" | "take_over" | "note" | "finish" | "report_visible"
+            )
+        {
+            return self.reject(
+                "precondition",
+                "当前为应用跳转弹窗，请先读取并使用 tap 点击对应按钮 ID",
+            );
         }
         if a.name != "wait" {
             self.planner.read.end_streak();
@@ -347,7 +365,8 @@ impl Agent {
                 Err(reason) => return self.reject("list_not_found", reason),
             };
         }
-        if let Some(direction) = self.intent.single()
+        if !o.system_window
+            && let Some(direction) = self.intent.single()
             && (a.name != "swipe"
                 || Swipe::plan(&a, o.width, o.height)
                     .ok()
@@ -369,7 +388,7 @@ impl Agent {
         let o = &self.observation;
         // The package, dimensions and element count are already in this
         // turn's surface. Still bind the whole batch to a fresh observation.
-        if self.config.level == Level::Full || self.smart_read_context().is_some() {
+        if matches!(self.config.level, Level::Full | Level::Smart) {
             self.access.approved = Some(Operation::Query(reads));
             return self.observe(o.has_image);
         }
@@ -392,7 +411,8 @@ impl Agent {
         if p.read.record(&self.observation, &results) {
             p.calls_without_progress = 0;
         }
-        let guidance = if !self.evidence.uncertain
+        let guidance = if !self.observation.system_window
+            && !self.evidence.uncertain
             && !self.evidence.unverified_scroll
             && matches!(self.intent, Intent::General)
             && !self.config.verify_alarm_list
@@ -418,6 +438,12 @@ impl Agent {
 
     fn finish(&mut self, a: &Action) -> Effect {
         let o = &self.observation;
+        if o.system_window || self.evidence.pending_package.is_some() {
+            return self.reject(
+                "not_verified",
+                "仍在系统跳转窗口。请核对目标，点击对应按钮后重新读取应用",
+            );
+        }
         if (o.picker.as_ref().is_some_and(|p| p.adding)
             || o.alarm.as_ref().is_some_and(|a| a.editor))
             && (self.config.clock_goal.is_some() || clock::creates_alarm(&self.config.goal))

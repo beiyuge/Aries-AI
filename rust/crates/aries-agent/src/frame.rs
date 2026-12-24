@@ -14,7 +14,9 @@ impl Agent {
         // A lookup never follows a redirect or sends a different app to the model.
         // The first launch can briefly show the previous activity.
         if self.config.inspect_app.is_some()
-            && (self.observation.host || self.observation.package != self.config.launch)
+            && (self.observation.host
+                || self.observation.system_window
+                || self.observation.package != self.config.launch)
         {
             self.planner.invalidate();
             return if let Some(millis) = self.recovery.frame_delay() {
@@ -118,16 +120,23 @@ impl Agent {
         }
         if let Some(Sent::Awaiting { action, .. }) = &self.evidence.sent
             && action.name == "launch"
-            && o.package != action.field("package")
         {
-            return self.retry_frame("未能确认已进入指定应用，请手动打开目标应用后继续");
+            self.evidence.pending_package = Some(action.field("package").into());
+        }
+        if let Some(package) = &self.evidence.pending_package
+            && !o.system_window
+        {
+            if o.host || package != &o.package {
+                return self.retry_frame("未能确认已进入指定应用，请手动打开目标应用后继续");
+            }
+            self.evidence.pending_package = None;
         }
         if o.key.is_empty() || (o.package.is_empty() && !self.config.isolated) {
             return self.retry_frame("暂时无法读取目标窗口，请确认目标应用已打开并可见");
         }
         // During an activity transition Android can briefly report our own
         // window even though the target app has already been launched. Do not
-        // publish a startup-only catalog for a transient gap.
+        // discard the target for a transient gap.
         if (o.host || o.package.is_empty())
             && self.had_target
             && let Some(millis) = self.recovery.frame_delay()
@@ -146,7 +155,18 @@ impl Agent {
         if o.host && matches!(self.flow, Workflow::List(_) | Workflow::SingleSwipe { .. }) {
             return done(Terminal::Stop, "目标窗口已切换，无法确认滚动结果");
         }
-        if !o.host && !o.package.is_empty() {
+        if o.system_window {
+            // The OS dialog has its own verified accessibility root. Never
+            // capture the underlying app or route an opaque gesture to it.
+            if matches!(self.flow, Workflow::List(_) | Workflow::SingleSwipe { .. }) {
+                self.flow = Workflow::Idle;
+                self.evidence.unverified_scroll = true;
+                self.planner.record(Receipt::error(
+                    "handoff",
+                    "应用跳转打断了滚动，请先核对当前弹窗",
+                ));
+            }
+        } else if !o.host && !o.package.is_empty() {
             self.access.visited.insert(o.package.clone());
             // A host-bound accessibility window can answer reads on its own.
             // Opaque displays still need visual binding. No input can be sent
@@ -200,7 +220,9 @@ impl Agent {
         if let Some(Sent::Awaiting { action, before }) = self.evidence.sent.take() {
             // Being in the requested package confirms routing, not progress.
             // Reopening an unchanged window must never replenish the retry budget.
-            if before == self.observation.progress_key() {
+            if action.name == "launch" && self.observation.system_window {
+                self.planner.record(Receipt::ok("handoff","应用尚未打开。请用 read_screen 核对系统弹窗和目标应用，点击对应 ID，优先选择仅此一次"));
+            } else if before == self.observation.progress_key() {
                 let launch = action.name == "launch";
                 self.evidence.blocked.push((before, action));
                 // An unchanged target after launch proves location, not a write.
@@ -225,7 +247,7 @@ impl Agent {
                 ));
             }
         }
-        if self.config.inspect_app.is_some() {
+        if self.config.inspect_app.is_some() || self.observation.system_window {
             return self.request(0);
         }
         if let Some(next) = self.clock_task() {

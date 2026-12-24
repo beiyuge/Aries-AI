@@ -1,4 +1,9 @@
 //! Pure, per-run policy. Never share approvals between runs or infer consent from model text.
+mod handoff;
+mod smart;
+pub use handoff::{Handoff, handoff, handoff_target};
+pub use smart::{Impact, credential_request, impact};
+
 use aries_core::{Action, Level, Observation};
 
 #[derive(Debug, PartialEq, Eq)]
@@ -98,14 +103,61 @@ pub fn reportable(label: &str) -> bool {
             .any(|part| part.len() >= 6)
 }
 
+// These conditions already require a human decision on the critical tool.
+// Preserve any independent instruction to ask about other steps.
+fn without_scoped_conditions(text: &str) -> String {
+    let mut s = smart::compact(text);
+    for op in [
+        "付款",
+        "支付",
+        "扣款",
+        "转账",
+        "发送消息",
+        "发送",
+        "发布",
+        "转发",
+        "删除",
+    ] {
+        if !s.contains(op) {
+            continue;
+        }
+        for when in ["前", "时", "之前", "的时候"] {
+            let prefix = format!("{op}{when}");
+            if !s.contains(&prefix) {
+                continue;
+            }
+            for ask in [
+                "先问我",
+                "先询问我",
+                "让我确认",
+                "我来确认",
+                "等我确认",
+                "手动确认",
+                "先让我确认",
+                "再问我",
+                "再让我确认",
+                "停下",
+                "停止",
+            ] {
+                s = s
+                    .replace(&format!("{prefix}{ask}"), "")
+                    .replace(&format!("{prefix}请{ask}"), "");
+            }
+        }
+        for avoid in ["不要自动", "禁止自动", "别自动"] {
+            s = s.replace(&format!("{avoid}{op}"), "");
+        }
+    }
+    s.replace("askbeforepaying", "")
+        .replace("askmebeforepaying", "")
+        .replace("askbeforesending", "")
+        .replace("askmebeforesending", "")
+}
+
 /// An explicit request for human review takes precedence even over a
 /// matching proposal. The reviewer must also check natural-language variants.
 pub fn manual_requested(request: &str) -> bool {
-    let compact: String = request
-        .chars()
-        .filter(|c| !c.is_whitespace())
-        .map(|c| c.to_ascii_lowercase())
-        .collect();
+    let compact = without_scoped_conditions(request);
     [
         "先问我",
         "先询问",
@@ -209,6 +261,59 @@ pub fn reviewable(text: &str) -> bool {
         .any(|marker| s.contains(marker))
 }
 
+/// The task reviewer checks that the requested *unpaid* order matches the
+/// user's instruction. It cannot approve a later debit or a combined pay button.
+fn reviewable_clause(clause: &str) -> bool {
+    if reviewable(clause) {
+        return true;
+    }
+    let mut rest = without_scoped_conditions(clause);
+    // Normalise the state of the order before checking the operation.
+    // Keep any subsequent instruction to pay or enable automatic billing.
+    for state in ["未付款", "未支付", "待付款", "待支付"] {
+        rest = rest
+            .replace(&format!("{state}的订单"), "订单")
+            .replace(&format!("{state}订单"), "订单");
+    }
+    for order in [
+        "创建订单",
+        "建立订单",
+        "提交订单",
+        "确认订单",
+        "生成订单",
+        "下单",
+        "购买",
+        "结算",
+        "结账",
+        "到支付页面停下",
+        "到支付页停下",
+        "到付款页面停下",
+        "到付款页停下",
+        "停在付款前",
+        "停在支付前",
+        "停在支付页面",
+        "停在付款页面",
+        "停在支付页",
+        "停在付款页",
+        "仅下单",
+        "不付款",
+        "不支付",
+        "不要付款",
+        "不要支付",
+        "placeanorder",
+        "placeorder",
+        "createorder",
+        "submitorder",
+        "confirmorder",
+        "unpaidorder",
+        "checkout",
+        "buynow",
+    ] {
+        rest = rest.replace(order, "");
+    }
+    reviewable(&rest)
+}
+
 /// A prohibition is a constraint, not a request to perform that operation.
 /// Recognize only whole, unambiguous clauses. The reviewer still receives the
 /// unmodified request and device labels are always checked with reviewable().
@@ -218,7 +323,7 @@ pub fn reviewable_goal(text: &str) -> bool {
             .split(['。', '，', ',', '；', ';', '\n', '.', '！', '!'])
             .all(|clause| {
                 let clause = clause.trim();
-                reviewable(clause)
+                reviewable_clause(clause)
                     || ["不要", "不得", "禁止", "不进行", "无需", "不"]
                         .iter()
                         .filter_map(|prefix| clause.strip_prefix(prefix))
@@ -310,6 +415,13 @@ pub fn can_use_countdown(goal: &str) -> bool {
 }
 
 pub fn read(obs: &Observation, level: Level, cloud: bool, consented: bool) -> Decision {
+    if obs.system_window {
+        return if handoff(obs).is_some() {
+            Decision::Allow
+        } else {
+            Decision::Manual("当前系统窗口不是可操作的应用跳转，请手动处理后继续")
+        };
+    }
     // Navigation labels such as “Passwords & accounts” on the settings index are not
     // evidence of a secret input. Password widgets are checked across the whole tree.
     let content = obs
@@ -324,7 +436,9 @@ pub fn read(obs: &Observation, level: Level, cloud: bool, consented: bool) -> De
         .replace("密码、通行密钥和账号", "");
     if obs.protected
         || protected_package(&obs.package)
-        || (if level == Level::Full {
+        || (if level == Level::Smart {
+            credentials(&content) || content.contains("银行卡") || content.contains("信用卡")
+        } else if level == Level::Full {
             credentials(&content)
         } else {
             sensitive(&content)
@@ -437,6 +551,9 @@ pub fn action(a: &Action, obs: &Observation, level: Level, visited: bool) -> Dec
     } else {
         &obs.package
     };
+    if obs.system_window && a.name != "launch" {
+        return handoff::action(a, obs, level);
+    }
     if protected_package(pkg) {
         return Decision::Deny("禁止自动操作受保护的系统界面");
     }
@@ -455,6 +572,14 @@ pub fn action(a: &Action, obs: &Observation, level: Level, visited: bool) -> Dec
     // Validation, target binding and replay prevention are independent of the approval preference.
     if level == Level::Full {
         return Decision::Allow;
+    }
+    if level == Level::Smart
+        && matches!(
+            a.name.as_str(),
+            "tap" | "longpress" | "doubletap" | "type" | "swipe"
+        )
+    {
+        return impact(a, obs).decision(a, obs);
     }
     if matches!(a.name.as_str(), "back" | "home")
         || (a.name == "scroll" && a.list.is_some())

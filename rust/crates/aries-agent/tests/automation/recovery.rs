@@ -411,7 +411,7 @@ fn stale_catalog_recovery_is_bounded_and_does_not_publish_the_host_or_answer_rea
         assert!(current["surface"].is_null());
         assert!(
             !out.iter()
-                .any(|m| m.content.contains("sample.reader") || m.content.contains("read_screen"))
+                .any(|m| m.content.contains("sample.reader") || m.content.contains("文章列表"))
         );
         prompt(
             a.advance(call(tool, json!({"message":MISSING_TOOLS}))),

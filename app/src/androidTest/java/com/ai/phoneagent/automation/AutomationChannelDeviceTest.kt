@@ -181,6 +181,92 @@ class AutomationChannelDeviceTest {
         if (virtual) assertEquals(null, VirtualDisplayController.getDisplayId())
     }
 
+    @Test fun unpaidOrderOnlyAsksAtPayment() = exerciseBoundary(chooser = false)
+    @Test fun systemChooserClicksTheSelectedApplication() = exerciseBoundary(chooser = true)
+
+    // The implicit intent is limited to two aliases in the fixture APK. The
+    // resolver is Android's real window. No app outside this test can be picked.
+    private fun exerciseBoundary(chooser: Boolean): Unit = runBlocking {
+        val selection = InstrumentationRegistry.getArguments().getString("previewChannels")
+        assumeTrue(selection == "all" || selection == ScreenMode.ACCESSIBILITY.name)
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        val fixture = instrumentation.context.packageName
+        val services = GlobalContext.get()
+        val service = withTimeout(60_000) {
+            while (PhoneAgentAccessibilityService.instance == null) delay(200)
+            checkNotNull(PhoneAgentAccessibilityService.instance)
+        }
+        val goal = if (chooser) "选择 Fixture Reader 打开文件" else "提交未付款订单，到付款前停下"
+        val spec = RunSpec("boundary", goal, AgentConfiguration(), AutomationLevel.SMART, "", "", "script",
+            false, background = false, userRequest = goal)
+        val labels = listOf("加入购物车", "去结算", "提交订单", "立即支付")
+        val controls = Channel<ControlEvent>(4)
+        var prompts = 0
+        var taps = 0
+        var calls = 0
+        val model = AutomationModel { request ->
+            check(++calls <= 12)
+            if (calls == 1 || request.receipt().string("code") == "dispatched") {
+                return@AutomationModel request.fixtureTool("read_screen")
+            }
+            val data = request.receipt().getValue("data").jsonObject
+            val elements = data.getValue("elements").jsonArray.map { it.jsonObject }
+            if (chooser && data.string("package") == fixture) {
+                assertTrue(elements.any { it.string("label") == "com.ai.phoneagent.automation.ChooserReader" })
+                return@AutomationModel request.fixtureTool("finish") { put("message", "已打开测试页") }
+            }
+            val expected = if (chooser) "Fixture Reader" else labels[taps]
+            if (!chooser) assertEquals(fixture, data.string("package"))
+            val target = elements.singleOrNull {
+                expected in it.string("label").lines() &&
+                    it["actions"]?.jsonArray?.any { action -> action.toString() == "\"tap\"" } == true
+            } ?: error("Missing clickable fixture target $expected in $elements")
+            taps++
+            request.fixtureTool("tap") {
+                put("id", target.getValue("id"))
+                put("intent", if (expected == "提交订单") "commit" else "navigate")
+            }
+        }
+        ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                val intent = if (chooser) {
+                    val view = Intent(Intent.ACTION_VIEW, android.net.Uri.parse("ariestest://fixture")).setPackage(fixture)
+                    Intent.createChooser(view, "打开方式")
+                } else {
+                    Intent().setClassName(fixture, ChannelFixtureActivity::class.java.name)
+                        .putExtra("unpaidOrder", true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+                }
+                activity.startActivity(intent)
+            }
+            val expected = if (chooser) "Fixture Reader" else labels.first()
+            withTimeout(60_000) {
+                while (service.targetRoot(0)?.findAccessibilityNodeInfosByText(expected).isNullOrEmpty()) delay(200)
+            }
+            delay(700)
+            AndroidTaskDevice(context, service, spec, services.get(), services.get(), services.get(),
+                SystemClock.elapsedRealtime()) { false }.use { device ->
+                val initial = TaskSnapshot(spec.runId, spec.goal, System.currentTimeMillis(), level = spec.level.name)
+                val result = withTimeout(120_000) {
+                    AndroidTaskHost(context.resources, spec, device, model, controls,
+                        reviewer = ApprovalAgent { error("Unexpected remote approval") }).run(initial) { frame ->
+                        if (!chooser && frame.status == TaskStatus.WAITING_CONFIRM) {
+                            assertTrue(frame.message.contains("立即支付"))
+                            assertEquals(3, frame.steps)
+                            prompts++
+                            controls.send(ControlEvent("reject", token = frame.promptId))
+                        } else assertEquals(frame.message, TaskStatus.RUNNING, frame.status)
+                    }
+                }
+                assertEquals(result.message, if (chooser) TaskStatus.MODEL_REPORTED_COMPLETE else TaskStatus.CANCELLED, result.status)
+                assertEquals(if (chooser) 1 else 4, taps)
+                assertEquals(if (chooser) 1 else 3, result.steps)
+                assertEquals(if (chooser) 0 else 1, prompts)
+                if (!chooser) assertTrue(!service.targetRoot(0)?.findAccessibilityNodeInfosByText("立即支付").isNullOrEmpty())
+            }
+        }
+    }
+
     private fun exercise(mode: ScreenMode, change: Change = Change.CLOCK_ONLY): Unit = runBlocking {
         val selection = InstrumentationRegistry.getArguments().getString("previewChannels")
         assumeTrue(selection == "all" || selection == mode.name)
@@ -198,6 +284,7 @@ class AutomationChannelDeviceTest {
         val askOnce = change == Change.SMART_ASK_ONCE
         val smart = askOnce || change == Change.SMART_SEQUENCE
         val goal = when {
+            askOnce -> "先问我，再点击 Fixture button"
             smart -> "在测试应用中依次点击 Fixture button、Received 1 和 Received 2"
             virtual -> "open $fixture"
             else -> "Run fixture"
@@ -209,32 +296,13 @@ class AutomationChannelDeviceTest {
         )
         val controls = Channel<ControlEvent>(4)
         var confirmed = 0
-        val labels = if (smart) listOf("Fixture button", "Received 1", "Received 2") else listOf("Fixture button")
+        val labels = if (smart && !askOnce) listOf("Fixture button", "Received 1", "Received 2") else listOf("Fixture button")
         val expectedLabel = when (change) {
             Change.CLOCK_ONLY, Change.SMART_SEQUENCE, Change.SMART_ASK_ONCE -> "Received ${labels.size}"
             else -> "Changed target"
         }
-        // Only the model is scripted. Each approval must describe the actual
-        // button in the test APK, with a distinct one-use request ID.
-        val reviews = mutableSetOf<String>()
-        var lastKey: String? = null
-        var reviewedKey: String? = null
+        val reviewer = if (!smart) null else ApprovalAgent { error("Unexpected per-tap review") }
         var refreshed = 0
-        val reviewer = if (!smart) null else ApprovalAgent { request ->
-            val facts = Json.parseToJsonElement(request.messages.last().jsonObject.string("content")).jsonObject
-            val proposal = facts.getValue("proposal").jsonObject
-            assertEquals(goal, facts.string("user_request"))
-            assertEquals(fixture, proposal.string("package"))
-            assertEquals("tap", proposal.string("operation"))
-            assertEquals("inspect", proposal.string("model_intent"))
-            assertEquals(labels[reviews.size], proposal.getValue("target").jsonObject.string("label"))
-            assertTrue(reviews.add(facts.string("request_id")))
-            reviewedKey = checkNotNull(lastKey)
-            request.fixtureTool("review_action") {
-                put("request_id", facts.string("request_id"))
-                put("decision", if (askOnce && reviews.size == 1) "ask" else "approve")
-            }
-        }
         var sawOutcome = false
         var calls = 0
         var routed = false
@@ -339,31 +407,18 @@ class AutomationChannelDeviceTest {
                             delay(700)
                             ready = true
                         }
-                        if (!smart) return device.observe(image)
-                        // Require a real unrelated refresh during each review. A
-                        // fixed wait alone would also pass on a stopped ticker.
-                        return withTimeout(20_000) {
-                            suspend fun read() = device.observe(image).also {
-                                lastKey = it.getValue("observation").jsonObject.string("key")
-                                check(!lastKey.isNullOrBlank())
-                            }
-                            var frame = read()
-                            if (reviewedKey != null) {
-                                while (lastKey == reviewedKey) {
-                                    delay(150)
-                                    frame = read()
-                                }
-                                reviewedKey = null
-                                refreshed++
-                            }
-                            frame
-                        }
+                        return device.observe(image)
                     }
 
                     override suspend fun dispatch(effect: JsonObject): JsonObject = when (change) {
                         Change.CLOCK_ONLY -> device.dispatch(effect)
                         Change.SMART_SEQUENCE, Change.SMART_ASK_ONCE -> {
                             assertTrue(effect.string("tapKey").isNotBlank())
+                            // Force a real unrelated update between planning and the
+                            // production driver's final validation of the tap target.
+                            val before = awaitNode("今日推荐").text.toString()
+                            awaitNode("今日推荐", changedFrom = before)
+                            refreshed++
                             device.dispatch(effect)
                         }
                         Change.TARGET_BEFORE_ANSWER -> throw AssertionError("Old approval reached a different target")
@@ -407,7 +462,7 @@ class AutomationChannelDeviceTest {
                                         while (!button.isShown || !button.isLaidOut || button.isLayoutRequested) delay(50)
                                     }
                                     if (askOnce) {
-                                        assertTrue(frame.message.startsWith(context.getString(R.string.automation_smart_manual)))
+                                        assertTrue(frame.message.startsWith(context.getString(R.string.automation_smart_requested)))
                                         panel.captureTestPanel("smart-ask")
                                     }
                                     if (virtual) {
@@ -432,8 +487,7 @@ class AutomationChannelDeviceTest {
                 assertEquals(result.message, TaskStatus.MODEL_REPORTED_COMPLETE, result.status)
                 assertTrue("Did not observe $expectedLabel", sawOutcome)
                 assertEquals(if (smart && !askOnce) 0 else 1, confirmed)
-                assertEquals(if (smart) labels.size else 0, reviews.size)
-                assertEquals(reviews.size, refreshed)
+                assertEquals(if (smart) labels.size else 0, refreshed)
                 val expectedSteps = when {
                     smart -> labels.size
                     change != Change.CLOCK_ONLY -> 0
