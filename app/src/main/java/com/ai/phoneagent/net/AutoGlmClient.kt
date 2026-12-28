@@ -180,18 +180,37 @@ object AutoGlmClient {
     ): Result<String> = withContext(Dispatchers.IO) {
         try {
             val payload = AppJson.encodeToString(ChatRequest(model, messages, temperature = temperature, max_tokens = 4096))
-            client.newCall(request(endpoint(baseUrl), apiKey, payload)).execute().use {
-                if (!it.isSuccessful) throw ApiException(it.code, null)
-                val text = AppJson.decodeFromString<ChatResponse>(it.peekBody(1024 * 1024L).string())
-                    .choices?.firstOrNull()?.message?.content
-                if (text.isNullOrBlank()) throw IOException("Empty model response")
-                Result.success(text)
-            }
+            val body = client.newCall(request(endpoint(baseUrl), apiKey, payload)).awaitChatBody()
+            val text = AppJson.decodeFromString<ChatResponse>(body).choices?.firstOrNull()?.message?.content
+            if (text.isNullOrBlank()) throw IOException("Empty model response")
+            Result.success(text)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (e: Exception) {
             Result.failure(e)
         }
+    }
+
+    // Keep cancellation attached through the body read. Voice input can time out
+    // while waiting for headers or after the provider has sent a partial reply.
+    private suspend fun Call.awaitChatBody(): String = suspendCancellableCoroutine { continuation ->
+        continuation.invokeOnCancellation { cancel() }
+        enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) = continuation.resumeWithException(e)
+
+            override fun onResponse(call: Call, response: Response) {
+                val body = try {
+                    response.use {
+                        if (!it.isSuccessful) throw ApiException(it.code, null)
+                        it.peekBody(1024 * 1024L).string()
+                    }
+                } catch (e: Exception) {
+                    continuation.resumeWithException(e)
+                    return
+                }
+                continuation.resume(body)
+            }
+        })
     }
 
     private class AutomationRequestEvents(private val onTransfer: (Boolean?, Long) -> Unit) : EventListener() {

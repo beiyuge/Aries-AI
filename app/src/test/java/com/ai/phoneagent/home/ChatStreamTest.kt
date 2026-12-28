@@ -13,9 +13,11 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.resetMain
@@ -78,6 +80,47 @@ class ChatStreamTest {
     private fun HttpExchange.send(text: String) {
         responseBody.write((text + "\n").toByteArray())
         responseBody.flush()
+    }
+
+    private fun punctuationConnection(respond: HttpExchange.() -> Unit): ChatConnection {
+        server.createContext("/voice/chat/completions") { call ->
+            call.use {
+                it.requestBody.readBytes()
+                it.respond()
+            }
+        }
+        return ChatConnection(context, null, "fixture", "http://127.0.0.1:${server.address.port}/voice/", "fixture")
+    }
+
+    @Test fun punctuationCancellationReleasesTheComposerBeforeHeaders() = cancelPunctuation(partial = false)
+    @Test fun punctuationCancellationReleasesTheComposerDuringBodyRead() = cancelPunctuation(partial = true)
+
+    private fun cancelPunctuation(partial: Boolean): Unit = runBlocking {
+        val reachedServer = CompletableDeferred<Unit>()
+        val connection = punctuationConnection {
+            if (partial) {
+                sendResponseHeaders(200, 0)
+                send("""{"choices":[""")
+            }
+            reachedServer.complete(Unit)
+            resume.await(12, TimeUnit.SECONDS)
+        }
+        val pending = async { connection.punctuate("今天下午出门请记得带伞") }
+        try {
+            withTimeout(5_000) { reachedServer.await() }
+            withTimeout(2_000) { pending.cancelAndJoin() }
+            assertTrue(pending.isCancelled)
+        } finally {
+            resume.countDown()
+        }
+    }
+
+    @Test fun punctuationReadsACompleteReply(): Unit = runBlocking {
+        val connection = punctuationConnection {
+            sendResponseHeaders(200, 0)
+            send("""{"choices":[{"index":0,"message":{"role":"assistant","content":"今天下午出门，请记得带伞。"}}]}""")
+        }
+        assertEquals("今天下午出门，请记得带伞。", connection.punctuate("今天下午出门请记得带伞"))
     }
 
     @Test fun previewConcealsLegacyControlTextAndCannotProposeIt(): Unit = runBlocking {
