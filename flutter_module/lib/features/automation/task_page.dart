@@ -5,6 +5,7 @@ import '../../core/task_api.g.dart';
 import '../../design_system/expressive.dart';
 import '../../design_system/page.dart';
 import '../../design_system/motion.dart';
+import 'task_copy.dart';
 import 'task_progress.dart';
 import 'task_state.dart';
 
@@ -84,7 +85,10 @@ class _TaskPageState extends State<TaskPage> {
         if (!popped) back();
       },
       child: Scaffold(
-        appBar: AriesPageBar(title: done ? '任务结果' : '任务详情', onBack: back),
+        appBar: AriesPageBar(
+          title: done ? TaskCopy.result : TaskCopy.details,
+          onBack: back,
+        ),
         body: SafeArea(
           top: false,
           child: Align(
@@ -102,7 +106,7 @@ class _TaskPageState extends State<TaskPage> {
                   SizedBox(height: pad),
                   if (frame.goal.isNotEmpty) ...[
                     Text(
-                      '任务目标',
+                      TaskCopy.goal,
                       style: theme.textTheme.labelLarge?.copyWith(
                         color: colors.onSurfaceVariant,
                       ),
@@ -198,7 +202,7 @@ class _TaskActions extends StatelessWidget {
               padding: padding,
             ),
             onPressed: submit == null ? null : () => submit(stop),
-            child: Text(state.waiting ? '拒绝并停止' : '停止任务'),
+            child: Text(state.waiting ? TaskCopy.reject : TaskCopy.stop),
           ),
         ),
         if (primary != null) ...[
@@ -247,23 +251,28 @@ class _TaskLogState extends State<_TaskLog> {
       children: [
         Row(
           children: [
-            Expanded(child: Text('执行记录', style: theme.textTheme.titleMedium)),
+            Expanded(
+              child: Text(
+                TaskCopy.activity,
+                style: theme.textTheme.titleMedium,
+              ),
+            ),
             if (show)
               IconButton(
                 icon: const Icon(Icons.copy_outlined),
-                tooltip: '复制记录',
+                tooltip: TaskCopy.copyActivity,
                 onPressed: () async {
                   await Clipboard.setData(ClipboardData(text: widget.log));
                   if (context.mounted) {
-                    ScaffoldMessenger.of(
-                      context,
-                    ).showSnackBar(const SnackBar(content: Text('已复制执行记录')));
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(content: Text(TaskCopy.activityCopied)),
+                    );
                   }
                 },
               ),
             TextButton(
               onPressed: () => setState(() => show = !show),
-              child: Text(show ? '收起' : '展开'),
+              child: Text(show ? TaskCopy.collapse : TaskCopy.expand),
             ),
           ],
         ),

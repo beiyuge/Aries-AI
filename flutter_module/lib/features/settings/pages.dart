@@ -17,11 +17,11 @@ class _Page extends StatelessWidget {
   Widget build(BuildContext context) {
     final root = frame.page == SettingsDestination.home;
     final title = switch (frame.page) {
-      SettingsDestination.home => '设置',
+      SettingsDestination.home => SettingsCopy.title,
       SettingsDestination.automation => AutomationCopy.preferences,
-      SettingsDestination.model => '模型与 API',
-      SettingsDestination.appearance => '外观与阅读',
-      SettingsDestination.membership => '账号与会员',
+      SettingsDestination.model => SettingsCopy.model,
+      SettingsDestination.appearance => SettingsCopy.appearance,
+      SettingsDestination.membership => ProviderCopy.account,
     };
     final body = switch (frame.page) {
       SettingsDestination.home => _Home(frame, submit),
@@ -114,7 +114,7 @@ class _Page extends StatelessWidget {
                       color: Theme.of(
                         context,
                       ).colorScheme.scrim.withValues(alpha: .4),
-                      semanticsLabel: '关闭模型选择',
+                      semanticsLabel: ControlCopy.dismissModels,
                       onDismiss: () => submit(SettingsCommand.dismissModels),
                     ),
                     _ModelPicker(frame.connection!, models, submit, save),
@@ -165,7 +165,7 @@ class _Home extends StatelessWidget {
                 key: const ValueKey('open-model-settings'),
                 onPressed: () => submit(SettingsCommand.openModel),
                 icon: const Icon(Icons.tune_rounded),
-                label: const Text('模型与 API'),
+                label: const Text(SettingsCopy.model),
               ),
             ),
           ],
@@ -173,22 +173,22 @@ class _Home extends StatelessWidget {
         _Group([
           _Row(
             Icons.palette_outlined,
-            '外观与阅读',
-            detail: '配色、字号与消息样式',
+            SettingsCopy.appearance,
+            detail: SettingsCopy.appearanceHint,
             tap: () => submit(SettingsCommand.openAppearance),
           ),
           _Row(
             Icons.info_outline_rounded,
-            '关于 Aries',
-            detail: '版本更新、服务协议与帮助',
+            SettingsCopy.about,
+            detail: SettingsCopy.aboutHint,
             tap: () => submit(SettingsCommand.openAbout),
           ),
         ]),
-        _Heading('手机自动化'),
+        _Heading(SettingsCopy.phoneAutomation),
         _Group([
           _Row(
             Icons.tune_rounded,
-            '自动化偏好',
+            SettingsCopy.automation,
             detail: AutomationCopy.summary(
               frame.automation?.level,
               frame.automation?.autoStart,
@@ -197,7 +197,7 @@ class _Home extends StatelessWidget {
           ),
           _Row(
             Icons.accessibility_new_rounded,
-            '系统权限',
+            SettingsCopy.permissions,
             detail: frame.accessibility,
             tap: () => submit(SettingsCommand.openPermissions),
           ),
@@ -213,16 +213,20 @@ class _Membership extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => AriesSection(
-    title: frame.account.isEmpty ? '尚未登录 Aries' : frame.account,
+    title: frame.account.isEmpty ? SettingsCopy.signedOut : frame.account,
     icon: Icons.account_circle_outlined,
     palette: frame.palette,
     featured: true,
     children: [
       _Group([
-        _Row(Icons.memory_rounded, '当前模型', detail: frame.model),
-        _Row(Icons.hub_outlined, '服务状态', detail: frame.status),
+        _Row(
+          Icons.memory_rounded,
+          ProviderCopy.currentModel,
+          detail: frame.model,
+        ),
+        _Row(Icons.hub_outlined, SettingsCopy.service, detail: frame.status),
       ]),
-      const Text('当前服务未提供会员方案和剩余额度，暂不支持在应用内订阅。'),
+      const Text(SettingsCopy.membershipHint),
     ],
   );
 }

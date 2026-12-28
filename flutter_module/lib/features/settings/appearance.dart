@@ -1,14 +1,5 @@
 part of 'settings.dart';
 
-const _paletteNames = {
-  'default': '霓虹渐变',
-  'ocean': '晴空',
-  'forest': '晨曦',
-  'sunset': '薄雾',
-  'rose': '玫瑰',
-  'dynamic': '壁纸动态取色',
-};
-
 class _Appearance extends StatelessWidget {
   const _Appearance(this.frame, this.submit);
 
@@ -65,27 +56,23 @@ class _Appearance extends StatelessWidget {
       spacing: frame.palette.gap,
       children: [
         AriesSection(
-          title: '主题',
+          title: SettingsCopy.theme,
           icon: Icons.palette_outlined,
           featured: true,
           palette: frame.palette,
           children: [
-            choices(SettingsCommand.theme, value.theme, const {
-              'system': '跟随系统',
-              'light': '浅色',
-              'dark': '深色',
-            }),
+            choices(SettingsCommand.theme, value.theme, SettingsCopy.themes),
             _Group([
               toggle(
                 Icons.dark_mode_outlined,
-                '纯黑背景',
+                SettingsCopy.amoled,
                 value.amoled,
                 SettingsCommand.amoled,
-                detail: '仅在深色模式下生效',
+                detail: SettingsCopy.amoledHint,
                 enabled: value.dark,
               ),
             ]),
-            const _Heading('配色'),
+            const _Heading(SettingsCopy.palette),
             Wrap(
               spacing: 8,
               children: [
@@ -110,7 +97,9 @@ class _Appearance extends StatelessWidget {
                             ],
                           ),
                         Flexible(
-                          child: Text(_paletteNames[swatch.id] ?? swatch.id),
+                          child: Text(
+                            SettingsCopy.palettes[swatch.id] ?? swatch.id,
+                          ),
                         ),
                       ],
                     ),
@@ -123,7 +112,7 @@ class _Appearance extends StatelessWidget {
           ],
         ),
         AriesSection(
-          title: '阅读预览',
+          title: SettingsCopy.preview,
           icon: Icons.text_fields_rounded,
           palette: frame.palette,
           children: [
@@ -137,58 +126,57 @@ class _Appearance extends StatelessWidget {
                 ),
               ),
               child: Text(
-                '明早 10:00 的闹钟，只响一次。',
+                SettingsCopy.previewMessage,
                 style: theme.textTheme.bodyLarge?.copyWith(
                   color: legible(foreground, preview),
                 ),
               ),
             ),
-            const _Heading('字号'),
+            const _Heading(SettingsCopy.fontSize),
             choices(
               SettingsCommand.fontScale,
               value.fontScale.toStringAsFixed(1),
-              const {'0.8': '80%', '1.0': '100%', '1.2': '120%', '1.4': '140%'},
+              SettingsCopy.fontSizes,
             ),
-            const _Heading('字体'),
-            choices(SettingsCommand.fontFamily, value.fontFamily, const {
-              'default': '默认',
-              'sans_serif': '无衬线',
-              'serif': '衬线',
-              'monospace': '等宽',
-            }),
-            const _Heading('消息样式'),
+            const _Heading(SettingsCopy.fontFamily),
+            choices(
+              SettingsCommand.fontFamily,
+              value.fontFamily,
+              SettingsCopy.fonts,
+            ),
+            const _Heading(SettingsCopy.messageStyle),
             choices(
               SettingsCommand.plainMessages,
               value.plainMessages.toString(),
-              const {'false': '气泡', 'true': '纯文本'},
+              SettingsCopy.messageStyles,
             ),
             _Group([
               toggle(
                 Icons.psychology_outlined,
-                '默认展开思考过程',
+                SettingsCopy.expandReasoning,
                 value.expandThinking,
                 SettingsCommand.expandThinking,
               ),
             ]),
           ],
         ),
-        const _Heading('代码块'),
+        const _Heading(SettingsCopy.codeBlock),
         _Group([
           toggle(
             Icons.wrap_text_rounded,
-            '自动换行',
+            ControlCopy.wrapCode,
             value.codeWrap,
             SettingsCommand.codeWrap,
           ),
           toggle(
             Icons.format_list_numbered_rounded,
-            '显示行号',
+            ControlCopy.lineNumbers,
             value.codeNumbers,
             SettingsCommand.codeNumbers,
           ),
           toggle(
             Icons.unfold_less_rounded,
-            '自动折叠',
+            SettingsCopy.autoCollapse,
             value.codeCollapse,
             SettingsCommand.codeCollapse,
           ),

@@ -203,6 +203,19 @@ void main() {
   });
 
   testWidgets(
+    'a rejected retry keeps the conversation and explains the stale action',
+    (t) async {
+      final host = _Host(view())..pending = Future.value(false);
+      await show(t, host, height: 860);
+      await tap(t, find.byTooltip('重新生成').first);
+      expect(host.events.single, (1, HomeCommand.retryMessage, 1, ''));
+      expect(find.text('消息状态已变化，请重新查看'), findsOneWidget);
+      expect(find.text('回复 1'), findsOneWidget);
+      expect(find.text('提问 0'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
     'edits and retries stay bound to their line even when prompts repeat',
     (t) async {
       final host = _Host(view());

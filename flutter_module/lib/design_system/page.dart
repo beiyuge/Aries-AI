@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../core/task_api.g.dart';
 import 'aries_theme.dart';
+import 'control_copy.dart';
 import 'expressive.dart';
 
 /// Secondary destinations share one accessible back action.
@@ -26,7 +27,7 @@ class AriesPageBar extends StatelessWidget implements PreferredSizeWidget {
     leadingWidth: 64,
     leading: Center(
       child: IconButton.filledTonal(
-        tooltip: '返回',
+        tooltip: ControlCopy.back,
         onPressed: onBack,
         icon: const Icon(Icons.arrow_back_rounded),
       ),

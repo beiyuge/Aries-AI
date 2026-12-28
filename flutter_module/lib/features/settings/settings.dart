@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../design_system/control_copy.dart';
 import '../../design_system/motion.dart';
 import '../../core/task_api.g.dart';
 import '../../design_system/aries_theme.dart';
@@ -9,6 +10,7 @@ import '../../design_system/page.dart';
 import '../automation/automation_copy.dart';
 import '../automation/effort_options.dart';
 import 'provider_copy.dart';
+import 'settings_copy.dart';
 
 part 'appearance.dart';
 part 'automation.dart';
@@ -83,7 +85,7 @@ class _AriesSettingsState extends State<AriesSettings> {
                   ? null
                   : () => submit(SettingsCommand.retryLoad),
               icon: const Icon(Icons.refresh_rounded),
-              label: const Text('重新读取设置'),
+              label: const Text(SettingsCopy.reload),
             ),
           ),
           null => _Page(

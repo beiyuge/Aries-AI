@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../core/android_surface.dart';
 import '../../core/task_api.g.dart';
+import 'task_copy.dart';
 import 'task_page.dart';
 
 class AriesTasks extends StatefulWidget {
@@ -18,7 +19,7 @@ class _AriesTasksState extends AndroidSurface<AriesTasks, TaskFrame>
   TaskPalette? palette;
 
   @override
-  String get retryLabel => '重新连接任务';
+  String get retryLabel => TaskCopy.reconnect;
   @override
   void listen(bool enabled) => TaskListener.setUp(enabled ? this : null);
 
@@ -58,7 +59,7 @@ class _AriesTasksState extends AndroidSurface<AriesTasks, TaskFrame>
         command,
         text,
       ),
-      rejected: '任务状态已更新，请重新查看',
+      rejected: TaskCopy.stale,
     ),
   );
 }

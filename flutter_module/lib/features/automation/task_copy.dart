@@ -1,0 +1,66 @@
+/// Shared labels for task cards, progress, decisions and results.
+abstract final class TaskCopy {
+  static const reconnect = '重新连接任务';
+  static const stale = '任务状态已更新，请重新查看';
+  static const result = '任务结果';
+  static const details = '任务详情';
+  static const goal = '任务目标';
+  static const reject = '拒绝并停止';
+  static const stop = '停止任务';
+  static const activity = '执行记录';
+  static const copyActivity = '复制记录';
+  static const activityCopied = '已复制执行记录';
+  static const collapse = '收起';
+  static const expand = '展开';
+  static const checkResult = '请在目标应用中核实实际结果。';
+  static const answer = '你的回答';
+  static const answerHint = '请勿填写密码或验证码';
+  static const running = '正在执行';
+  static const pause = '暂停';
+  static const paused = '已暂停';
+  static const resume = '继续';
+  static const needsInput = '需要补充信息';
+  static const submit = '提交回答';
+  static const needsApproval = '等待你的确认';
+  static const allowOnce = '仅允许本次';
+  static const needsHandoff = '需要手动操作';
+  static const handled = '已处理，继续';
+  static const needsVerification = '请核实操作结果';
+  static const verified = '已核实，继续';
+  static const submitted = '已提交给系统时钟';
+  static const success = '任务已完成';
+  static const observed = '已读取页面文字';
+  static const reported = '模型报告已完成';
+  static const stopped = '已停止';
+  static const failed = '执行失败';
+  static const timedOut = '已超时';
+  static const interrupted = '任务已中断';
+  static const unavailable = '找不到本次任务';
+  static const waiting = '等待连接';
+  static const newTask = '开始新任务';
+  static const rejected = '已拒绝执行';
+  static const proposed = '等待确认';
+  static const reviewing = '正在核对你的要求';
+  static const blocked = '暂时无法执行';
+  static const starting = '正在启动';
+  static const stopping = '正在停止任务';
+  static const verifyAlarm = '已提交闹钟，请在时钟里核实';
+  static const pendingVerification = '模型报告已完成 · 待核验';
+  static const autoStopped = '任务已自动终止';
+  static const cancelled = '任务已取消';
+  static const retry = '重新执行';
+  static const setup = '检查权限';
+  static const authorize = '开启无障碍';
+  static const confirm = '立即执行';
+  static const manualReview = '改为手动确认';
+  static const cancelling = '正在停止';
+  static const isolated = '在隔离屏幕中执行';
+  static const foreground = '在主屏幕执行';
+
+  static String level(String name) => '$name策略';
+  static String started(String time) => '$time 开始';
+  static String steps(int count) => '$count 步';
+  static String inspect(String app) => '仅查看 $app 当前页面，不点击或输入';
+  static String countdown(String label, int seconds) =>
+      seconds > 0 ? '$label · $seconds 秒' : label;
+}

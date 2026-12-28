@@ -5,6 +5,7 @@ import '../../core/task_api.g.dart';
 import '../../design_system/expressive.dart';
 import '../home/home_actions.dart';
 import 'chat_actions.dart';
+import 'conversation_copy.dart';
 import 'message.dart';
 import 'reveal_anchor.dart';
 
@@ -190,7 +191,7 @@ class _ChatTimelineState extends State<ChatTimeline> {
     try {
       final ok = await widget.send(command, token: index, value: value);
       if (!ok && mounted && version == feed.version) {
-        feedback(context, '消息状态已变化，请重新查看');
+        feedback(context, ConversationCopy.stale);
       }
       return ok;
     } finally {
@@ -276,7 +277,7 @@ class _ChatTimelineState extends State<ChatTimeline> {
                   child: TextButton.icon(
                     onPressed: _read,
                     icon: const Icon(Icons.refresh_rounded),
-                    label: const Text('重新读取消息'),
+                    label: const Text(ConversationCopy.reload),
                   ),
                 );
               }
@@ -310,7 +311,7 @@ class _ChatTimelineState extends State<ChatTimeline> {
             child: Padding(
               padding: EdgeInsets.only(bottom: widget.palette.gap),
               child: IconButton.filledTonal(
-                tooltip: '回到最新消息',
+                tooltip: ConversationCopy.latest,
                 onPressed: _latest,
                 icon: const Icon(Icons.arrow_downward_rounded),
               ),

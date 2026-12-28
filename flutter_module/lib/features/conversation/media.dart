@@ -7,6 +7,7 @@ import 'package:flutter_svg/flutter_svg.dart';
 import 'package:mermaid_flutter/mermaid_flutter.dart';
 
 import 'chat_actions.dart';
+import 'conversation_copy.dart';
 
 const _maxImageBytes = 12 * 1024 * 1024;
 
@@ -21,7 +22,7 @@ Future<void> saveDiagram(
     final bytes = await renderToPng(source, theme: theme, pixelRatio: 1.5);
     if (context.mounted) await exportFile(context, save, 'png', bytes);
   } catch (_) {
-    if (context.mounted) feedback(context, '无法导出图表，可保存源代码');
+    if (context.mounted) feedback(context, ConversationCopy.chartExportError);
   }
 }
 
@@ -35,14 +36,14 @@ Future<void> _zoom(BuildContext context, Widget child, {VoidCallback? onSave}) {
           Row(
             children: [
               IconButton(
-                tooltip: '关闭预览',
+                tooltip: ConversationCopy.closePreview,
                 onPressed: () => Navigator.pop(context),
                 icon: const Icon(Icons.close_rounded),
               ),
               const Spacer(),
               if (onSave != null)
                 IconButton(
-                  tooltip: '保存图片',
+                  tooltip: ConversationCopy.saveImage,
                   onPressed: onSave,
                   icon: const Icon(Icons.download_rounded),
                 ),
@@ -67,7 +68,7 @@ class Diagram extends StatelessWidget {
   final bool svg;
   @override
   Widget build(BuildContext context) {
-    const failure = Text('无法绘制图表，请查看源码');
+    const failure = Text(ConversationCopy.chartRenderError);
     if (source.length > 32768) return failure;
     // Diagrams are pure Flutter drawings. Never load scripts, external
     // resources, event handlers or HTML from an SVG suggestion.
@@ -89,7 +90,7 @@ class Diagram extends StatelessWidget {
           );
     return Semantics(
       button: true,
-      label: '放大图表',
+      label: ConversationCopy.zoomChart,
       child: InkWell(
         onTap: () => _zoom(context, view),
         child: ConstrainedBox(
@@ -225,7 +226,9 @@ class _MessageImageState extends State<MessageImage> {
 
   @override
   Widget build(BuildContext context) {
-    final fallback = Text(widget.label.isEmpty ? '图片不可用' : widget.label);
+    final fallback = Text(
+      widget.label.isEmpty ? ConversationCopy.imageUnavailable : widget.label,
+    );
     if (widget.streaming) return fallback;
     if (bytes == null) {
       final target = Uri.tryParse(widget.url);
@@ -236,7 +239,7 @@ class _MessageImageState extends State<MessageImage> {
         onPressed: () => setState(() => _load(requested: true)),
         icon: const Icon(Icons.image_outlined),
         label: Text(
-          '加载图片 · ${target.host}',
+          ConversationCopy.loadImage(target.host),
           maxLines: 2,
           overflow: TextOverflow.ellipsis,
         ),
@@ -268,7 +271,7 @@ class _MessageImageState extends State<MessageImage> {
         );
         return Semantics(
           button: true,
-          label: '查看图片',
+          label: ConversationCopy.viewImage,
           child: InkWell(
             onTap: () => _zoom(
               context,

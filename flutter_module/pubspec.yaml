@@ -17,6 +17,7 @@ dependencies:
   mermaid_flutter: ^0.8.0
   re_highlight: ^0.0.3
 dev_dependencies:
+  analyzer: ^9.0.0
   flutter_test:
     sdk: flutter
   flutter_lints: 6.0.0

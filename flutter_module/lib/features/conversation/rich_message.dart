@@ -5,6 +5,7 @@ import '../../core/task_api.g.dart';
 import '../../design_system/expressive.dart';
 import 'chat_actions.dart';
 import 'code_block.dart';
+import 'conversation_copy.dart';
 import 'markdown_document.dart';
 import 'media.dart';
 
@@ -233,7 +234,10 @@ class _Document {
             initiallyExpanded: node.attributes.containsKey('open'),
             shape: const Border(),
             collapsedShape: const Border(),
-            title: Text(summary?.text ?? '详细内容', style: type.titleSmall),
+            title: Text(
+              summary?.text ?? ConversationCopy.details,
+              style: type.titleSmall,
+            ),
             childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
             children: [blocks(node.nodes.where((n) => n != summary), depth)],
           ),
@@ -257,7 +261,7 @@ class _Document {
 
   Widget _image(dom.Element node) => MessageImage(
     url: node.attributes['src'] ?? '',
-    label: node.attributes['alt'] ?? '图片',
+    label: node.attributes['alt'] ?? ConversationCopy.image,
     save: message.save,
     streaming: message.streaming,
   );

@@ -65,4 +65,12 @@ abstract final class AutomationCopy {
     final start = autoStart ? startOption(level).$1 : '手动启动任务';
     return '$name · $start';
   }
+
+  static const chatTools = '主对话工具';
+  static const chatToolsHint = '主助手可以查询日期和时区。需要操作手机时，会按下面的确认方式交给自动化子 Agent。';
+  static const web = '网页读取与搜索';
+  static const webHint = '读取公开 HTTPS 网页。支持搜索的提供商会收到搜索词，搜索可能单独计费。';
+  static const systemQueries = 'Shizuku 系统查询';
+  static const systemQueriesHint = 'Shizuku 已授权并连接时，允许查询显示参数、电池和 Android 版本。';
+  static const systemQueriesDisabled = '仅在完全档可用，需要 Shizuku 已连接并授权。';
 }

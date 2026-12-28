@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../core/task_api.g.dart';
+import 'conversation_copy.dart';
 
 typedef MessageAction =
     Future<bool> Function(HomeCommand command, {String? value});
@@ -20,9 +21,9 @@ void feedback(BuildContext context, String message) {
 Future<void> copyText(BuildContext context, String value) async {
   try {
     await Clipboard.setData(ClipboardData(text: value));
-    if (context.mounted) feedback(context, '已复制');
+    if (context.mounted) feedback(context, ConversationCopy.copied);
   } on PlatformException {
-    if (context.mounted) feedback(context, '无法访问剪贴板');
+    if (context.mounted) feedback(context, ConversationCopy.clipboardError);
   }
 }
 
@@ -39,7 +40,10 @@ Future<void> exportFile(
     success = false;
   }
   if (context.mounted) {
-    feedback(context, success ? '已保存到下载目录' : '保存失败，请检查可用空间或重新打开消息');
+    feedback(
+      context,
+      success ? ConversationCopy.saved : ConversationCopy.saveError,
+    );
   }
 }
 

@@ -4,6 +4,7 @@ import '../../design_system/motion.dart';
 import '../settings/settings.dart';
 import '../../core/android_surface.dart';
 import '../../core/task_api.g.dart';
+import '../settings/settings_copy.dart';
 import 'alarm.dart';
 import 'composer.dart';
 import 'history.dart';
@@ -64,7 +65,7 @@ class _AriesHomeState extends AndroidSurface<AriesHome, HomeFrame>
   @override
   String get retryLabel =>
       widget.settingsHost != null || frame?.settings != null
-      ? '重新连接设置'
+      ? SettingsCopy.reconnect
       : HomeCopy.reconnect;
   @override
   void listen(bool enabled) => HomeListener.setUp(enabled ? this : null);
@@ -125,7 +126,7 @@ class _AriesHomeState extends AndroidSurface<AriesHome, HomeFrame>
         host: settingsHost,
         topInset: current.topInset ?? 0,
         send: (action) =>
-            dispatch(current, action, rejected: '未能应用设置，请确认当前选项后重试'),
+            dispatch(current, action, rejected: SettingsCopy.rejected),
       );
     }
     Future<bool> submit(HomeCommand c, {int? token, String? value}) {

@@ -48,4 +48,8 @@ abstract final class HomeCopy {
   static const pending = '正在识别';
   static const loading = '准备语音模型';
   static const reconnect = '重新连接首页';
+
+  static const loadingModels = '正在读取模型';
+  static const noEnabledModels = '还没有启用模型。请在提供商中添加密钥并选择模型。';
+  static const manageModels = '管理模型';
 }

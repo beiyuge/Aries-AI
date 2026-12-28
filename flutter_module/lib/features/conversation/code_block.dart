@@ -6,8 +6,10 @@ import 'package:re_highlight/re_highlight.dart';
 import 'package:re_highlight/styles/github.dart';
 import 'package:re_highlight/styles/github-dark.dart';
 import '../../core/task_api.g.dart';
+import '../../design_system/control_copy.dart';
 import '../../design_system/expressive.dart';
 import 'chat_actions.dart';
+import 'conversation_copy.dart';
 import 'media.dart';
 import 'rich_message.dart';
 
@@ -135,7 +137,7 @@ class _CodeBlockState extends State<CodeBlock> {
                 children: [
                   Expanded(
                     child: Text(
-                      language.isEmpty ? '代码' : language,
+                      language.isEmpty ? ConversationCopy.code : language,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: theme.textTheme.labelLarge?.copyWith(
@@ -145,7 +147,9 @@ class _CodeBlockState extends State<CodeBlock> {
                   ),
                   if (canPreview)
                     IconButton(
-                      tooltip: showPreview ? '查看源码' : '预览',
+                      tooltip: showPreview
+                          ? ConversationCopy.showSource
+                          : ConversationCopy.preview,
                       icon: Icon(
                         showPreview
                             ? Icons.code_rounded
@@ -155,33 +159,33 @@ class _CodeBlockState extends State<CodeBlock> {
                       onPressed: () => setState(() => preview = !preview),
                     ),
                   IconButton(
-                    tooltip: '复制代码',
+                    tooltip: ConversationCopy.copyCode,
                     icon: const Icon(Icons.copy_rounded, size: 19),
                     onPressed: () => copyText(context, widget.source),
                   ),
                   PopupMenuButton<_CodeOption>(
-                    tooltip: '代码选项',
+                    tooltip: ConversationCopy.codeOptions,
                     onSelected: choose,
                     itemBuilder: (context) => [
                       CheckedPopupMenuItem(
                         value: _CodeOption.wrap,
                         checked: wrap,
-                        child: const Text('自动换行'),
+                        child: const Text(ControlCopy.wrapCode),
                       ),
                       CheckedPopupMenuItem(
                         value: _CodeOption.lines,
                         checked: numbers,
-                        child: const Text('显示行号'),
+                        child: const Text(ControlCopy.lineNumbers),
                       ),
                       if (!widget.streaming)
                         const PopupMenuItem(
                           value: _CodeOption.save,
-                          child: Text('保存代码'),
+                          child: Text(ConversationCopy.saveCode),
                         ),
                       if (canPreview && language == 'mermaid')
                         const PopupMenuItem(
                           value: _CodeOption.diagram,
-                          child: Text('保存图表'),
+                          child: Text(ConversationCopy.saveChart),
                         ),
                     ],
                   ),
@@ -208,7 +212,11 @@ class _CodeBlockState extends State<CodeBlock> {
                     ? Icons.keyboard_arrow_down_rounded
                     : Icons.keyboard_arrow_up_rounded,
               ),
-              label: Text(collapsed ? '展开全部 ${parts.length} 行' : '收起代码'),
+              label: Text(
+                collapsed
+                    ? ConversationCopy.expandCode(parts.length)
+                    : ConversationCopy.collapseCode,
+              ),
               onPressed: () => setState(() => expanded = !expanded),
             ),
         ],

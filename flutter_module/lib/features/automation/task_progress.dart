@@ -3,6 +3,7 @@ import '../../core/task_api.g.dart';
 import '../../design_system/aries_theme.dart';
 import '../../design_system/expressive.dart';
 import 'automation_copy.dart';
+import 'task_copy.dart';
 import 'task_state.dart';
 
 class TaskProgress extends StatelessWidget {
@@ -33,8 +34,9 @@ class TaskProgress extends StatelessWidget {
       alwaysUse24HourFormat: true,
     );
     final details = [
-      if (AutomationCopy.levels[frame.level] case final level?) '${level.$1}策略',
-      if (frame.startedAt > 0) '$time 开始',
+      if (AutomationCopy.levels[frame.level] case final level?)
+        TaskCopy.level(level.$1),
+      if (frame.startedAt > 0) TaskCopy.started(time),
     ];
     return DecoratedBox(
       decoration: BoxDecoration(
@@ -73,7 +75,7 @@ class TaskProgress extends StatelessWidget {
                       vertical: 6,
                     ),
                     child: Text(
-                      '${frame.steps} 步',
+                      TaskCopy.steps(frame.steps),
                       style: theme.textTheme.labelLarge?.copyWith(
                         color: colors.onSurface,
                       ),
@@ -101,7 +103,7 @@ class TaskProgress extends StatelessWidget {
             if (state == TaskState.reported) ...[
               SizedBox(height: gap),
               Text(
-                '请在目标应用中核实实际结果。',
+                TaskCopy.checkResult,
                 style: theme.textTheme.bodyMedium?.copyWith(color: ink),
               ),
             ],
@@ -123,8 +125,8 @@ class TaskProgress extends StatelessWidget {
                 minLines: 1,
                 maxLines: 4,
                 decoration: const InputDecoration(
-                  labelText: '你的回答',
-                  helperText: '请勿填写密码或验证码',
+                  labelText: TaskCopy.answer,
+                  helperText: TaskCopy.answerHint,
                   helperMaxLines: 2,
                   filled: true,
                 ),

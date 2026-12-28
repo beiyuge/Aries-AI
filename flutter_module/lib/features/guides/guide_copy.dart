@@ -113,4 +113,7 @@ abstract final class GuideCopy {
   static String step(int value) => '第 $value 步，共 3 步';
   static String prompt(String value) => '提示词版本 $value';
   static String version(String value) => '版本 $value';
+
+  static const shizukuName = 'Shizuku';
+  static const shizukuHint = '可选。授权后，可在隔离屏幕中执行后台任务。';
 }

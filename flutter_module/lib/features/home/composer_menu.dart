@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
 import '../../core/task_api.g.dart';
+import '../../design_system/control_copy.dart';
 import '../../design_system/expressive.dart';
 import '../../design_system/motion.dart';
 import '../automation/automation_copy.dart';
 import '../automation/effort_options.dart';
+import 'home_copy.dart';
 
 /// Paint above the composer, without inserting rows in the transcript or
 /// changing its scroll extent. The native host owns back and selection.
@@ -43,7 +45,9 @@ class ComposerMenu extends StatelessWidget {
               ModalBarrier(
                 color: Colors.transparent,
                 onDismiss: dismiss,
-                semanticsLabel: effort ? '关闭思考强度选择' : '关闭模型选择',
+                semanticsLabel: effort
+                    ? ControlCopy.dismissEffort
+                    : ControlCopy.dismissModels,
               ),
             Padding(
               padding: EdgeInsets.fromLTRB(inset, reserve, inset, 0),
@@ -140,9 +144,9 @@ class ComposerMenu extends StatelessWidget {
                     padding: const EdgeInsets.all(16),
                     child: menu.loading
                         ? const LinearProgressIndicator(
-                            semanticsLabel: '正在读取模型',
+                            semanticsLabel: HomeCopy.loadingModels,
                           )
-                        : const Text('还没有启用模型。请在提供商中添加密钥并选择模型。'),
+                        : const Text(HomeCopy.noEnabledModels),
                   );
                 }
                 final (index, group, id) = rows[i];
@@ -190,7 +194,7 @@ class ComposerMenu extends StatelessWidget {
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
               child: TextButton.icon(
                 icon: const Icon(Icons.tune_rounded),
-                label: const Text('管理模型'),
+                label: const Text(HomeCopy.manageModels),
                 onPressed: manage,
               ),
             ),

@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../../core/task_api.g.dart';
 import '../../design_system/expressive.dart';
 import '../../design_system/motion.dart';
+import '../automation/task_copy.dart';
 import '../automation/task_state.dart';
 import 'chat_actions.dart';
 
@@ -37,27 +38,27 @@ class TaskCard extends StatelessWidget {
       _ => card.status ?? 'STARTING',
     };
     final state = TaskState.fromWire(phase);
+    final inspectApp = line.inspectApp;
     final summary =
         card.blocker ??
         card.summary ??
-        ((phase == 'PROPOSED' || phase == 'REVIEWING') &&
-                line.inspectApp != null
-            ? '仅查看 ${line.inspectApp} 当前页面，不点击或输入'
+        ((phase == 'PROPOSED' || phase == 'REVIEWING') && inspectApp != null
+            ? TaskCopy.inspect(inspectApp)
             : null);
     final (icon, label) = switch (phase) {
-      'REJECTED' => (Icons.block_rounded, '已拒绝执行'),
-      'PROPOSED' => (Icons.pan_tool_alt_outlined, '等待确认'),
-      'REVIEWING' => (Icons.fact_check_outlined, '正在核对你的要求'),
-      'BLOCKED' => (Icons.lock_outline_rounded, '暂时无法执行'),
-      'STARTING' => (Icons.hourglass_top_rounded, '正在启动'),
-      'STOPPING' => (Icons.stop_circle_outlined, '正在停止任务'),
+      'REJECTED' => (Icons.block_rounded, TaskCopy.rejected),
+      'PROPOSED' => (Icons.pan_tool_alt_outlined, TaskCopy.proposed),
+      'REVIEWING' => (Icons.fact_check_outlined, TaskCopy.reviewing),
+      'BLOCKED' => (Icons.lock_outline_rounded, TaskCopy.blocked),
+      'STARTING' => (Icons.hourglass_top_rounded, TaskCopy.starting),
+      'STOPPING' => (Icons.stop_circle_outlined, TaskCopy.stopping),
       _ => (
         state.icon,
         switch (state) {
-          TaskState.submitted => '已提交闹钟，请在时钟里核实',
-          TaskState.reported => '模型报告已完成 · 待核验',
-          TaskState.stopped => '任务已自动终止',
-          TaskState.cancelled => '任务已取消',
+          TaskState.submitted => TaskCopy.verifyAlarm,
+          TaskState.reported => TaskCopy.pendingVerification,
+          TaskState.stopped => TaskCopy.autoStopped,
+          TaskState.cancelled => TaskCopy.cancelled,
           _ => state.title,
         },
       ),
@@ -72,12 +73,12 @@ class TaskCard extends StatelessWidget {
         ? () => send(HomeCommand.taskAction)
         : null;
     final action = switch (card.action) {
-      CardAction.retry => '重新执行',
-      CardAction.setup => '检查权限',
-      CardAction.authorize => '开启无障碍',
-      CardAction.confirm => '立即执行',
-      CardAction.stopReview => '改为手动确认',
-      CardAction.cancel => card.enabled ? '停止任务' : '正在停止',
+      CardAction.retry => TaskCopy.retry,
+      CardAction.setup => TaskCopy.setup,
+      CardAction.authorize => TaskCopy.authorize,
+      CardAction.confirm => TaskCopy.confirm,
+      CardAction.stopReview => TaskCopy.manualReview,
+      CardAction.cancel => card.enabled ? TaskCopy.stop : TaskCopy.cancelling,
       null => null,
     };
     return Material(
@@ -118,7 +119,7 @@ class TaskCard extends StatelessWidget {
               Padding(
                 padding: const EdgeInsets.only(top: 8),
                 child: Text(
-                  background ? '在隔离屏幕中执行' : '在主屏幕执行',
+                  background ? TaskCopy.isolated : TaskCopy.foreground,
                   style: theme.textTheme.labelLarge,
                 ),
               ),
@@ -145,7 +146,7 @@ class TaskCard extends StatelessWidget {
                         onPressed: pending
                             ? null
                             : () => send(HomeCommand.taskDetails),
-                        child: const Text('任务详情'),
+                        child: const Text(TaskCopy.details),
                       ),
                     if (action != null && card.action == CardAction.retry)
                       OutlinedButton(onPressed: perform, child: Text(action))
@@ -222,5 +223,5 @@ class _CountdownState extends State<_Countdown> {
 
   @override
   Widget build(BuildContext context) =>
-      Text(seconds > 0 ? '${widget.label} · $seconds 秒' : widget.label);
+      Text(TaskCopy.countdown(widget.label, seconds));
 }

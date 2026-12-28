@@ -291,8 +291,8 @@ class _Permissions extends StatelessWidget {
           if (grants.shizuku case final granted?)
             row(
               Icons.layers_outlined,
-              'Shizuku',
-              '可选。授权后，可在隔离屏幕中执行后台任务。',
+              GuideCopy.shizukuName,
+              GuideCopy.shizukuHint,
               granted,
               GuideCopy.grant,
               GuideCommand.shizuku,

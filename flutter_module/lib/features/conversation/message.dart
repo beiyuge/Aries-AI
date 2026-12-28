@@ -3,6 +3,7 @@ import '../../core/task_api.g.dart';
 import '../../design_system/expressive.dart';
 import '../../design_system/motion.dart';
 import 'chat_actions.dart';
+import 'conversation_copy.dart';
 import 'rich_message.dart';
 import 'reveal_anchor.dart';
 import 'task_card.dart';
@@ -47,16 +48,16 @@ class MessageView extends StatelessWidget {
       final confirmed = await showDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(
-          title: const Text('从这里重新生成？'),
-          content: const Text('该条提问之后的消息会被新回答替换。'),
+          title: const Text(ConversationCopy.regenerateTitle),
+          content: const Text(ConversationCopy.regenerateHint),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(context, false),
-              child: const Text('取消'),
+              child: const Text(ConversationCopy.cancel),
             ),
             FilledButton(
               onPressed: () => Navigator.pop(context, true),
-              child: const Text('重新生成'),
+              child: const Text(ConversationCopy.regenerate),
             ),
           ],
         ),
@@ -78,19 +79,19 @@ class MessageView extends StatelessWidget {
       children: [
         if (body.trim().isNotEmpty)
           IconButton(
-            tooltip: '复制消息',
+            tooltip: ConversationCopy.copyMessage,
             onPressed: () => copyText(context, body),
             icon: const Icon(Icons.content_copy_rounded, size: 19),
           ),
         if (user && body.trim().isNotEmpty)
           IconButton(
-            tooltip: '编辑消息',
+            tooltip: ConversationCopy.edit,
             onPressed: busy || pending ? null : () => _edit(context),
             icon: const Icon(Icons.edit_outlined, size: 20),
           ),
         if (line.retryable && task == null)
           IconButton(
-            tooltip: '重新生成',
+            tooltip: ConversationCopy.regenerate,
             onPressed: busy || pending ? null : () => _retry(context),
             icon: const Icon(Icons.refresh_rounded, size: 21),
           ),
@@ -259,7 +260,7 @@ class _Author extends StatelessWidget {
           ),
           if (live)
             Semantics(
-              label: '正在生成',
+              label: ConversationCopy.generating,
               liveRegion: true,
               child: SizedBox.square(
                 dimension: 20,
@@ -305,12 +306,9 @@ class _ThinkingState extends State<_Thinking> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    final ms = widget.elapsed;
-    final label = widget.live
-        ? '思考过程'
-        : ms != null && ms > 0
-        ? '思考过程 · ${(ms / 1000).toStringAsFixed(ms < 10000 ? 1 : 0)} 秒'
-        : '思考过程';
+    final label = ConversationCopy.reasoning(
+      widget.live ? null : widget.elapsed,
+    );
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
       child: Material(
@@ -409,7 +407,7 @@ class _EditorState extends State<_Editor> {
   @override
   Widget build(BuildContext context) => AlertDialog(
     scrollable: true,
-    title: const Text('编辑消息'),
+    title: const Text(ConversationCopy.edit),
     content: TextField(
       controller: draft,
       minLines: 2,
@@ -418,13 +416,13 @@ class _EditorState extends State<_Editor> {
       decoration: InputDecoration(
         filled: true,
         helperMaxLines: 3,
-        helperText: widget.newer ? '发送后会替换这条消息之后的对话。' : null,
+        helperText: widget.newer ? ConversationCopy.editHint : null,
       ),
     ),
     actions: [
       TextButton(
         onPressed: () => Navigator.pop(context),
-        child: const Text('取消'),
+        child: const Text(ConversationCopy.cancel),
       ),
       ValueListenableBuilder(
         valueListenable: draft,
@@ -432,7 +430,7 @@ class _EditorState extends State<_Editor> {
           onPressed: value.text.trim().isEmpty
               ? null
               : () => Navigator.pop(context, value.text.trim()),
-          child: const Text('重新发送'),
+          child: const Text(ConversationCopy.resend),
         ),
       ),
     ],
