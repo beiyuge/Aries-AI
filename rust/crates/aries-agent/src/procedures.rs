@@ -4,6 +4,7 @@ use super::navigation::Drive;
 use super::{
     Action, Agent, Destination, Dispatch, Effect, Navigation, Terminal, Time, Workflow, clock, done,
 };
+use aries_core::TaskMessage;
 use aries_model::Receipt;
 use aries_policy::Decision;
 
@@ -23,7 +24,7 @@ impl Agent {
         let goal = self.config.clock_goal.as_ref()?;
         let o = &self.observation;
         if !goal.time.valid() || goal.package.is_empty() {
-            return Some(done(Terminal::Stop, "无法核实时钟或闹钟时间，未操作"));
+            return Some(done(Terminal::Stop, TaskMessage::ClockUnverified));
         }
         if goal.package == o.package
             && !o.host
@@ -45,25 +46,22 @@ impl Agent {
         }
         if o.host || goal.package != o.package {
             if self.clock_entry != ClockEntry::Start {
-                return Some(self.retry_frame("没有进入指定系统时钟，未继续创建闹钟"));
+                return Some(self.retry_frame(TaskMessage::ClockNotOpen));
             }
             self.clock_entry = ClockEntry::Launched;
             return Some(self.launch(goal.package.clone()));
         }
         let Some(scene) = o.alarm.as_ref() else {
-            return Some(self.retry_frame("无法识别系统时钟页面，未创建闹钟"));
+            return Some(self.retry_frame(TaskMessage::ClockUnreadable));
         };
         if scene.editor || o.picker.is_some() {
-            return Some(self.retry_frame("时钟未提供可核实的时间滚轮，未猜测坐标或保存"));
+            return Some(self.retry_frame(TaskMessage::ClockNoPicker));
         }
         if self.clock_entry == ClockEntry::Add {
-            return Some(self.retry_frame("已请求添加闹钟，无法核实编辑页，未重复点击"));
+            return Some(self.retry_frame(TaskMessage::ClockAlreadyRequested));
         }
         if scene.list && scene.target_visible {
-            return Some(done(
-                Terminal::Stop,
-                "列表已有相同时间的闹钟，未重复创建，请核实原闹钟",
-            ));
+            return Some(done(Terminal::Stop, TaskMessage::AlarmExists));
         }
         let (id, next) = if let Some(id) = scene.add_id.filter(|_| scene.list) {
             (id, ClockEntry::Add)
@@ -73,10 +71,10 @@ impl Agent {
         {
             (id, ClockEntry::Tab)
         } else {
-            return Some(self.retry_frame("未找到唯一的闹钟入口或添加按钮，未点击其他控件"));
+            return Some(self.retry_frame(TaskMessage::ClockMissingEntry));
         };
         if !o.targets.contains_key(&id.to_string()) {
-            return Some(self.retry_frame("时钟入口已变化，未点击"));
+            return Some(self.retry_frame(TaskMessage::ClockEntryChanged));
         }
         self.clock_entry = next;
         let mut tap = Action::new("tap");
@@ -92,7 +90,7 @@ impl Agent {
         if let Some(goal) = &self.config.clock_goal
             && (o.package != goal.package || target != goal.time || !picker.adding)
         {
-            return done(Terminal::Stop, "所选时间或应用与指令不一致，未调整");
+            return done(Terminal::Stop, TaskMessage::ClockTargetMismatch);
         }
         if picker.selected() == Some(target) {
             if self
@@ -126,10 +124,7 @@ impl Agent {
                     .as_ref()
                     .filter(|p| p.adding && p.can_save_once)
                 else {
-                    return done(
-                        Terminal::Stop,
-                        "已核对时间，无法核实单次响铃或唯一的保存按钮，未保存",
-                    );
+                    return done(Terminal::Stop, TaskMessage::ClockSaveUnavailable);
                 };
                 let mut save = Action::new("save_alarm");
                 save.fields.insert("key".into(), picker.key.clone());
@@ -167,15 +162,9 @@ impl Agent {
             return self.observe(false);
         }
         if acknowledged {
-            done(
-                Terminal::Submitted,
-                "已核对时间并点击保存，请在系统时钟里核实",
-            )
+            done(Terminal::Submitted, TaskMessage::ClockSubmitted)
         } else {
-            done(
-                Terminal::Stop,
-                "无法确认闹钟保存结果，请在时钟里核实，未重复提交",
-            )
+            done(Terminal::Stop, TaskMessage::ClockUnknown)
         }
     }
 
@@ -195,7 +184,9 @@ impl Agent {
         {
             return done(
                 Terminal::Succeeded,
-                format!("已返回闹钟列表并核实 {} 的单次闹钟已开启", goal.time),
+                TaskMessage::AlarmVerified {
+                    time: goal.time.to_string(),
+                },
             );
         }
         if let Some(&millis) = [150, 250, 400, 600, 900, 1200].get(reads as usize) {
@@ -206,15 +197,9 @@ impl Agent {
             return Effect::Wait { millis };
         }
         if acknowledged {
-            done(
-                Terminal::Submitted,
-                "已点击一次保存，未能从列表核实新闹钟的时间和开关，请在时钟里确认",
-            )
+            done(Terminal::Submitted, TaskMessage::ClockListUnknown)
         } else {
-            done(
-                Terminal::Stop,
-                "无法核实保存结果，未重复提交，请在时钟里确认",
-            )
+            done(Terminal::Stop, TaskMessage::ClockSaveUnknown)
         }
     }
 
@@ -248,14 +233,31 @@ impl Agent {
         &mut self,
         standalone: bool,
         dest: Destination,
-        reason: &str,
+        reason: TaskMessage,
     ) -> Effect {
         if standalone {
             return done(Terminal::Stop, reason);
         }
         self.evidence.failed_list = Some((self.observation.progress_key().into(), dest));
         self.evidence.unverified_scroll = true;
-        self.reject("list_blocked", reason)
+        // Keep recovery guidance in the tool transcript, never in a UI message.
+        let guidance = match reason {
+            TaskMessage::ListLost | TaskMessage::ListAmbiguous | TaskMessage::ListWindowChanged => {
+                "无法重新确认原列表，请读取当前窗口和列表编号"
+            }
+            TaskMessage::ListNoRows => "该列表没有公开行号，可改用目标文字",
+            TaskMessage::ListUnverified
+            | TaskMessage::ListCellMissing
+            | TaskMessage::ListOvershot => {
+                "无法确认目标行或单元格已可见，请读取当前列表，勿重复定位"
+            }
+            TaskMessage::ListUnmoved
+            | TaskMessage::ListRepeated
+            | TaskMessage::ListBoundary
+            | TaskMessage::ListLimit => "列表在当前方向已无进展，未找到目标，勿重复滚动",
+            _ => "无法确认原列表的操作结果，未重试，勿改用手势",
+        };
+        self.reject("list_blocked", guidance)
     }
 
     pub(super) fn drive_list(&mut self, mut nav: Navigation) -> Effect {
@@ -271,8 +273,8 @@ impl Agent {
                 self.flow = Workflow::List(nav);
                 Effect::Wait { millis }
             }
-            Drive::Reached(message) if nav.standalone => done(Terminal::Succeeded, message),
-            Drive::Reached(message) => {
+            Drive::Reached(message, _) if nav.standalone => done(Terminal::Succeeded, message),
+            Drive::Reached(_, message) => {
                 self.evidence.uncertain = false;
                 self.evidence.unverified_scroll = false;
                 self.evidence.reached = nav.absolute_destination();

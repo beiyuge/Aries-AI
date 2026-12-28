@@ -5,6 +5,7 @@ use super::{
     Action, Agent, Dispatch, Effect, Navigation, Pending, Prompt, Recovery, Sent, Terminal, Time,
     Workflow, clock, done, failed,
 };
+use aries_core::TaskMessage;
 use aries_core::gesture::{Pixel, Swipe};
 use aries_model::Receipt;
 use aries_policy::Decision;
@@ -36,17 +37,17 @@ impl Agent {
                 || self.steps != 0
                 || action.field("package") != self.config.launch)
         {
-            return done(Terminal::Stop, "本次只查看指定应用，未执行额外操作");
+            return done(Terminal::Stop, TaskMessage::InspectionOnly);
         }
         if action.name == "set_time" {
             let (Some(picker), Some(target)) = (&self.observation.picker, Time::parse(&action))
             else {
-                return done(Terminal::Stop, "闹钟时间或滚轮不可用");
+                return done(Terminal::Stop, TaskMessage::PickerMissing);
             };
             return self.drive_time(clock::Edit::new(&self.observation, picker, target, false));
         }
         if self.steps >= self.config.max_steps {
-            return failed("达到最大步数限制");
+            return failed(TaskMessage::StepLimit);
         }
         let o = &self.observation;
         let swipe = if action.name == "swipe" {
@@ -77,7 +78,7 @@ impl Agent {
         }
     }
 
-    pub(super) fn retry_frame(&mut self, exhausted: &str) -> Effect {
+    pub(super) fn retry_frame(&mut self, exhausted: TaskMessage) -> Effect {
         match self.recovery.frame_delay() {
             Some(millis) => Effect::Wait { millis },
             None if self.config.verify_alarm_list => done(Terminal::Stop, exhausted),
@@ -90,7 +91,7 @@ impl Agent {
         match self.recovery.target_delay() {
             Some(0) => self.observe(false),
             Some(millis) => Effect::Wait { millis },
-            None => done(Terminal::Stop, "多次读取后操作目标仍在变化，未派发操作"),
+            None => done(Terminal::Stop, TaskMessage::TargetUnstable),
         }
     }
 
@@ -109,7 +110,7 @@ impl Agent {
                 return if result == Dispatch::Dispatched {
                     self.observe(false)
                 } else {
-                    done(Terminal::Stop, "滚轮操作未确认，已停止，未重复滑动或保存")
+                    done(Terminal::Stop, TaskMessage::PickerUnconfirmed)
                 };
             }
             "swipe" if matches!(result, Dispatch::Dispatched | Dispatch::OutcomeUnknown) => {
@@ -132,16 +133,12 @@ impl Agent {
                 return self.observe(false);
             }
             if result == Dispatch::Denied {
-                return failed("执行通道未接受列表操作，已停止");
+                return failed(TaskMessage::ListDenied);
             }
             let standalone = nav.standalone;
             let dest = nav.destination.clone();
             self.flow = Workflow::Idle;
-            return self.list_failed(
-                standalone,
-                dest,
-                "无法在原列表执行指定操作，未切换列表或改用手势",
-            );
+            return self.list_failed(standalone, dest, TaskMessage::ListDispatchFailed);
         }
         if action.name == "swipe" && sent {
             self.evidence.unverified_scroll = result != Dispatch::Scrolled
@@ -163,7 +160,7 @@ impl Agent {
         }
         match result {
             Dispatch::Stale => return self.stale("目标已过期，请根据最新画面重新定位"),
-            Dispatch::Denied => return failed("执行通道未接受这次操作，已停止"),
+            Dispatch::Denied => return failed(TaskMessage::DispatchDenied),
             Dispatch::OutcomeUnknown => self.evidence.sent = Some(Sent::Unknown(action)),
             Dispatch::Scrolled => {
                 self.evidence.uncertain = false;
@@ -189,7 +186,7 @@ impl Agent {
                     _ => unreachable!(),
                 };
                 if self.config.verify_alarm_list || self.config.reviewed_alarm.is_some() {
-                    return done(Terminal::Stop, message);
+                    return done(Terminal::Stop, super::planner::tool_failure(code, false));
                 }
                 self.evidence.uncertain = true;
                 self.planner.record(Receipt::error(code, message));
@@ -200,7 +197,7 @@ impl Agent {
 
     pub(super) fn answer(&mut self, accepted: bool, text: &str) -> Effect {
         if !accepted {
-            return done(Terminal::Cancelled, "用户已拒绝或结束交互");
+            return done(Terminal::Cancelled, TaskMessage::Rejected);
         }
         match self.access.pending.take() {
             Some(Pending::Read(pkg)) => {
@@ -222,7 +219,7 @@ impl Agent {
             }
             Some(Pending::Input) => {
                 if text.trim().is_empty() {
-                    return self.ask(Pending::Input, Prompt::Input, "请填写回答");
+                    return self.ask(Pending::Input, Prompt::Input, TaskMessage::EmptyAnswer);
                 }
                 self.planner.progress();
                 self.planner.record(
@@ -244,7 +241,7 @@ impl Agent {
                     "用户已核查上一步，不能重放相同操作",
                 ));
             }
-            None => return failed("交互已失效"),
+            None => return failed(TaskMessage::InteractionExpired),
         }
         self.observe(false)
     }

@@ -97,7 +97,13 @@ fn quoted(effect: Effect, labels: &str) {
     else {
         panic!("expected device excerpts, got {effect:?}");
     };
-    assert_eq!(message, format!("{SHOP} 的本次画面可见\n· {labels}"));
+    assert_eq!(
+        message,
+        TaskMessage::Observed {
+            package: SHOP.into(),
+            labels: labels.split("\n· ").map(str::to_owned).collect()
+        }
+    );
 }
 
 #[test]

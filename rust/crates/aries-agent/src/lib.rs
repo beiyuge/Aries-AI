@@ -20,6 +20,7 @@ mod recovery;
 pub mod runtime;
 mod tools;
 
+use aries_core::TaskMessage;
 use aries_core::clock::Time;
 use aries_core::{Action, Config, Dispatch, Effect, Event, Observation, Prompt, Terminal};
 use aries_model::Receipt;
@@ -39,10 +40,10 @@ enum Await {
     Model,
     Resolve(aries_core::apps::LaunchTarget),
     Dispatch(Action, bool),
-    Answer(Prompt, String),
+    Answer(Prompt, TaskMessage),
     Wake,
     Paused(Box<Await>),
-    End(Terminal, String),
+    End(Terminal, TaskMessage),
 }
 
 impl Await {
@@ -118,26 +119,14 @@ pub struct Agent {
     had_target: bool,
 }
 
-fn done(status: Terminal, message: impl Into<String>) -> Effect {
-    Effect::Done {
-        status,
-        message: message.into(),
-    }
+fn done(status: Terminal, message: TaskMessage) -> Effect {
+    Effect::Done { status, message }
 }
 fn blocked(cause: aries_core::Blocker) -> Effect {
-    use aries_core::Blocker::*;
-    failed(match cause {
-        ModelCredentials => "模型服务认证失败（401），请在模型设置中检查登录状态或 API 密钥",
-        ModelAccess => "模型服务拒绝请求（403），请检查账号是否有权使用当前模型或接口",
-        SystemPermission => "Android 拒绝了这次操作。请检查目标应用的系统权限和执行通道",
-        AccessibilityLost => "无障碍服务已断开，请重新连接 Aries AI 的无障碍服务",
-        ShizukuLost => "Shizuku 连接或授权已失效，请启动服务并在「设置 → 系统权限」检查授权",
-        ProtectedSurface => "目标已切换到受保护的页面，已停止操作",
-        ReviewChanged => "闹钟日期、时间或目标已变化，请重新确认",
-    })
+    failed(TaskMessage::Blocked { cause })
 }
 
-fn failed(message: impl Into<String>) -> Effect {
+fn failed(message: TaskMessage) -> Effect {
     done(Terminal::Failed, message)
 }
 
@@ -169,7 +158,7 @@ impl Agent {
 
     pub fn advance(&mut self, event: Event) -> Effect {
         if let Await::End(status, message) = &self.awaiting {
-            return done(*status, message);
+            return done(*status, message.clone());
         }
         if matches!(event, Event::Pause) && !matches!(self.awaiting, Await::Paused(_)) {
             let state = std::mem::replace(&mut self.awaiting, Await::Start);
@@ -191,9 +180,9 @@ impl Agent {
 
     fn transition(&mut self, state: Await, event: Event) -> Effect {
         match (state, event) {
-            (_, Event::Cancel) => done(Terminal::Cancelled, "用户已停止任务"),
+            (_, Event::Cancel) => done(Terminal::Cancelled, TaskMessage::Cancelled),
             (Await::Dispatch(..), Event::Timeout) => {
-                done(Terminal::Timeout, "设备操作超时，结果不明，未重放操作")
+                done(Terminal::Timeout, TaskMessage::DeviceTimeout)
             }
             (Await::Review(id), Event::Reviewed { message }) => {
                 self.reviewed(&id, message.as_ref())
@@ -201,10 +190,8 @@ impl Agent {
             (Await::Review(id), Event::Timeout | Event::RequestFailed { .. }) => {
                 self.reviewed(&id, None)
             }
-            (Await::Model, Event::Timeout) => {
-                done(Terminal::Timeout, "等待模型响应超时，未继续操作")
-            }
-            (_, Event::Timeout) => done(Terminal::Timeout, "任务等待超时，已停止"),
+            (Await::Model, Event::Timeout) => done(Terminal::Timeout, TaskMessage::ModelTimeout),
+            (_, Event::Timeout) => done(Terminal::Timeout, TaskMessage::IdleTimeout),
             (Await::Paused(previous), Event::Resume) => match *previous {
                 Await::Answer(kind, message) => Effect::Ask { kind, message },
                 Await::Dispatch(action, _) => self.executed(action, Dispatch::OutcomeUnknown),
@@ -219,7 +206,7 @@ impl Agent {
             },
             (Await::Start, Event::Start) => {
                 if self.config.goal.trim().is_empty() {
-                    return failed("请输入任务");
+                    return failed(TaskMessage::EmptyGoal);
                 }
                 if let Some(app) = &self.config.inspect_app
                     && (!aries_core::apps::LaunchTarget::from(app.as_str())
@@ -229,7 +216,7 @@ impl Agent {
                         || self.config.clock_goal.is_some()
                         || self.config.verify_alarm_list)
                 {
-                    return failed("无法绑定指定应用，未执行查看任务");
+                    return failed(TaskMessage::InspectionUnbound);
                 }
                 if self.config.launch.is_empty() {
                     self.observe(false)
@@ -250,7 +237,7 @@ impl Agent {
                 },
             ) => match self.retry_delay(retryable, retry_after_ms) {
                 Some(delay) => self.request(delay),
-                None => failed("模型请求失败，已停止"),
+                None => failed(TaskMessage::RequestFailed),
             },
             (Await::Resolve(target), Event::Resolved { package }) if !target.accepts(&package) => {
                 self.reject("app_not_found", "未找到该应用，请核实应用名")
@@ -261,13 +248,13 @@ impl Agent {
                 Event::Executed {
                     result: Dispatch::Scrolled,
                 },
-            ) => failed("设备返回了不匹配的滚动回执"),
+            ) => failed(TaskMessage::InvalidScrollReceipt),
             (Await::Dispatch(action, _), Event::Executed { result }) => {
                 self.executed(action, result)
             }
             (Await::Answer(..), Event::Answer { accepted, text }) => self.answer(accepted, &text),
             (Await::Wake, Event::Wake) => self.observe(false),
-            _ => failed("任务事件顺序不正确，已停止"),
+            _ => failed(TaskMessage::EventOrder),
         }
     }
 
@@ -279,14 +266,11 @@ impl Agent {
     fn observe(&self, image: bool) -> Effect {
         Effect::Observe { image }
     }
-    fn ask(&mut self, pending: Pending, kind: Prompt, message: impl Into<String>) -> Effect {
+    fn ask(&mut self, pending: Pending, kind: Prompt, message: TaskMessage) -> Effect {
         self.access.pending = Some(pending);
-        Effect::Ask {
-            kind,
-            message: message.into(),
-        }
+        Effect::Ask { kind, message }
     }
-    fn manual(&mut self, message: &str) -> Effect {
+    fn manual(&mut self, message: TaskMessage) -> Effect {
         self.ask(Pending::TakeOver, Prompt::TakeOver, message)
     }
 }

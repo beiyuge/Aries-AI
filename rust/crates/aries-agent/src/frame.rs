@@ -5,6 +5,7 @@ use super::tools::Read;
 use super::{
     Agent, Effect, Observation, Pending, Prompt, Sent, Terminal, Workflow, clock, done, failed,
 };
+use aries_core::TaskMessage;
 use aries_model::Receipt;
 use aries_policy::Decision;
 
@@ -22,7 +23,7 @@ impl Agent {
             return if let Some(millis) = self.recovery.frame_delay() {
                 Effect::Wait { millis }
             } else {
-                done(Terminal::Stop, "没有进入指定应用，未读取其他页面")
+                done(Terminal::Stop, TaskMessage::InspectionWrongApp)
             };
         }
         let cells = self.observation.alarm_cells.take();
@@ -77,7 +78,7 @@ impl Agent {
                     && alarm.time.valid()
                     && matches!(self.read_policy(), Decision::Allow)
             }) else {
-                return done(Terminal::Stop, "无法核对系统时钟的添加页，未自动保存");
+                return done(Terminal::Stop, TaskMessage::AlarmEditorMissing);
             };
             let edit = match std::mem::take(&mut self.flow) {
                 Workflow::Clock(edit) => edit,
@@ -91,25 +92,21 @@ impl Agent {
                 || o.package != previous.package
                 || !matches!(self.read_policy(), Decision::Allow))
         {
-            return done(Terminal::Stop, "无法确认原闹钟编辑窗口，未继续操作");
+            return done(Terminal::Stop, TaskMessage::AlarmEditorLost);
         }
         if matches!(self.evidence.sent, Some(Sent::Unknown(_)))
             && let Some(Sent::Unknown(action)) = self.evidence.sent.take()
         {
             self.evidence.blocked.push((String::new(), action));
             self.evidence.uncertain = true;
-            return self.ask(
-                Pending::Verify,
-                Prompt::Verify,
-                "上次操作可能已执行。请先核实结果，确认后继续观察，原动作不会自动重试。",
-            );
+            return self.ask(Pending::Verify, Prompt::Verify, TaskMessage::VerifyAction);
         }
         if let Some(op) = self.access.approved.take() {
             if !matches!(self.read_policy(), Decision::Allow)
                 || !(op.still_applies(&previous, o) || self.same_navigation(&op, &previous))
             {
                 if matches!(&op,Operation::Device(a) if a.name == "save_alarm") {
-                    return done(Terminal::Stop, "确认后闹钟编辑页发生变化，未保存");
+                    return done(Terminal::Stop, TaskMessage::AlarmEditorChanged);
                 }
                 return self.stale("确认后目标已变，原授权失效");
             }
@@ -127,12 +124,12 @@ impl Agent {
             && !o.system_window
         {
             if o.host || package != &o.package {
-                return self.retry_frame("未能确认已进入指定应用，请手动打开目标应用后继续");
+                return self.retry_frame(TaskMessage::AppNotOpen);
             }
             self.evidence.pending_package = None;
         }
         if o.key.is_empty() || (o.package.is_empty() && !self.config.isolated) {
-            return self.retry_frame("暂时无法读取目标窗口，请确认目标应用已打开并可见");
+            return self.retry_frame(TaskMessage::WindowUnreadable);
         }
         // During an activity transition Android can briefly report our own
         // window even though the target app has already been launched. Do not
@@ -153,7 +150,7 @@ impl Agent {
             Decision::Allow => {}
         }
         if o.host && matches!(self.flow, Workflow::List(_) | Workflow::SingleSwipe { .. }) {
-            return done(Terminal::Stop, "目标窗口已切换，无法确认滚动结果");
+            return done(Terminal::Stop, TaskMessage::ScrollWindowChanged);
         }
         if o.system_window {
             // The OS dialog has its own verified accessibility root. Never
@@ -186,7 +183,7 @@ impl Agent {
                 return self.observe(true);
             }
             if !o.has_image && needs_binding {
-                return self.retry_frame("无法获取后台画面，请检查目标应用是否可见并允许截图");
+                return self.retry_frame(TaskMessage::BackgroundUnreadable);
             }
         }
         self.resume_flow()
@@ -206,12 +203,9 @@ impl Agent {
             Workflow::List(nav) => return self.drive_list(nav),
             Workflow::SingleSwipe { package, confirmed } => {
                 return if confirmed && self.observation.package == package {
-                    done(Terminal::Succeeded, "已确认页面按指定方向滚动一次")
+                    done(Terminal::Succeeded, TaskMessage::SwipeVerified)
                 } else {
-                    done(
-                        Terminal::Stop,
-                        "已派发一次滑动，未确认页面按指定方向移动，未重复操作",
-                    )
+                    done(Terminal::Stop, TaskMessage::SwipeUnverified)
                 };
             }
             Workflow::VerifyAlarm { .. } => unreachable!("verification cannot resume input"),

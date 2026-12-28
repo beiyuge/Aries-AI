@@ -1,6 +1,6 @@
 //! End-to-end scripted turns through the same loop as the JNI entry point.
 use aries_agent::runtime::{self, Host, Status, Task, Turn};
-use aries_core::{Dispatch, Effect, Event, Observation, Terminal};
+use aries_core::{Dispatch, Effect, Event, Observation, TaskMessage, Terminal};
 use serde_json::{Value, json};
 use std::collections::VecDeque;
 
@@ -190,7 +190,14 @@ fn unavailable_or_failed_virtual_display_never_reads_the_foreground() {
                 .all(|t| matches!(t["progress"].as_str(), Some("route" | "background")))
         );
         assert_eq!(end.status, Status::End(Terminal::Failed));
-        assert!(matches!(end.effect,Effect::Done {message,..} if message.contains("未切换到主屏")));
+        assert!(matches!(
+            end.effect,
+            Effect::Done {
+                message: TaskMessage::BackgroundUnavailable
+                    | TaskMessage::BackgroundRequiresShizuku,
+                ..
+            }
+        ));
     }
 }
 
@@ -614,14 +621,14 @@ fn unavailable_tool_recovers_by_launching_without_replaying_a_retired_route() {
 
 #[test]
 fn model_access_failures_are_distinct_from_device_permissions_and_never_retried() {
-    for (cause, clue) in [
-        ("model_credentials", "401"),
-        ("model_access", "403"),
-        ("system_permission", "Android"),
-        ("accessibility_lost", "无障碍"),
-        ("shizuku_lost", "Shizuku"),
-        ("protected_surface", "受保护"),
-        ("review_changed", "重新确认"),
+    for cause in [
+        "model_credentials",
+        "model_access",
+        "system_permission",
+        "accessibility_lost",
+        "shizuku_lost",
+        "protected_surface",
+        "review_changed",
     ] {
         let blocked: Event =
             serde_json::from_value(json!({"type":"blocked","cause":cause})).unwrap();
@@ -636,7 +643,10 @@ fn model_access_failures_are_distinct_from_device_permissions_and_never_retried(
         assert_eq!(turns.len(), if cause.starts_with("model") { 1 } else { 4 });
         assert_eq!(end.status, Status::End(Terminal::Failed));
         assert_eq!(end.progress, "blocked");
-        assert!(matches!(end.effect, Effect::Done { message,.. } if message.contains(clue)));
+        assert_eq!(
+            serde_json::to_value(end.effect).unwrap()["message"],
+            json!({"code":"blocked","cause":cause})
+        );
     }
     assert!(
         serde_json::from_value::<Event>(json!({"type":"blocked","cause":"arbitrary-content"}))
@@ -705,7 +715,7 @@ fn chat_inspects_a_pinned_app_in_place_on_both_displays() {
         );
         assert_eq!(serde_json::to_value(&end).unwrap()["status"], "OBSERVED");
         assert!(
-            matches!(end.effect,Effect::Done{message,..} if message.ends_with("· 美食")&&!message.contains("早餐"))
+            matches!(end.effect,Effect::Done{message: TaskMessage::Observed { labels, package },..} if labels == ["美食"] && package == pkg)
         );
     }
 }

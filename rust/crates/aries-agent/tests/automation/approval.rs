@@ -184,7 +184,10 @@ fn permission_retries_retain_screen_evidence_and_never_approve_prose() {
     for _ in 0..3 {
         request(a.advance(question()), true);
     }
-    assert!(prompt(a.advance(question()), Prompt::TakeOver).contains("未执行"));
+    assert_eq!(
+        prompt(a.advance(question()), Prompt::TakeOver),
+        TaskMessage::InvalidTools
+    );
     assert_eq!(a.steps, 0);
     for text in ["请选择打开哪张照片", "能否提供要输入的内容？"] {
         prompt(
@@ -472,7 +475,9 @@ fn payment_send_and_permission_controls_cannot_be_downgraded_by_the_model() {
                 a.advance(intent.map_or_else(|| tap(4), planned)),
                 Prompt::Confirm,
             );
-            assert!(question.contains(label));
+            assert!(
+                matches!(question, TaskMessage::ConfirmAction { target: Target::Label(actual), .. } if actual == label)
+            );
             assert_eq!(a.steps, 0);
             terminal(
                 a.advance(Event::Answer {
@@ -593,7 +598,7 @@ fn typing_a_draft_is_free_but_credentials_and_secret_editors_require_takeover() 
                 .advance(call("type", json!({"text":"528748","intent":intent}))),
             Prompt::TakeOver,
         );
-        assert!(!question.contains("528748"));
+        assert_eq!(question, TaskMessage::CredentialManual);
     }
     o.focused = false;
     rejected(
@@ -725,7 +730,9 @@ fn human_confirmation_occurs_once_on_the_tool_not_on_permission_prose() {
         );
         assert!(retry[1].content.contains("approval_by_tool"));
         let confirm = prompt(a.advance(tap(4)), Prompt::Confirm);
-        assert!(confirm.contains(title));
+        assert!(
+            matches!(confirm, TaskMessage::ConfirmAction { target: Target::Label(label), .. } if label == title)
+        );
         reobserve(a.advance(answer("")));
         dispatched(a.advance(observed(fixed(title))), "tap");
     }
@@ -739,8 +746,7 @@ fn human_confirmation_occurs_once_on_the_tool_not_on_permission_prose() {
             a.advance(call("interact", json!({"message":text}))),
             Prompt::TakeOver,
         );
-        assert!(msg.contains("目标应用"));
-        assert!(!msg.contains(text));
+        assert_eq!(msg, TaskMessage::EnterSecret);
     }
 }
 
@@ -796,12 +802,12 @@ fn send_only_condition_does_not_interrupt_writing_a_draft() {
 #[test]
 fn unnamed_buttons_use_local_facts_without_disclosing_them_to_the_model() {
     for (label, hint, extra, expected) in [
-        ("", "btn_send_message", "", "发送"),
-        ("", "ivSend", "", "发送"),
-        ("立即下单", "checkout", "立即下单并支付", "付款"),
-        ("继续", "confirm_pay_button", "", "付款"),
-        ("确定", "delete_forever", "", "删除"),
-        ("", "allow_permission", "", "权限"),
+        ("", "btn_send_message", "", Warning::Send),
+        ("", "ivSend", "", Warning::Send),
+        ("立即下单", "checkout", "立即下单并支付", Warning::Pay),
+        ("继续", "confirm_pay_button", "", Warning::Pay),
+        ("确定", "delete_forever", "", Warning::Destructive),
+        ("", "allow_permission", "", Warning::Grant),
     ] {
         let mut o = fixed(label);
         let c = o.controls.get_mut("4").unwrap();
@@ -814,8 +820,11 @@ fn unnamed_buttons_use_local_facts_without_disclosing_them_to_the_model() {
             assert!(!data.to_string().contains(extra));
         }
         let question = prompt(a.advance(planned("navigate")), Prompt::Confirm);
-        assert!(question.contains(expected), "{question}");
-        assert!(!question.contains(hint));
+        assert!(
+            matches!(&question, TaskMessage::ConfirmAction { warning:Some(actual), .. } if *actual == expected),
+            "{question:?}"
+        );
+        assert!(!serde_json::to_string(&question).unwrap().contains(hint));
     }
     for (label, hint) in [
         ("发消息", "compose"),

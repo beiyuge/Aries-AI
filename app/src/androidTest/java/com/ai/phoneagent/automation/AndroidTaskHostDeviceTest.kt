@@ -437,7 +437,9 @@ class AndroidTaskHostDeviceTest {
                     if (frame.status == TaskStatus.WAITING_CONFIRM) {
                         assertEquals(3, device.actions.size)
                         assertTrue(frame.message.startsWith(strings.getString(R.string.automation_smart_critical)))
+                        assertTrue(frame.message.contains(strings.getString(R.string.task_message_warning_pay)))
                         assertTrue(frame.message.contains("立即付款"))
+                        assertFalse(frame.log.contains("立即付款"))
                         confirmations++
                         controls.send(ControlEvent("reject", token = frame.promptId))
                     } else assertEquals(TaskStatus.RUNNING, frame.status)
@@ -683,6 +685,35 @@ class AndroidTaskHostDeviceTest {
         assertEquals(TaskStatus.MODEL_REPORTED_COMPLETE, result.status)
         assertEquals(2, device.actions.size)
         assertEquals(1, result.steps)
+    }
+
+    @Test fun unavailableBackgroundUsesAndroidResourcesBeforeAnyDeviceOrModelIo(): Unit = runBlocking {
+        val device = Device()
+        val result = task(device, spec(background = true)) { error("Must not call the model") }
+        assertEquals(TaskStatus.FAILED, result.status)
+        assertEquals(strings.getString(R.string.task_message_background_requires_shizuku), result.message)
+        assertEquals(null, device.surface)
+        assertEquals(0, device.reads)
+        assertTrue(device.actions.isEmpty())
+    }
+
+    @Test fun modelTextCannotSelectAResourceOrWritePrivateArgumentsToTheLog(): Unit = runBlocking {
+        val controls = Channel<ControlEvent>(4)
+        var prompts = 0
+        val result = task(Device(), controls = controls, onFrame = { frame ->
+            if (frame.status == TaskStatus.WAITING_INPUT) {
+                prompts++
+                assertEquals("private-example 100% blocked ••••", frame.message)
+                assertFalse(frame.log.contains("private-example"))
+                controls.send(ControlEvent("reject", token = frame.promptId))
+            }
+        }) {
+            assertEquals(1, number)
+            call("interact", """{"message":"private-example 100% blocked 123456"}""")
+        }
+        assertEquals(1, prompts)
+        assertEquals(TaskStatus.CANCELLED, result.status)
+        assertEquals(strings.getString(R.string.task_message_rejected), result.message)
     }
 
     @Test fun modelAccessIsNotReportedAsAMissingPhonePermission(): Unit = runBlocking {

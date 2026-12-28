@@ -1,5 +1,6 @@
 //! Only complete, standalone commands are eligible for local execution.
 //! Negations, app names, descriptions and compound tasks stay with the planner.
+use aries_core::TaskMessage;
 use aries_core::gesture::Scroll;
 use aries_core::{Action, Observation};
 
@@ -36,14 +37,14 @@ impl Intent {
         }
     }
 
-    pub(super) fn bind(&self, o: &Observation) -> Result<Option<Action>, &'static str> {
+    pub(super) fn bind(&self, o: &Observation) -> Result<Option<Action>, TaskMessage> {
         let Self::List(action, side) = self else {
             return Ok(None);
         };
         let mut bound = action.clone();
         if let Some(side) = side {
             // Tree order is not visual order. Require unambiguous, disjoint extents.
-            let error = "无法按位置唯一区分这些列表，请指定列表编号";
+            let error = TaskMessage::ListPosition;
             let [a, b] = o.lists.as_slice() else {
                 return Err(error);
             };

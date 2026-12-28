@@ -1,5 +1,6 @@
 //! Permissions, preconditions and input equivalence. Approval is single-use.
 use super::{Action, Agent, Observation, Time, tools::Read};
+use aries_core::TaskMessage;
 use aries_core::gesture::{Swipe, point};
 use aries_policy::Decision;
 use std::collections::HashSet;
@@ -8,7 +9,7 @@ use std::collections::HashSet;
 pub(super) struct Access {
     pub pending: Option<Pending>,
     pub approved: Option<Operation>,
-    pub review: Option<(Operation, String)>,
+    pub review: Option<(Operation, TaskMessage)>,
     pub consent: HashSet<String>,
     pub visited: HashSet<String>,
 }

@@ -1,5 +1,6 @@
 //! One bound list per search. The model chooses a goal, not each attempt.
 //! Dispatch receipts never prove a row is visible, nor does the whole-screen hash.
+use aries_core::TaskMessage;
 use aries_core::gesture::{Scroll, Swipe, point};
 use aries_core::list::{ListInfo, ListItem, ListPlan};
 use aries_core::{Action, Observation};
@@ -52,8 +53,9 @@ pub(super) struct Navigation {
 pub(super) enum Drive {
     Send(ListPlan),
     ReadAgain(u64),
-    Reached(String),
-    Stop(&'static str),
+    // Only the model consumes the receipt. The host receives the structured result.
+    Reached(TaskMessage, String),
+    Stop(TaskMessage),
 }
 
 fn viewport(items: &[ListItem]) -> u64 {
@@ -235,7 +237,7 @@ impl Navigation {
         self.verify_only = true;
     }
 
-    fn settle(&mut self, why: &'static str) -> Drive {
+    fn settle(&mut self, why: TaskMessage) -> Drive {
         let delays: &[u64] = if self.last.as_ref().is_some_and(|p| p.position.is_some()) {
             &POSITION_MS
         } else {
@@ -251,7 +253,7 @@ impl Navigation {
     pub(super) fn next(&mut self, o: &Observation) -> Drive {
         let dest = &self.destination;
         if o.package != dest.package || o.host || o.protected {
-            return Drive::Stop("目标窗口已变化，已停止列表操作");
+            return Drive::Stop(TaskMessage::ListWindowChanged);
         }
         let mut matches = o
             .lists
@@ -259,10 +261,10 @@ impl Navigation {
             .enumerate()
             .filter(|(_, l)| l.key == dest.key);
         let Some((index, list)) = matches.next() else {
-            return self.settle("无法重新确认原列表，已停止滚动");
+            return self.settle(TaskMessage::ListLost);
         };
         if matches.next().is_some() {
-            return Drive::Stop("无法区分目标列表，已停止滚动");
+            return Drive::Stop(TaskMessage::ListAmbiguous);
         }
         let id = index as u32 + 1;
         let range = list.range();
@@ -274,33 +276,46 @@ impl Navigation {
                     .any(|v| v.row == *row && col.is_none_or(|c| v.column == c))
                 {
                     let column = col.map_or_else(String::new, |n| format!("第{n}列"));
-                    return Drive::Reached(format!("列表 {id} 第{row}行{column}已可见"));
+                    return Drive::Reached(
+                        TaskMessage::ListRow {
+                            list: id,
+                            row: *row,
+                            column: *col,
+                        },
+                        format!("列表 {id} 第{row}行{column}已可见"),
+                    );
                 }
             }
             Target::Text(text, _) if list.visible.iter().any(|v| v.label.trim() == text) => {
-                return Drive::Reached(format!("列表 {id} 中的目标文字已可见"));
+                return Drive::Reached(
+                    TaskMessage::ListText { list: id },
+                    format!("列表 {id} 中的目标文字已可见"),
+                );
             }
             _ => {}
         }
         if let Some(last) = &self.last {
             if let Some(direction) = last.direction {
                 if !moved(&self.before, self.range, list, direction) {
-                    return self.settle("未检测到目标列表按指定方向移动，已停止，未重复滑动");
+                    return self.settle(TaskMessage::ListUnmoved);
                 }
                 if matches!(dest.target, Target::Page(_)) {
-                    return Drive::Reached(format!("列表 {id} 已按指定方向滚动"));
+                    return Drive::Reached(
+                        TaskMessage::ListScrolled { list: id },
+                        format!("列表 {id} 已按指定方向滚动"),
+                    );
                 }
             } else {
                 // A native position request owns the complete scroll animation.
                 // Never add a page command to an in-flight or unverified jump.
-                return self.settle("已经请求定位，但列表未显示目标行，无法确认到达");
+                return self.settle(TaskMessage::ListUnverified);
             }
         }
         if self.verify_only {
-            return self.settle("上次列表操作结果不明，未再次派发");
+            return self.settle(TaskMessage::ListUnknown);
         }
         if self.seen.len() >= PAGE_LIMIT {
-            return Drive::Stop("已达到本次列表查找上限，未找到目标");
+            return Drive::Stop(TaskMessage::ListLimit);
         }
         let mut plan = ListPlan {
             id,
@@ -318,9 +333,9 @@ impl Navigation {
                 plan.direction = Some(match range {
                     Some((lo, _)) if *r < lo => Scroll::Up,
                     Some((_, hi)) if *r > hi => Scroll::Down,
-                    Some(_) => return self.settle("当前可见范围内没有指定的单元格，无法确认到达"),
+                    Some(_) => return self.settle(TaskMessage::ListCellMissing),
                     None => {
-                        return Drive::Stop("该列表没有公开行号，无法按序号定位，可改用目标文字");
+                        return Drive::Stop(TaskMessage::ListNoRows);
                     }
                 });
             }
@@ -333,18 +348,18 @@ impl Navigation {
                 .and_then(|p| p.direction)
                 .is_some_and(|prev| prev != d)
             {
-                return self.settle("列表已越过目标行，无法确认到达，已停止来回翻页");
+                return self.settle(TaskMessage::ListOvershot);
             }
             if !(if d == Scroll::Down {
                 list.down
             } else {
                 list.up
             }) {
-                return Drive::Stop("列表不能继续向指定方向滚动，未确认目标");
+                return Drive::Stop(TaskMessage::ListBoundary);
             }
         }
         if !self.seen.insert(viewport(&list.visible)) {
-            return Drive::Stop("目标列表回到了相同内容，已停止重复滚动");
+            return Drive::Stop(TaskMessage::ListRepeated);
         }
         self.before.clone_from(&list.visible);
         self.range = range;

@@ -222,7 +222,9 @@ fn exact_goal_selects_clock_then_saves_once_and_requires_list_evidence() {
             assert_eq!(end.status, Status::End(Terminal::Succeeded));
             assert_eq!((phone.saves, phone.reads), (1, 3));
             assert_eq!(end.steps, if carry { 17 } else { 18 });
-            assert!(matches!(end.effect,Effect::Done {message,..} if message.contains("10:00")));
+            assert!(
+                matches!(end.effect,Effect::Done {message: aries_core::TaskMessage::AlarmVerified { time },..} if time == "10:00")
+            );
         }
     }
 }

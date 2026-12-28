@@ -1,6 +1,7 @@
 //! Smart mode evaluates the immediate effect of the proposed input. A
 //! shopping task can involve dozens of controls before any money moves.
-use super::{Action, Decision, Observation, confirmation, credentials};
+use super::{Action, Decision, Observation, action_prompt, credentials};
+use aries_core::TaskMessage;
 use aries_core::gesture::{Pixel, Swipe};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -16,17 +17,18 @@ pub enum Impact {
 
 impl Impact {
     pub fn decision(self, a: &Action, o: &Observation) -> Decision {
-        let effect = match self {
+        use aries_core::task::Warning;
+        let warning = match self {
             Self::Ordinary => return Decision::Allow,
             Self::Credential => {
-                return Decision::Manual("请在设备上自行输入密码或验证码，完成后继续");
+                return Decision::Manual(TaskMessage::CredentialManual);
             }
-            Self::Send => "此操作可能发送消息或向外发布内容",
-            Self::Pay => "此操作可能付款、转账或自动扣款",
-            Self::Grant => "此操作可能授予权限或更改安全设置",
-            Self::Destructive => "此操作可能删除数据或产生不可撤销的变更",
+            Self::Send => Warning::Send,
+            Self::Pay => Warning::Pay,
+            Self::Grant => Warning::Grant,
+            Self::Destructive => Warning::Destructive,
         };
-        Decision::Confirm(format!("{effect}。\n{}", confirmation(a, o)))
+        Decision::Confirm(action_prompt(a, o, Some(warning)))
     }
 }
 

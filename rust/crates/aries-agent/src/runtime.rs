@@ -1,6 +1,7 @@
 //! The portable task loop. Android implements one cancellable I/O operation per
 //! turn. No task state, continuations or JNI references live beyond run().
 use super::{Agent, Workflow, done, failed};
+use aries_core::TaskMessage;
 use aries_core::{Config, Dispatch, Effect, Event, Prompt, Terminal};
 use aries_model::route::{self, Route};
 use aries_model::{Receipt, Scope};
@@ -227,7 +228,7 @@ impl Session {
         if self.agent.config.reviewed_alarm.is_some()
             && self.route.as_ref().is_none_or(|r| r.background)
         {
-            return done(Terminal::Stop, "无法在其他屏幕继续系统闹钟请求");
+            return done(Terminal::Stop, TaskMessage::AlarmOtherDisplay);
         }
         let Some(route) = &self.route else {
             let mut messages = route::messages(&self.agent.config.goal, self.available);
@@ -242,7 +243,7 @@ impl Session {
             };
         };
         if route.background && !self.available {
-            return failed("后台执行需要已连接并授权的 Shizuku，未切换到主屏");
+            return failed(TaskMessage::BackgroundRequiresShizuku);
         }
         if let Phase::Resolve = self.phase
             && let Some(app) = &route.app
@@ -270,8 +271,8 @@ impl Session {
         let config = &self.agent.config;
         match event {
             Event::Blocked { cause } => super::blocked(cause),
-            Event::Cancel => done(Terminal::Cancelled, "用户已停止任务"),
-            Event::Timeout => done(Terminal::Timeout, "任务等待超时，已停止"),
+            Event::Cancel => done(Terminal::Cancelled, TaskMessage::Cancelled),
+            Event::Timeout => done(Terminal::Timeout, TaskMessage::IdleTimeout),
             Event::Pause => {
                 self.paused = true;
                 Effect::Paused
@@ -283,7 +284,7 @@ impl Session {
             _ if self.paused => Effect::Paused,
             Event::Start => {
                 if config.goal.trim().is_empty() || config.run_id.is_empty() {
-                    return failed("任务或任务标识为空");
+                    return failed(TaskMessage::InvalidTask);
                 }
                 if let Some(app) = &config.inspect_app
                     && (self.route.is_none()
@@ -292,7 +293,7 @@ impl Session {
                         || config.reviewed_alarm.is_some()
                         || config.verify_alarm_list)
                 {
-                    return failed("查看任务缺少明确的应用或屏幕，未启动应用");
+                    return failed(TaskMessage::MissingInspectionTarget);
                 }
                 self.startup(0)
             }
@@ -302,7 +303,7 @@ impl Session {
             } if matches!(self.phase, Phase::Select) => {
                 match self.agent.retry_delay(retryable, retry_after_ms) {
                     Some(delay) => self.startup(delay),
-                    None => failed("模型未能选择执行屏幕"),
+                    None => failed(TaskMessage::DisplayRequestFailed),
                 }
             }
             Event::Model { message } if matches!(self.phase, Phase::Select) => {
@@ -331,20 +332,20 @@ impl Session {
                         if p.invalid_turns <= self.agent.config.max_model_retries.clamp(1, 3) {
                             self.startup(0)
                         } else {
-                            failed(format!("重试后仍未能选择执行屏幕，未操作设备。{reason}"))
+                            failed(TaskMessage::DisplayInvalid)
                         }
                     }
                 }
             }
             Event::Prepared { ready } if matches!(self.phase, Phase::Prepare) => {
                 let Some(route) = &self.route else {
-                    return failed("未选择执行屏幕");
+                    return failed(TaskMessage::DisplayMissing);
                 };
                 if !ready {
                     return failed(if route.background {
-                        "后台虚拟屏不可用，未切换到主屏"
+                        TaskMessage::BackgroundUnavailable
                     } else {
-                        "无法连接主屏，请检查无障碍服务和设备权限"
+                        TaskMessage::ForegroundUnavailable
                     });
                 }
                 if route.app.is_some() {
@@ -360,12 +361,12 @@ impl Session {
                     .is_some_and(|app| aries_core::apps::LaunchTarget::from(app).accepts(&package))
                 {
                     if config.inspect_app.is_some() {
-                        return failed("无法核对指定应用，未读取其他页面");
+                        return failed(TaskMessage::InspectionUnverified);
                     }
                     // An absent app is recoverable. An unexpected non-empty reply
                     // violates the launch binding. Do not observe an unrelated app.
                     if !package.is_empty() {
-                        return done(Terminal::Stop, "返回的应用与目标不匹配，未启动应用");
+                        return done(Terminal::Stop, TaskMessage::AppMismatch);
                     }
                     self.agent.planner.record(Receipt::error(
                         "app_not_found",
@@ -374,7 +375,7 @@ impl Session {
                 }
                 self.activate(package)
             }
-            _ => failed("启动事件顺序不正确，已停止"),
+            _ => failed(TaskMessage::StartupOrder),
         }
     }
 }

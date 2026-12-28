@@ -4,9 +4,11 @@ pub mod apps;
 pub mod clock;
 pub mod gesture;
 pub mod list;
+pub mod task;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
+pub use task::TaskMessage;
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
@@ -237,7 +239,7 @@ pub enum Dispatch {
 
 /// Terminal refusals carry a fixed code only. Server bodies, package names,
 /// screen labels and exception messages must never become execution logs.
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum Blocker {
     ModelCredentials,
@@ -380,11 +382,11 @@ pub enum Effect {
     },
     Ask {
         kind: Prompt,
-        message: String,
+        message: TaskMessage,
     },
     Paused,
     Done {
         status: Terminal,
-        message: String,
+        message: TaskMessage,
     },
 }

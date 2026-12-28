@@ -1,5 +1,6 @@
 //! One approved SetTime drives bounded, one-notch accessibility actions.
 //! Re-plan from the selected values after every move (including clock carry).
+use aries_core::TaskMessage;
 use aries_core::clock::{Picker, Time, Wheel};
 use aries_core::{Action, Observation};
 
@@ -20,7 +21,7 @@ pub(super) enum Drive {
     Send(Action),
     Wait,
     Matched,
-    Stop(&'static str),
+    Stop(TaskMessage),
 }
 
 pub(super) struct Edit {
@@ -140,10 +141,10 @@ impl Edit {
                 && self.twelve == p.period.is_some()
                 && (!self.reviewed || (p.adding && p.can_save_once))
         }) else {
-            return Drive::Stop("闹钟编辑页或滚轮已经变化，未继续操作");
+            return Drive::Stop(TaskMessage::PickerChanged);
         };
         let Some(now) = picker.selected() else {
-            return Drive::Stop("无法确定滚轮选中的时间，未继续操作");
+            return Drive::Stop(TaskMessage::PickerUnknown);
         };
         if let Some(sent) = &self.last_move {
             if now == sent.previous {
@@ -151,11 +152,11 @@ impl Edit {
                 return if self.reads <= 4 {
                     Drive::Wait
                 } else {
-                    Drive::Stop("滚轮选中值没有变化，已停止，未重复滑动或保存")
+                    Drive::Stop(TaskMessage::PickerUnmoved)
                 };
             }
             if !sent.matches(now, self.twelve) {
-                return Drive::Stop("滚轮变化与预期不符，未继续调整或保存");
+                return Drive::Stop(TaskMessage::PickerUnexpected);
             }
             self.last_move = None;
             self.reads = 0;
@@ -164,7 +165,7 @@ impl Edit {
             return if now == self.target {
                 Drive::Matched
             } else {
-                Drive::Stop("复核时闹钟时间已变化，未保存")
+                Drive::Stop(TaskMessage::PickerTimeChanged)
             };
         }
         if now == self.target {
@@ -172,7 +173,7 @@ impl Edit {
             return Drive::Wait;
         }
         if self.moves >= 90 {
-            return Drive::Stop("已达到滚轮调整上限，未保存");
+            return Drive::Stop(TaskMessage::PickerLimit);
         }
         // Some Android pickers change the hour on minute carry and period at noon.
         let step = if now.minute != self.target.minute {
@@ -199,7 +200,7 @@ impl Edit {
             )
         };
         let Some(step) = step else {
-            return Drive::Stop("当前滚轮不支持所需方向，未向其他区域发送手势");
+            return Drive::Stop(TaskMessage::PickerDirection);
         };
         let mut action = Action::new("adjust_time");
         action.fields.insert("part".into(), step.part.into());

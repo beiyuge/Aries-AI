@@ -4,6 +4,7 @@ use super::{
     Action, Decision, Impact, Level, Observation, confirmation, credentials,
     smart::{compact, control_impact},
 };
+use aries_core::TaskMessage;
 
 fn has(s: &str, markers: &[&str]) -> bool {
     markers.iter().any(|m| s.contains(m))
@@ -336,7 +337,7 @@ fn changes_default(o: &Observation, label: &str) -> bool {
 
 pub(crate) fn action(a: &Action, o: &Observation, level: Level) -> Decision {
     if !handoff_target(o, a) {
-        return Decision::Manual("系统跳转只能点击当前窗口内已核对的按钮");
+        return Decision::Manual(TaskMessage::HandoffManual);
     }
     let label = compact(o.action_label(a.field("id")).unwrap_or_default());
     if level == Level::Full || level == Level::Smart && !changes_default(o, &label) {

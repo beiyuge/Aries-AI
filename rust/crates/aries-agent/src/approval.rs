@@ -6,6 +6,7 @@ use super::{
     Agent, Effect, Pending, Prompt, alarm, failed,
     guard::{Confirmation, Operation},
 };
+use aries_core::TaskMessage;
 use aries_core::{Action, Level, Message, Observation, Review, clock::Time};
 use aries_model::Call;
 use serde::Deserialize;
@@ -294,7 +295,7 @@ impl Agent {
             .any(|s| compact.contains(s))
     }
 
-    pub(super) fn confirm_device(&mut self, action: Action, question: String) -> Effect {
+    pub(super) fn confirm_device(&mut self, action: Action, question: TaskMessage) -> Effect {
         // Only an exact, locally parsed one-off alarm needs the separate
         // reviewer here. Ordinary inputs dispatch locally. A critical input
         // always goes to the user, never to a second model for an override.
@@ -328,7 +329,7 @@ impl Agent {
 
     pub(super) fn reviewed(&mut self, id: &str, message: Option<&Value>) -> Effect {
         let Some((operation, question)) = self.access.review.take() else {
-            return failed("审批已过期，未执行操作");
+            return failed(TaskMessage::ApprovalExpired);
         };
         match message.and_then(|m| verdict(id, m)) {
             Some(Verdict::Approve) => {

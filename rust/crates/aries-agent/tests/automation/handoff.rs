@@ -254,7 +254,7 @@ fn no_disclosure_or_input_on_unknown_system_windows_or_permission_prompts() {
             });
             reobserve(a.advance(Event::Start));
             let msg = prompt(a.advance(observed(o)), Prompt::TakeOver);
-            assert!(!msg.contains("阅读器"));
+            assert_eq!(msg, TaskMessage::SystemManual);
             assert_eq!(a.steps, 0);
         }
     }

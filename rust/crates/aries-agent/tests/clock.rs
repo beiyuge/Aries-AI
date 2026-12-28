@@ -148,7 +148,9 @@ fn model_asks_for_complete_24h_time_once_with_one_confirmation_and_no_implicit_s
     else {
         panic!()
     };
-    assert!(message.contains("19:50"));
+    assert!(
+        matches!(message, aries_core::TaskMessage::ConfirmTime { time, .. } if time == "19:50")
+    );
     assert_eq!(
         a.advance(Event::Answer {
             accepted: true,
@@ -319,7 +321,9 @@ fn explicit_screen_alarm_uses_the_instruction_before_planning_without_approving_
     else {
         panic!()
     };
-    assert!(message.contains("19:50"));
+    assert!(
+        matches!(message, aries_core::TaskMessage::ConfirmTime { time, .. } if time == "19:50")
+    );
     assert_eq!(
         a.advance(Event::Answer {
             accepted: true,
@@ -337,7 +341,9 @@ fn explicit_screen_alarm_uses_the_instruction_before_planning_without_approving_
     else {
         panic!()
     };
-    assert!(message.contains("保存 19:50"));
+    assert!(
+        matches!(message, aries_core::TaskMessage::ConfirmSave { time, .. } if time == "19:50")
+    );
     a.advance(Event::Answer {
         accepted: true,
         text: String::new(),

@@ -4,14 +4,15 @@ mod smart;
 pub use handoff::{Handoff, handoff, handoff_target};
 pub use smart::{Impact, credential_request, impact};
 
+use aries_core::TaskMessage;
 use aries_core::{Action, Level, Observation};
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Decision {
     Allow,
-    Confirm(String),
-    Manual(&'static str),
-    Deny(&'static str),
+    Confirm(TaskMessage),
+    Manual(TaskMessage),
+    Deny(TaskMessage),
 }
 
 const PRIVATE_PACKAGES: &[&str] = &[
@@ -419,7 +420,7 @@ pub fn read(obs: &Observation, level: Level, cloud: bool, consented: bool) -> De
         return if handoff(obs).is_some() {
             Decision::Allow
         } else {
-            Decision::Manual("当前系统窗口不是可操作的应用跳转，请手动处理后继续")
+            Decision::Manual(TaskMessage::SystemManual)
         };
     }
     // Navigation labels such as “Passwords & accounts” on the settings index are not
@@ -454,7 +455,7 @@ pub fn read(obs: &Observation, level: Level, cloud: bool, consented: bool) -> De
         .iter()
         .any(|p| content.contains(p))
     {
-        return Decision::Manual("受保护或包含私密内容的页面，请手动处理后继续");
+        return Decision::Manual(TaskMessage::ProtectedManual);
     }
     // Full is selected explicitly by the user, never by model output or the countdown.
     // Protected surfaces and secrets remain outside the normal device action interface.
@@ -466,15 +467,10 @@ pub fn read(obs: &Observation, level: Level, cloud: bool, consented: bool) -> De
             || (level == Level::Cautious
                 && (private_package(&obs.package) || obs.package == "com.android.settings")))
     {
-        let purpose = if cloud {
-            "并将此应用的界面内容交给云端模型"
-        } else {
-            "供本地模型使用"
-        };
-        return Decision::Confirm(format!(
-            "允许本次任务读取 {} 的界面{purpose}？",
-            obs.package
-        ));
+        return Decision::Confirm(TaskMessage::ConfirmRead {
+            package: obs.package.clone(),
+            cloud,
+        });
     }
     Decision::Allow
 }
@@ -555,19 +551,21 @@ pub fn action(a: &Action, obs: &Observation, level: Level, visited: bool) -> Dec
         return handoff::action(a, obs, level);
     }
     if protected_package(pkg) {
-        return Decision::Deny("禁止自动操作受保护的系统界面");
+        return Decision::Deny(TaskMessage::SystemDenied);
     }
     if a.name == "launch" {
         if level == Level::Cautious
             && !visited
             && (pkg == "com.android.settings" || private_package(pkg))
         {
-            return Decision::Confirm(format!("允许本次任务进入 {pkg}？"));
+            return Decision::Confirm(TaskMessage::ConfirmLaunch {
+                package: pkg.to_owned(),
+            });
         }
         return Decision::Allow;
     }
     if obs.protected {
-        return Decision::Manual("请在设备上手动处理敏感页面");
+        return Decision::Manual(TaskMessage::SensitiveManual);
     }
     // Validation, target binding and replay prevention are independent of the approval preference.
     if level == Level::Full {
@@ -606,7 +604,7 @@ pub fn action(a: &Action, obs: &Observation, level: Level, visited: bool) -> Dec
         .iter()
         .any(|s| details.contains(s))
     {
-        return Decision::Manual("此操作涉及敏感信息或授权，请手动完成");
+        return Decision::Manual(TaskMessage::SensitiveAction);
     }
     // A coordinate or an icon alone does not prove a button's effect. Never
     // classify it as navigation merely because a model calls it 'view'.
@@ -657,48 +655,62 @@ pub fn action(a: &Action, obs: &Observation, level: Level, visited: bool) -> Dec
             .filter(|p| p.adding && p.can_save_once && p.key == a.field("key"))
             .and_then(|p| p.selected())
         else {
-            return Decision::Deny("无法核对闹钟保存目标");
+            return Decision::Deny(TaskMessage::AlarmSaveUnverified);
         };
-        return Decision::Confirm(format!("允许在 {pkg} 保存 {time} 的单次闹钟？"));
+        return Decision::Confirm(TaskMessage::ConfirmSave {
+            package: pkg.to_owned(),
+            time: time.to_string(),
+        });
     }
     if a.name == "set_time" {
         let Some(time) = aries_core::clock::Time::parse(a) else {
-            return Decision::Deny("闹钟时间无效");
+            return Decision::Deny(TaskMessage::AlarmInvalidTime);
         };
-        return Decision::Confirm(format!(
-            "允许在 {pkg} 中把闹钟滚轮调到 {time}？本次仅调整时间，保存需另行确认。"
-        ));
+        return Decision::Confirm(TaskMessage::ConfirmTime {
+            package: pkg.to_owned(),
+            time: time.to_string(),
+        });
     }
     Decision::Confirm(confirmation(a, obs))
 }
 
 /// Only device facts appear in a prompt. A model-declared final action
 /// needs confirmation even when its label resembles a navigation button.
-pub fn confirmation(a: &Action, obs: &Observation) -> String {
-    let pkg = &obs.package;
-    let target = obs.action_label(a.field("id")).unwrap_or("");
-    let operation = match a.name.as_str() {
-        "type" => "输入文字",
-        "longpress" => "长按",
-        "doubletap" => "双击",
-        "tap" => "点击",
-        "swipe" => "滑动",
-        _ => "执行操作",
+pub fn confirmation(a: &Action, obs: &Observation) -> TaskMessage {
+    action_prompt(a, obs, None)
+}
+
+fn action_prompt(
+    a: &Action,
+    obs: &Observation,
+    warning: Option<aries_core::task::Warning>,
+) -> TaskMessage {
+    use aries_core::task::{Input, Target};
+    let input = match a.name.as_str() {
+        "type" => Input::Type {
+            text: excerpt(a.field("text"), 80),
+        },
+        "longpress" => Input::LongPress,
+        "doubletap" => Input::DoubleTap,
+        "tap" => Input::Tap,
+        "swipe" => Input::Swipe {
+            start: a.field("start").to_owned(),
+            end: a.field("end").to_owned(),
+        },
+        _ => Input::Other,
     };
-    let label = excerpt(target, 40);
-    let hint = if !label.is_empty() {
-        format!("「{label}」")
+    let label = excerpt(obs.action_label(a.field("id")).unwrap_or(""), 40);
+    let target = if !label.is_empty() {
+        Target::Label(label)
     } else if !a.field("element").is_empty() {
-        format!("位置 [{}]", a.field("element"))
+        Target::Position(a.field("element").to_owned())
     } else {
-        String::new()
+        Target::None
     };
-    let detail = if a.name == "type" {
-        format!("\n输入内容「{}」", excerpt(a.field("text"), 80))
-    } else if a.name == "swipe" {
-        format!("\n从 [{}] 滑到 [{}]", a.field("start"), a.field("end"))
-    } else {
-        String::new()
-    };
-    format!("允许在 {pkg} 中{operation}{hint}？仅本次有效。{detail}")
+    TaskMessage::ConfirmAction {
+        package: obs.package.clone(),
+        input,
+        target,
+        warning,
+    }
 }

@@ -1,7 +1,10 @@
 //! Behavioral regressions for the shared engine on foreground and isolated surfaces.
 //! Exercise native tool calls and their actual receipts. No phone or network required.
 use aries_agent::Agent;
-use aries_core::{Config, Dispatch, Effect, Event, Level, Message, Observation, Prompt, Terminal};
+use aries_core::task::{Input, Target, Warning};
+use aries_core::{
+    Config, Dispatch, Effect, Event, Level, Message, Observation, Prompt, TaskMessage, Terminal,
+};
 use serde_json::{Value, json};
 
 mod common;
@@ -178,12 +181,12 @@ fn terminal(e: Effect, s: Terminal) {
 }
 
 #[track_caller]
-fn prompt(e: Effect, p: Prompt) -> String {
+fn prompt(e: Effect, p: Prompt) -> TaskMessage {
     let Effect::Ask { kind, message } = e else {
         panic!("expected {p:?}, got {e:?}")
     };
     assert_eq!(p, kind);
-    assert!(!message.is_empty());
+    assert!(!matches!(&message, TaskMessage::Model { text } if text.is_empty()));
     message
 }
 
@@ -729,7 +732,9 @@ fn interaction_can_be_answered_in_the_same_virtual_session() {
             a.advance(call("interact", json!({"message":"时间"}))),
             Prompt::Input
         ),
-        "时间"
+        TaskMessage::Model {
+            text: "时间".into()
+        }
     );
     prompt(a.advance(answer(" ")), Prompt::Input);
     reobserve(a.advance(answer("明早")));
@@ -793,7 +798,7 @@ fn approved_queries_are_bound_to_one_frame_and_do_not_dispatch_inputs() {
         for level in [Level::Cautious, Level::Balanced, Level::Convenient] {
             let mut a = requested(Config { level, ..config() }, screen("A"));
             assert!(
-                prompt(a.advance(call(name, json!({}))), Prompt::Confirm).contains("sample.reader")
+                matches!(prompt(a.advance(call(name, json!({}))), Prompt::Confirm), TaskMessage::ConfirmQuery { package, count: 1, page } if package == "sample.reader" && page == (name == "get_page_info"))
             );
             reobserve(a.advance(answer("")));
             let response = result(a.advance(observed(screen("A"))), true, "metadata");
@@ -873,7 +878,12 @@ fn manual_hand_off_can_resume_or_cancel() {
     for accepted in [true, false] {
         let mut a = ready();
         let ask = a.advance(call("take_over", json!({"message":"手动完成"})));
-        assert_eq!(prompt(ask, Prompt::TakeOver), "手动完成");
+        assert_eq!(
+            prompt(ask, Prompt::TakeOver),
+            TaskMessage::Model {
+                text: "手动完成".into()
+            }
+        );
         let response = a.advance(Event::Answer {
             accepted,
             text: String::new(),
@@ -892,7 +902,9 @@ fn manual_hand_off_can_resume_or_cancel() {
 fn changes_need_explicit_consent_even_in_convenient_mode() {
     for level in [Level::Cautious, Level::Balanced, Level::Convenient] {
         let mut a = bound(Config { level, ..config() }, screen("A"));
-        assert!(prompt(a.advance(tap(2)), Prompt::Confirm).contains("提交"));
+        assert!(
+            matches!(prompt(a.advance(tap(2)), Prompt::Confirm), TaskMessage::ConfirmAction { target: Target::Label(label), .. } if label.contains("提交"))
+        );
         reobserve(a.advance(answer("")));
         dispatched(a.advance(observed(screen("A"))), "tap");
         reobserve(a.advance(executed(Dispatch::Dispatched)));
@@ -1018,7 +1030,9 @@ fn horizontal_swipes_keep_their_approval_policy() {
             capture(&mut a, screen("A"));
         }
         let text = prompt(a.advance(call("swipe", args)), Prompt::Confirm);
-        assert!(text.contains("滑到"));
+        assert!(
+            matches!(text, TaskMessage::ConfirmAction { input: Input::Swipe { start, end }, .. } if !start.is_empty() && !end.is_empty() && start!=end)
+        );
         assert_eq!(a.steps, 0);
         assert_eq!(a.advance(answer("")), Effect::Observe { image: explicit });
         let effect = a.advance(observed(Observation {
@@ -1150,7 +1164,10 @@ fn cloud_read_consent_precedes_screenshot_for_private_packages() {
         poor_tree: true,
         ..screen("A")
     };
-    assert!(prompt(a.advance(observed(o.clone())), Prompt::Confirm).contains("云端"));
+    assert!(matches!(
+        prompt(a.advance(observed(o.clone())), Prompt::Confirm),
+        TaskMessage::ConfirmRead { cloud: true, .. }
+    ));
     reobserve(a.advance(answer("")));
     request(a.advance(observed(o.clone())), false);
     capture(&mut a, o);
@@ -1602,7 +1619,14 @@ fn metadata_gets_one_approval_and_cannot_escape_its_frame_in_batches() {
         call("get_page_info", json!({})),
     ]);
     let question = prompt(a.advance(batch.clone()), Prompt::Confirm);
-    assert!(question.contains('3') && question.contains("尺寸"));
+    assert!(matches!(
+        question,
+        TaskMessage::ConfirmQuery {
+            count: 3,
+            page: true,
+            ..
+        }
+    ));
     reobserve(a.advance(answer("")));
     reobserve(a.advance(observed(screen("B"))));
     let feedback = request(a.advance(observed(screen("B"))), false);

@@ -4,6 +4,7 @@ use super::guard::{Confirmation, Operation, validate};
 use super::reading::Reading;
 use super::tools::Read;
 use super::{Agent, Effect, Intent, Pending, Prompt, Terminal, Workflow, clock, done, failed};
+use aries_core::TaskMessage;
 use aries_core::gesture::{Scroll, Swipe};
 use aries_core::{Action, Level};
 use aries_model::{Conversation, Receipt, Scope};
@@ -31,29 +32,43 @@ impl Planner {
         if self.read.report.is_some() && self.last_error.is_none() {
             return Some("report");
         }
-        Some(match self.last_error? {
-            "unknown_tool" => "tool_unknown",
-            "display_locked" => "tool_display_locked",
-            "no_surface" => "tool_no_surface",
-            "read_required" | "not_found" => "tool_read_required",
-            "image_required" => "tool_image_required",
-            "image_unavailable" => "tool_no_image",
-            "focus_required" => "tool_focus",
-            "app_not_found" => "tool_no_app",
-            "picker_scope" | "clock_unavailable" | "already_set" => "tool_clock",
-            "list_blocked" | "list_not_found" | "already_visible" => "tool_list",
-            "not_saved" | "not_verified" => "tool_verify",
-            "unchanged" | "replay_blocked" => "tool_no_repeat",
-            "stale" => "stale",
-            "unsupported" => "tool_unsupported",
-            "retry_tools" => "retry_tools",
-            "approval_by_tool" => "smart_need_tool",
-            "invalid_arguments" | "invalid_swipe" | "invalid_point" | "invalid_list_target" => {
-                "tool_error"
-            }
-            _ => "tool_precondition",
-        })
+        self.last_error.map(tool_notice)
     }
+}
+
+pub(super) fn tool_failure(code: &str, repeated: bool) -> TaskMessage {
+    TaskMessage::ToolFailure {
+        notice: tool_notice(code),
+        repeated,
+    }
+}
+
+fn tool_notice(code: &str) -> &'static str {
+    match code {
+        "unknown_tool" => "tool_unknown",
+        "display_locked" => "tool_display_locked",
+        "no_surface" => "tool_no_surface",
+        "read_required" | "not_found" => "tool_read_required",
+        "image_required" => "tool_image_required",
+        "image_unavailable" => "tool_no_image",
+        "focus_required" => "tool_focus",
+        "app_not_found" => "tool_no_app",
+        "picker_scope" | "clock_unavailable" | "already_set" => "tool_clock",
+        "list_blocked" | "list_not_found" | "already_visible" => "tool_list",
+        "not_saved" | "not_verified" => "tool_verify",
+        "unchanged" | "replay_blocked" => "tool_no_repeat",
+        "stale" => "stale",
+        "unsupported" => "tool_unsupported",
+        "retry_tools" => "retry_tools",
+        "approval_by_tool" => "smart_need_tool",
+        "invalid_arguments" | "invalid_swipe" | "invalid_point" | "invalid_list_target" => {
+            "tool_error"
+        }
+        _ => "tool_precondition",
+    }
+}
+
+impl Planner {
     pub fn record(&mut self, result: Receipt) {
         self.record_turn(vec![result]);
     }
@@ -97,7 +112,7 @@ impl Agent {
         let p = &mut self.planner;
         let c = &self.config;
         if p.requests >= c.max_steps.saturating_mul(6).saturating_add(12) {
-            return failed("已达到本次任务的模型调用上限");
+            return failed(TaskMessage::ModelLimit);
         }
         p.requests += 1;
         if !p.results.is_empty() {
@@ -114,14 +129,14 @@ impl Agent {
             if p.failures >= 4 {
                 return done(
                     Terminal::Stop,
-                    format!("{}。连续多次未能完成请求，已停止", p.status),
+                    tool_failure(p.last_error.unwrap_or_default(), true),
                 );
             }
             if p.calls_without_progress >= 16 && p.read.report.is_none() {
                 let message = if c.inspect_app.is_some() && !p.read.content {
-                    "没有读到可用于回答的页面内容，已停止重复读取"
+                    TaskMessage::EmptyRead
                 } else {
-                    "多次尝试仍未取得新的有效结果，未确认任务完成"
+                    TaskMessage::NoProgress
                 };
                 return done(Terminal::Stop, message);
             }
@@ -152,7 +167,7 @@ impl Agent {
             || self.config.verify_alarm_list
             || !matches!(self.intent, Intent::General)
         {
-            return done(Terminal::Stop, reason);
+            return done(Terminal::Stop, tool_failure(code, false));
         }
         self.flow = Workflow::Idle;
         self.respond(Receipt::error(code, reason))
@@ -177,14 +192,10 @@ impl Agent {
         p.status = format!("{reason}。本轮未执行任何工具。{guide}。");
         p.conversation.retry_with(code, &p.status);
         if p.read.report.is_some() && p.invalid_turns > 1 {
-            return done(
-                Terminal::Stop,
-                "已读取可见内容，但模型没有提供有效的汇报，未继续操作",
-            );
+            return done(Terminal::Stop, TaskMessage::NoReport);
         }
         if p.invalid_turns > self.config.max_model_retries.clamp(1, 3) {
-            return self
-                .manual("模型多次未选出有效工具，未执行本轮请求。请检查当前页面，接管后可继续。");
+            return self.manual(TaskMessage::InvalidTools);
         }
         self.request(0)
     }
@@ -245,7 +256,7 @@ impl Agent {
             && matches!(a.name.as_str(), "interact" | "take_over")
             && aries_policy::credential_request(a.message())
         {
-            return self.manual("请直接在目标应用输入密码或验证码，完成后继续。不要将凭据发给助手");
+            return self.manual(TaskMessage::EnterSecret);
         }
         // Asking permission in prose is not a tool proposal. Do not expose
         // repeated variants as user prompts or erase the last real read. A
@@ -301,14 +312,26 @@ impl Agent {
                 self.planner.conversation.note(a.message());
                 return self.respond(Receipt::ok("noted", "已保存到本次任务笔记"));
             }
-            "interact" => return self.ask(Pending::Input, Prompt::Input, a.message()),
-            "take_over" => return self.manual(a.message()),
+            "interact" => {
+                return self.ask(
+                    Pending::Input,
+                    Prompt::Input,
+                    TaskMessage::Model {
+                        text: a.message().to_owned(),
+                    },
+                );
+            }
+            "take_over" => {
+                return self.manual(TaskMessage::Model {
+                    text: a.message().to_owned(),
+                });
+            }
             "wait" => {
                 let Ok(millis) = a.field("duration").parse() else {
-                    return failed("等待时间无效");
+                    return failed(TaskMessage::InvalidWait);
                 };
                 if self.steps >= self.config.max_steps {
-                    return failed("达到最大步数限制");
+                    return failed(TaskMessage::StepLimit);
                 }
                 self.steps += 1;
                 self.planner
@@ -351,7 +374,7 @@ impl Agent {
                     Scroll::Down => "down",
                 };
                 if a.field("direction") != expected || a.name != "scroll" {
-                    return done(Terminal::Stop, "滚动方向或目标与单次滑动指令不符，未操作");
+                    return done(Terminal::Stop, TaskMessage::ScrollMismatch);
                 }
             }
             if !o.lists.is_empty() || a.name == "scroll_to" || a.fields.contains_key("list") {
@@ -373,7 +396,7 @@ impl Agent {
                     .and_then(|p| p.scroll)
                     != Some(direction))
         {
-            return done(Terminal::Stop, "手势与单次滑动指令不符，未操作");
+            return done(Terminal::Stop, TaskMessage::SwipeMismatch);
         }
         if let Err((code, reason)) = validate(&a, o) {
             return self.reject(code, reason);
@@ -469,7 +492,12 @@ impl Agent {
                 ),
             };
         }
-        done(Terminal::ModelReportedComplete, a.message())
+        done(
+            Terminal::ModelReportedComplete,
+            TaskMessage::Model {
+                text: a.message().to_owned(),
+            },
+        )
     }
 }
 

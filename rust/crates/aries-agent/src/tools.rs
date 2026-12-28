@@ -1,6 +1,7 @@
 //! Read capabilities use only the currently bound, policy-approved frame.
 //! They cannot address another display, hit the network or invoke Android's
 //! general tool registry. Opaque window keys are never included in a result.
+use aries_core::TaskMessage;
 use aries_core::{Action, Observation};
 use aries_model::Receipt;
 use serde_json::{Value, json};
@@ -219,15 +220,11 @@ pub(super) enum Query {
 }
 
 impl Query {
-    pub fn confirmation(self, package: &str, count: usize) -> String {
-        let scope = match self {
-            Self::CurrentPackage => "当前应用的包名",
-            Self::PageInfo => "当前页面的包名、尺寸和可见元素数量",
-        };
-        if count > 1 {
-            format!("允许本次对 {package} 的 {count} 项读取，包括{scope}，并将结果返回给模型？")
-        } else {
-            format!("允许本次工具查询 {package} 的{scope}并返回给模型？")
+    pub fn confirmation(self, package: &str, count: usize) -> TaskMessage {
+        TaskMessage::ConfirmQuery {
+            package: package.to_owned(),
+            count,
+            page: matches!(self, Self::PageInfo),
         }
     }
 

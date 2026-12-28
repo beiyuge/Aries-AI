@@ -96,9 +96,18 @@ fn confirmation_explains_the_edit_without_rendering_untrusted_lines_or_bidi_over
     let Decision::Confirm(prompt) = action(&edit, &obs, Level::Balanced, false) else {
         panic!("must ask before writing")
     };
-    assert!(prompt.contains("备注") && prompt.contains("杭州 上海"));
-    assert!(!prompt.contains('\u{202e}'));
-    assert_eq!(prompt.lines().count(), 2);
+    use aries_core::task::{Input, Target, TaskMessage};
+    let TaskMessage::ConfirmAction {
+        target: Target::Label(label),
+        input: Input::Type { text },
+        ..
+    } = prompt
+    else {
+        panic!("expected a labeled edit")
+    };
+    assert_eq!(label.trim(), "备注");
+    assert!(!label.contains(['\n', '\u{202e}']));
+    assert_eq!(text, "杭州 上海");
     edit.fields.insert("text".into(), "输入验证码".into());
     assert!(matches!(
         action(&edit, &obs, Level::Convenient, false),

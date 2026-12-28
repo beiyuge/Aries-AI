@@ -2,6 +2,7 @@
 //! coverage separate from the frame-bound IDs used for input. A moving banner
 //! must neither grant permission nor buy an unlimited number of model turns.
 use aries_core::Observation;
+use aries_core::TaskMessage;
 use aries_model::{Receipt, Report};
 use serde_json::{Value, json};
 use std::collections::HashSet;
@@ -190,7 +191,7 @@ impl Reading {
         excerpt(o.action_label(&key)?)
     }
 
-    pub fn quote(&self, o: &Observation, ids: &str) -> Option<String> {
+    pub fn quote(&self, o: &Observation, ids: &str) -> Option<TaskMessage> {
         if !self.content
             || o.host
             || o.protected
@@ -207,11 +208,10 @@ impl Reading {
         if !(1..=10).contains(&labels.len()) {
             return None;
         }
-        Some(format!(
-            "{} 的本次画面可见\n· {}",
-            o.package,
-            labels.join("\n· ")
-        ))
+        Some(TaskMessage::Observed {
+            package: o.package.clone(),
+            labels,
+        })
     }
 }
 

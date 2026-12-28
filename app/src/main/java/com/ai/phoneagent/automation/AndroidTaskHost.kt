@@ -102,10 +102,15 @@ internal class AndroidTaskHost(
         val sequence = turn.getValue("sequence").jsonPrimitive.long + offset
         check(turn.string("runId") == task.runId && sequence == task.sequence + 1)
         val effect = turn.getValue("effect").jsonObject
-        // Only these terminal messages originate entirely from a closed Rust enum.
-        // Never copy a model's finish message, an exception or screen text into the log.
+        val payload = effect["message"]?.jsonObject
+        val detail = payload?.let { displayText(strings.taskMessage(it)) }
         val progress = turn.string("progress")
-        val label = if (progress == "blocked") displayText(effect.string("message")) else progressLabel(progress)
+        // Only a closed blocker code may supply log text. Never log a formatted
+        // confirmation, model completion, screen excerpt or other dynamic argument.
+        val label = if (progress == "blocked") {
+            check(payload?.string("code") == "blocked")
+            checkNotNull(detail)
+        } else progressLabel(progress)
         val steps = turn.getValue("steps").jsonPrimitive.int
         val line = if (steps == 0) label else strings.getString(R.string.automation_engine_log_line, steps, label)
         val log = buildString {
@@ -115,7 +120,6 @@ internal class AndroidTaskHost(
             }
             if (task.log.substringAfterLast('\n') != line || length != task.log.length) append('\n').append(line)
         }.trimStart().takeLast(8192)
-        val detail = effect["message"]?.jsonPrimitive?.content?.let(::displayText)
         // Explain a fallback on the very surface where the user must act.
         // The log still contains only the short resource label, never a target.
         val message = when {
