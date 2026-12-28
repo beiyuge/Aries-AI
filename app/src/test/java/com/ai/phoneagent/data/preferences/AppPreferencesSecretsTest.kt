@@ -238,9 +238,13 @@ class AppPreferencesSecretsTest {
             assertFalse(data.data.first().asMap().values.any { it.toString().contains("sample-") })
         }
         assertEquals("https://aiping.cn/api/v1/", state.chat.endpoint)
+        assertEquals("AI Ping", state.book.service?.name)
+        assertEquals("原有密钥", state.book.service?.keys?.single()?.name)
+        assertEquals("自定义 API", state.book.services.single { it.id == "legacy-custom" }.name)
         assertEquals(listOf("chat-model", "vision-model"), state.book.service?.enabledModels)
         assertEquals("sample-ping", upgraded.providers.credential(state.chat))
         val official = upgraded.providers.change(state.book, "select") { put("id", "official") }
+        assertEquals("智谱官方", official.book.service?.name)
         assertEquals("sample-main", upgraded.providers.credential(official.chat))
         val restored = newRepo(secretStore, upgrade = true).providers
         assertEquals(official, restored.snapshots.first())

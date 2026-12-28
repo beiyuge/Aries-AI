@@ -64,7 +64,9 @@ class AppPreferencesRepository(
         emitAll(secretsStore.data)
     }
 
-    internal val providers = ProviderVault(readyPrefsFlow, readySecretsFlow, secretStore, ::editSecrets)
+    internal val providers = ProviderVault(
+        readyPrefsFlow, readySecretsFlow, secretStore, context::getString, ::editSecrets,
+    )
 
     init {
         // 顺序：先把旧混合 app_prefs 拆到新的非敏感/敏感 DataStore，再加密 legacy secrets。

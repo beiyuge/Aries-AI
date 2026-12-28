@@ -7,6 +7,11 @@
     <string name="settings_vault_locked">暂时无法访问加密密钥，原有配置已保留</string>
     <string name="settings_model_not_selected">未选择模型</string>
     <string name="settings_invalid_provider">无法保存。请检查名称是否重复、密钥格式和服务地址。</string>
+    <string name="provider_legacy_main_key">原有密钥</string>
+    <string name="provider_legacy_task_key">原自动化密钥</string>
+    <string name="provider_legacy_custom">自定义 API</string>
+    <string name="provider_official">智谱官方</string>
+    <string name="provider_aiping" translatable="false">AI Ping</string>
     <string name="provider_listing_auth">当前密钥没有模型目录的访问权限，可检查密钥或手动填写。</string>
     <string name="provider_listing_unsupported">服务未提供模型目录，请手动填写模型 ID。</string>
     <string name="provider_listing_limited">请求过于频繁，请稍后刷新。</string>

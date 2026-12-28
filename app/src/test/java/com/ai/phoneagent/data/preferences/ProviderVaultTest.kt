@@ -18,7 +18,9 @@ class ProviderVaultTest {
     private val crypto = TestSecretStore()
     private val prefs = MutableStateFlow(emptyPreferences())
     private val secrets = MutableStateFlow(emptyPreferences())
-    private fun vault(store: TestSecretStore = crypto) = ProviderVault(prefs, secrets, store) { transaction ->
+    private fun vault(store: TestSecretStore = crypto) = ProviderVault(
+        prefs, secrets, store, getString = { "fixture-$it" },
+    ) { transaction ->
         val updated = secrets.value.toMutablePreferences()
         transaction(updated)
         secrets.value = updated.toPreferences()

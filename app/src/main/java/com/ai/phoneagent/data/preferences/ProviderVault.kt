@@ -3,6 +3,7 @@ package com.ai.phoneagent.data.preferences
 import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.stringPreferencesKey
+import com.ai.phoneagent.R
 import com.ai.phoneagent.automation.NativeAgent
 import com.ai.phoneagent.data.preferences.AppPreferencesRepository.Keys
 import com.ai.phoneagent.data.security.SecretStore
@@ -58,6 +59,7 @@ internal class ProviderVault(
     private val preferences: Flow<Preferences>,
     private val secrets: Flow<Preferences>,
     private val crypto: SecretStore,
+    private val getString: (Int) -> String,
     private val store: suspend (suspend (MutablePreferences) -> Unit) -> Unit,
 ) {
     private val registry = stringPreferencesKey("provider_registry_v1")
@@ -137,10 +139,11 @@ internal class ProviderVault(
             p[Keys.aipingChatModel]?.trim()?.takeIf(::validModel) ?: "Kimi-K2.6",
             p[Keys.aipingAutomationModel]?.trim()?.takeIf(::validModel),
         ).distinct()
+        val base = getString(R.string.provider_aiping)
         val name = generateSequence(1) { it + 1 }
-            .map { if (it == 1) "AI Ping" else "AI Ping ($it)" }
+            .map { if (it == 1) base else "$base ($it)" }
             .first { candidate -> services.none { it.name.equals(candidate, ignoreCase = true) } }
-        val key = KeyHandle("legacy-aiping-key", "原有密钥")
+        val key = KeyHandle("legacy-aiping-key", getString(R.string.provider_legacy_main_key))
         val service = RemoteService(
             "legacy-aiping", name, "https://aiping.cn/api/v1/", models.first(), key.id, listOf(key), models,
         )
@@ -150,8 +153,12 @@ internal class ProviderVault(
     private fun legacy(p: Preferences, s: Preferences): ProviderBook {
         val custom = p[Keys.apiUseThirdParty] == true
         val keys = buildList {
-            if (!s[Keys.apiKey].isNullOrBlank()) add(KeyHandle("legacy-main", "原有密钥"))
-            if (!s[Keys.autoglmApiKey].isNullOrBlank()) add(KeyHandle("legacy-task", "原自动化密钥"))
+            if (!s[Keys.apiKey].isNullOrBlank()) {
+                add(KeyHandle("legacy-main", getString(R.string.provider_legacy_main_key)))
+            }
+            if (!s[Keys.autoglmApiKey].isNullOrBlank()) {
+                add(KeyHandle("legacy-task", getString(R.string.provider_legacy_task_key)))
+            }
         }
         val raw = p[Keys.apiThirdPartyBaseUrl].orEmpty().trim()
         val model = p[Keys.apiThirdPartyModel].orEmpty().trim()
@@ -163,7 +170,7 @@ internal class ProviderVault(
         }
         val services = buildList {
             val officialKeys = if (custom) emptyList() else keys
-            add(RemoteService("official", "智谱官方", AutoGlmClient.DEFAULT_BASE_URL,
+            add(RemoteService("official", getString(R.string.provider_official), AutoGlmClient.DEFAULT_BASE_URL,
                 AutoGlmClient.DEFAULT_MODEL, officialKeys.firstOrNull()?.id.orEmpty(), officialKeys))
             if (custom || raw.isNotEmpty() || model.isNotEmpty()) {
                 val url = when {
@@ -174,7 +181,7 @@ internal class ProviderVault(
                 val scoped = if (custom) keys else emptyList()
                 // An invalid legacy URL is never sent to the renderer or replaced
                 // with a different service while its credential is still present.
-                add(RemoteService("legacy-custom", "自定义 API", providerEndpoint(url).orEmpty(),
+                add(RemoteService("legacy-custom", getString(R.string.provider_legacy_custom), providerEndpoint(url).orEmpty(),
                     model.ifEmpty { AutoGlmClient.DEFAULT_MODEL }.takeIf(::validModel).orEmpty(),
                     scoped.firstOrNull()?.id.orEmpty(), scoped))
             }
