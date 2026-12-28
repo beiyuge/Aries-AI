@@ -359,6 +359,21 @@ fn unsupported_fields_and_conflicting_swipes_return_errors_without_dispatch() {
 }
 
 #[test]
+fn long_reasoning_requests_use_the_remaining_idle_budget() {
+    use aries_core::ReasoningEffort::{Max, Ultra, Xhigh};
+
+    for effort in [Xhigh, Max, Ultra] {
+        let mut task = request(Some(false), false);
+        task.config.reasoning_effort = effort;
+        let (turns, end) = script(task, vec![ready(), frame(false), Event::Cancel]);
+        // The scripted clock advances 100 ms each for preparation and observation.
+        assert_eq!(turns[2]["effect"]["type"], "request");
+        assert_eq!(turns[2]["timeoutMs"], 180_000 - 200);
+        assert_eq!(end.status, Status::End(Terminal::Cancelled));
+    }
+}
+
+#[test]
 fn high_effort_and_retries_are_bounded_per_model_turn() {
     let mut task = request(Some(false), false);
     task.config.reasoning_effort = aries_core::ReasoningEffort::High;

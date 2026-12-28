@@ -906,14 +906,15 @@ class AndroidTaskHostDeviceTest {
             ReasoningEffort.LOW to 60_000L,
             ReasoningEffort.MEDIUM to 90_000L,
             ReasoningEffort.HIGH to 150_000L,
-            // The separate 180s idle budget remains an upper bound.
             ReasoningEffort.XHIGH to 180_000L,
-            ReasoningEffort.MAX to 180_000L,
-            ReasoningEffort.ULTRA to 180_000L,
+            ReasoningEffort.MAX to 240_000L,
+            ReasoningEffort.ULTRA to 300_000L,
         )) {
-            val config = spec(background = null, effort = effort).configJson()
+            // Isolate the JNI model budget from real elapsed startup time.
+            // Rust's scripted clock tests the separate remaining idle limit.
+            val config = spec(background = null, idle = 0L, effort = effort).configJson()
             assertEquals(effort.wire, config.string("reasoningEffort"))
-            assertEquals(180_000L, config.getValue("idleTimeoutMs").jsonPrimitive.long)
+            assertEquals(0L, config.getValue("idleTimeoutMs").jsonPrimitive.long)
             val terminal = NativeAgent.run(config.toString(), NativePort { payload ->
                 val turn = Json.parseToJsonElement(payload).jsonObject
                 assertEquals("request", turn.getValue("effect").jsonObject.string("type"))
