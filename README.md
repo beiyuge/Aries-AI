@@ -302,7 +302,7 @@ Aries-AI/
 ./gradlew connectedAndroidTest
 ```
 
-[Android CI](./.github/workflows/ci.yml) 构建 Debug APK、检查 Sherpa JNI 库、执行单元测试和 Lint，并上传构建产物与报告。设备测试需单独运行；CI 构建成功不代表所有 ROM 上的虚拟屏、输入法和录音行为均已验证。
+[Android CI](./.github/workflows/ci.yml) 构建 Debug、AndroidTest 和未签名的 Release APK，校验 Flutter、Rust 和语音库，上传单元测试与 Lint 报告。安装包由专用工作流在 `ci/build` 分支签发。设备测试需单独运行；CI 构建成功不代表所有 ROM 上的虚拟屏、输入法和录音行为均已验证。
 
 ### 文档维护
 

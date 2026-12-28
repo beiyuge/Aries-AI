@@ -2,9 +2,9 @@ name: Android CI
 
 on:
   push:
-    branches: [main, develop, xuanyu/flutter-rust-preview]
+    branches: [main, develop, beta]
   pull_request:
-    branches: [main, develop]
+    branches: [main, develop, beta]
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -23,9 +23,6 @@ env:
 jobs:
   build:
     name: Build and test Android
-    outputs:
-      input_id: ${{ steps.staging.outputs.artifact-id }}
-      input_sha256: ${{ steps.preview.outputs.sha256 }}
     runs-on: ubuntu-24.04
     # Build the Flutter module and Rust libraries before the Android app.
     timeout-minutes: 60
@@ -127,32 +124,6 @@ jobs:
                       print(f"Verified {name}")
           PY
 
-      - name: Check whether the preview signer is configured
-        if: ${{ false }} # Signed APKs are produced only from ci/build.
-        id: preview
-        env:
-          CERT: ${{ vars.ARIES_PREVIEW_CERT_SHA256 }}
-        run: |
-          if [[ -z "$CERT" ]]; then
-            echo '::notice::No preview signing certificate configured. No installable APK will be published.'
-            echo '### 预览版尚未配置签名' >> "$GITHUB_STEP_SUMMARY"
-            echo '已完成构建和测试。请在持有签名文件的电脑上运行 `python scripts/configure_preview_signing.py`，本次未发布安装包。' >> "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
-          [[ "$CERT" =~ ^[0-9a-f]{64}$ ]]
-          echo "sha256=$(sha256sum app/build/outputs/apk/release/app-release-unsigned.apk | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
-
-      - name: Stage verified build for the isolated signing job
-        if: steps.preview.outputs.sha256 != ''
-        id: staging
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: unsigned-signing-input-${{ github.run_attempt }}
-          path: app/build/outputs/apk/release/app-release-unsigned.apk
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 1
-
       - name: Upload test reports
         if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -174,76 +145,3 @@ jobs:
             **/build/intermediates/lint*/**/*.xml
           if-no-files-found: ignore
           retention-days: 7
-
-  publish:
-    name: Sign and publish preview
-    needs: build
-    if: ${{ false }} # Signed APKs are produced only from ci/build.
-    environment: flutter-rust-preview
-    permissions: {}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - name: Download the verified signing input
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          artifact-ids: ${{ needs.build.outputs.input_id }}
-          path: input
-          merge-multiple: true
-
-      - name: Sign with the selected local certificate and verify the result
-        env:
-          INPUT_SHA256: ${{ needs.build.outputs.input_sha256 }}
-          EXPECTED_CERT: ${{ vars.ARIES_PREVIEW_CERT_SHA256 }}
-          STORE_BASE64: ${{ secrets.ARIES_PREVIEW_KEYSTORE_BASE64 }}
-          STORE_PASSWORD: ${{ secrets.ARIES_PREVIEW_KEYSTORE_PASSWORD }}
-        run: |
-          set -euo pipefail
-          umask 077
-          [[ "$EXPECTED_CERT" =~ ^[0-9a-f]{64}$ ]]
-          [[ "$INPUT_SHA256" =~ ^[0-9a-f]{64}$ ]]
-          echo "$INPUT_SHA256  input/app-release-unsigned.apk" | sha256sum --check
-          if [[ -z "$STORE_BASE64" || -z "$STORE_PASSWORD" ]]; then
-            echo '::error::Missing signing secrets in the flutter-rust-preview environment.'
-            exit 1
-          fi
-
-          scratch=$(mktemp -d "$RUNNER_TEMP/aries-sign.XXXXXXXX")
-          trap 'rm -f "$scratch/preview.p12"; rmdir "$scratch"' EXIT
-          printf '%s' "$STORE_BASE64" | base64 --decode > "$scratch/preview.p12"
-          unset STORE_BASE64
-          actual=$(keytool -exportcert -keystore "$scratch/preview.p12" -storetype PKCS12 \
-            -storepass:env STORE_PASSWORD -alias aries-preview | sha256sum | cut -d' ' -f1)
-          if [[ "$actual" != "$EXPECTED_CERT" ]]; then
-            echo '::error::Signing certificate does not match the pinned preview certificate.'
-            exit 1
-          fi
-
-          signer=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)
-          "$signer" sign --ks "$scratch/preview.p12" --ks-type PKCS12 --ks-key-alias aries-preview \
-            --ks-pass env:STORE_PASSWORD --key-pass env:STORE_PASSWORD --v4-signing-enabled false \
-            --out Aries-AI-preview.apk input/app-release-unsigned.apk
-          unset STORE_PASSWORD
-          signed=$("$signer" verify --print-certs Aries-AI-preview.apk | awk '/certificate SHA-256 digest:/ {print $NF}' | sort -u)
-          test "$signed" = "$EXPECTED_CERT"
-          echo "Verified preview signing certificate SHA-256 $signed"
-
-      - name: Upload APK
-        id: apk
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          archive: false
-          path: Aries-AI-preview.apk
-          if-no-files-found: error
-          retention-days: 7
-
-      - name: Show APK download and checksums
-        env:
-          APK_URL: ${{ steps.apk.outputs.artifact-url }}
-          CERT: ${{ vars.ARIES_PREVIEW_CERT_SHA256 }}
-        run: |
-          {
-            printf '### [Download Aries-AI-preview.apk](%s)\n\n' "$APK_URL"
-            printf 'APK SHA-256 `%s`\n\n' "$(sha256sum Aries-AI-preview.apk | cut -d ' ' -f 1)"
-            printf 'Signing certificate SHA-256 `%s`\n' "$CERT"
-          } >> "$GITHUB_STEP_SUMMARY"
