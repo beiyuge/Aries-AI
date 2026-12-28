@@ -1,0 +1,30 @@
+name: aries_ui
+description: Aries conversation, automation, settings and setup surfaces
+publish_to: none
+version: 1.0.0+1
+environment:
+  sdk: ^3.12.0
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_localizations:
+    sdk: flutter
+  clock: ^1.1.2
+  flutter_math_fork: ^0.7.4
+  flutter_svg: ^2.6.0
+  html: ^0.15.6
+  markdown: ^7.4.0
+  mermaid_flutter: ^0.8.0
+  re_highlight: ^0.0.3
+dev_dependencies:
+  analyzer: ^9.0.0
+  flutter_test:
+    sdk: flutter
+  flutter_lints: 6.0.0
+  pigeon: 26.3.0
+flutter:
+  uses-material-design: true
+  module:
+    androidX: true
+    androidPackage: com.ai.aries.aries_ui
+    iosBundleIdentifier: com.ai.aries.ariesUi

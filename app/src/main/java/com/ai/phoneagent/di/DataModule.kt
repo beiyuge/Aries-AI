@@ -21,10 +21,8 @@ import androidx.room.Room
 import com.ai.phoneagent.data.local.AriesDatabase
 import com.ai.phoneagent.data.preferences.AppPreferencesRepository
 import com.ai.phoneagent.data.preferences.AutomationResultsRepository
-import com.ai.phoneagent.data.preferences.FloatingChatPreferencesRepository
 import com.ai.phoneagent.data.preferences.MainUiPreferencesRepository
 import com.ai.phoneagent.data.preferences.TelemetryPreferencesRepository
-import com.ai.phoneagent.data.preferences.ToolPermissionsRepository
 import com.ai.phoneagent.data.preferences.VirtualDisplayConfigRepository
 import com.ai.phoneagent.data.security.AndroidKeyStoreSecretStore
 import com.ai.phoneagent.data.security.SecretStore
@@ -53,11 +51,11 @@ val dataModule = module {
 
     // DataStore 偏好仓库 — 均需应用级 Context。
     single { MainUiPreferencesRepository(androidContext()) }
+    single { com.ai.phoneagent.data.local.ConversationStorageRepository(androidContext()) }
+    single { com.ai.phoneagent.home.ChatArchive(get(), get(), get()) }
     single<SecretStore> { AndroidKeyStoreSecretStore() }
     single { AppPreferencesRepository(androidContext(), get()) }
-    single { FloatingChatPreferencesRepository(androidContext()) }
     single { VirtualDisplayConfigRepository(androidContext()) }
-    single { ToolPermissionsRepository(androidContext()) }
     single { AutomationResultsRepository(androidContext()) }
     single { TelemetryPreferencesRepository(androidContext()) }
 }

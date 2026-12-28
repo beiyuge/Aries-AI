@@ -29,7 +29,7 @@ class AutomationDispatchAuthenticator {
      * 当 [intent] 不含自动化控制字段（无需鉴权），或携带有效分发 token 时返回 true；
      * 当 Intent 含自动化控制字段但 token 缺失或无效时返回 false。
      *
-     * 鉴权范围仅覆盖真正会触发无人值守 UI 自动化的控制字段（task / autoStart / source）。
+     * 鉴权范围仅覆盖真正会触发无人值守 UI 自动化的控制字段（task / autoStart / source / background）。
      * 纯展示字段（[AutomationViewModel.EXTRA_FORCE_TOP_ON_ENTRY] /
      * [AutomationViewModel.EXTRA_KEEP_MAIN_ON_TOP]）仅控制 Activity 进栈与置顶行为，
      * 不携带自动化指令，故移出鉴权范围——内部入口（AutomationOverlay、
@@ -46,6 +46,7 @@ class AutomationDispatchAuthenticator {
     fun hasAutomationControlExtras(intent: Intent): Boolean {
         return intent.hasExtra(AutomationViewModel.EXTRA_AUTOMATION_TASK) ||
             intent.hasExtra(AutomationViewModel.EXTRA_AUTOMATION_AUTO_START) ||
+            intent.hasExtra(AutomationViewModel.EXTRA_AUTOMATION_BACKGROUND) ||
             intent.hasExtra(AutomationViewModel.EXTRA_AUTOMATION_SOURCE)
     }
 

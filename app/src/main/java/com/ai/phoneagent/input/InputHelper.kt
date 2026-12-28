@@ -36,7 +36,7 @@ import rikka.shizuku.ShizukuBinderWrapper
  * true)`
  *
  * **引用路径（常见）**
- * - `VirtualScreenPreviewOverlay`：预览窗触摸层注入。
+ * - `VirtualScreenPanel`：预览窗触摸层注入。
  *
  * **使用注意事项**
  * - 依赖 Shizuku 权限：未授权时注入会失败（内部为 best-effort）。

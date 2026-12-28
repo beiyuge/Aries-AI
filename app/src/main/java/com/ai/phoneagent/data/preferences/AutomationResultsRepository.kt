@@ -29,86 +29,8 @@ class AutomationResultsRepository(
         val startedAt = longPreferencesKey("started_at")
         val status = stringPreferencesKey("status")
         val lastLog = stringPreferencesKey("last_log")
-    }
-
-    val lastResultSuccessFlow: Flow<Boolean> =
-        context.automationResultsDataStore.data.map { prefs ->
-            prefs[Keys.lastResultSuccess] ?: false
-        }
-
-    val lastResultMessageFlow: Flow<String> =
-        context.automationResultsDataStore.data.map { prefs ->
-            prefs[Keys.lastResultMessage] ?: ""
-        }
-
-    val lastResultStepsFlow: Flow<Int> =
-        context.automationResultsDataStore.data.map { prefs ->
-            prefs[Keys.lastResultSteps] ?: 0
-        }
-
-    val lastResultTimeFlow: Flow<Long> =
-        context.automationResultsDataStore.data.map { prefs ->
-            prefs[Keys.lastResultTime] ?: 0L
-        }
-
-    val lastLogFlow: Flow<String> =
-        context.automationResultsDataStore.data.map { prefs ->
-            prefs[Keys.lastLog] ?: ""
-        }
-
-    suspend fun getLastResultSuccess(): Boolean {
-        val prefs = context.automationResultsDataStore.data.first()
-        return prefs[Keys.lastResultSuccess] ?: false
-    }
-
-    suspend fun setLastResultSuccess(value: Boolean) {
-        context.automationResultsDataStore.edit { prefs ->
-            prefs[Keys.lastResultSuccess] = value
-        }
-    }
-
-    suspend fun getLastResultMessage(): String {
-        val prefs = context.automationResultsDataStore.data.first()
-        return prefs[Keys.lastResultMessage] ?: ""
-    }
-
-    suspend fun setLastResultMessage(value: String) {
-        context.automationResultsDataStore.edit { prefs ->
-            prefs[Keys.lastResultMessage] = value
-        }
-    }
-
-    suspend fun getLastResultSteps(): Int {
-        val prefs = context.automationResultsDataStore.data.first()
-        return prefs[Keys.lastResultSteps] ?: 0
-    }
-
-    suspend fun setLastResultSteps(value: Int) {
-        context.automationResultsDataStore.edit { prefs ->
-            prefs[Keys.lastResultSteps] = value
-        }
-    }
-
-    suspend fun getLastResultTime(): Long {
-        val prefs = context.automationResultsDataStore.data.first()
-        return prefs[Keys.lastResultTime] ?: 0L
-    }
-
-    suspend fun setLastResultTime(value: Long) {
-        context.automationResultsDataStore.edit { prefs ->
-            prefs[Keys.lastResultTime] = value
-        }
-    }
-
-    suspend fun getLastLog(): String {
-        val prefs = context.automationResultsDataStore.data.first()
-        return prefs[Keys.lastLog] ?: ""
-    }
-
-    suspend fun setLastLog(value: String) {
-        context.automationResultsDataStore.edit { prefs ->
-            prefs[Keys.lastLog] = value
-        }
+        // Preserve the confirmation level of results saved before the single-engine migration.
+        val level = stringPreferencesKey("preview_level")
     }
 
     /** 一次性写入完整结果快照；未显式传入状态时按成败推导为 SUCCEEDED/FAILED。 */
@@ -122,18 +44,32 @@ class AutomationResultsRepository(
         goal: String = "",
         startedAt: Long = 0L,
         status: String = if (success) "SUCCEEDED" else "FAILED",
+        level: String = "",
     ) {
         context.automationResultsDataStore.edit { prefs ->
+            prefs[Keys.level] = level
             prefs[Keys.runId] = runId
             prefs[Keys.goal] = goal
             prefs[Keys.startedAt] = startedAt
             prefs[Keys.status] = status
-            prefs[Keys.lastResultSuccess] = success
+            prefs[Keys.lastResultSuccess] = status == "SUCCEEDED"
             prefs[Keys.lastResultMessage] = message
             prefs[Keys.lastResultSteps] = steps
             prefs[Keys.lastResultTime] = time
             prefs[Keys.lastLog] = log
         }
+    }
+
+    /** A persisted RUNNING marker is never a replayable command. Only the application runtime calls this on creation. */
+    suspend fun recoverInterrupted(): LastResult {
+        val restored = context.automationResultsDataStore.edit { prefs ->
+            if (prefs[Keys.status] == "RUNNING") {
+                prefs[Keys.status] = "INTERRUPTED"
+                prefs[Keys.lastResultMessage] = context.getString(com.ai.phoneagent.R.string.automation_engine_interrupted)
+                prefs[Keys.lastResultSuccess] = false
+            }
+        }
+        return decode(restored)
     }
 
     suspend fun clearAll() {
@@ -153,18 +89,22 @@ class AutomationResultsRepository(
         val goal: String = "",
         val startedAt: Long = 0L,
         val status: String = if (success) "SUCCEEDED" else "FAILED",
+        val level: String = "",
     ) {
         fun matchesRun(id: String): Boolean = id.isNotBlank() && runId == id
     }
 
     /** 从偏好项解码为 [LastResult]，缺失字段按默认值回填。 */
     private fun decode(prefs: androidx.datastore.preferences.core.Preferences) = LastResult(
-        success = prefs[Keys.lastResultSuccess] ?: false,
+        // Previous releases also marked SUBMITTED as successful. Only use
+        // the legacy boolean for records that predate the status field.
+        success = prefs[Keys.status]?.let { it == "SUCCEEDED" } ?: (prefs[Keys.lastResultSuccess] == true),
         message = prefs[Keys.lastResultMessage].orEmpty(),
         steps = prefs[Keys.lastResultSteps] ?: 0,
         time = prefs[Keys.lastResultTime] ?: 0L,
         log = prefs[Keys.lastLog].orEmpty(),
         runId = prefs[Keys.runId].orEmpty(),
+        level = prefs[Keys.level].orEmpty(),
         goal = prefs[Keys.goal].orEmpty(),
         startedAt = prefs[Keys.startedAt] ?: 0L,
         status = prefs[Keys.status] ?: if (prefs[Keys.lastResultSuccess] == true) "SUCCEEDED" else "FAILED",

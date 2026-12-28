@@ -12,6 +12,16 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
+        exclusiveContent {
+            forRepository { maven(rootDir.resolve("flutter_module/build/host/outputs/repo")) }
+            filter { includeGroup("com.ai.aries.aries_ui") }
+        }
+        val flutterStorage = providers.environmentVariable("FLUTTER_STORAGE_BASE_URL")
+            .orElse("https://storage.googleapis.com").get().trimEnd('/')
+        exclusiveContent {
+            forRepository { maven("$flutterStorage/download.flutter.io") }
+            filter { includeGroup("io.flutter") }
+        }
     }
 }
 
@@ -20,7 +30,5 @@ rootProject.name = "Phone Agent"
 include(":app")
 include(":core:common")
 include(":core:designsystem")
-include(":core:prompt")
 include(":core:shizuku")
-include(":feature:settings")
 include(":feature:updates")

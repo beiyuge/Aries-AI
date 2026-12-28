@@ -3,7 +3,7 @@ package com.ai.phoneagent.di
 import android.app.Application
 import androidx.test.core.app.ApplicationProvider
 import com.ai.phoneagent.AutomationLiveNotification
-import com.ai.phoneagent.VirtualScreenPreviewOverlay
+import com.ai.phoneagent.AutomationOverlay
 import com.ai.phoneagent.core.cache.ScreenshotOverlayGuard
 import org.junit.After
 import org.junit.Assert.assertSame
@@ -39,7 +39,7 @@ class StatefulSingletonScopeTest : KoinTest {
     @Test
     fun `stateful production components resolve to one process instance`() {
         assertSame(get<AutomationLiveNotification>(), get<AutomationLiveNotification>())
-        assertSame(get<VirtualScreenPreviewOverlay>(), get<VirtualScreenPreviewOverlay>())
+        assertSame(get<AutomationOverlay>(), get<AutomationOverlay>())
         assertSame(get<ScreenshotOverlayGuard>(), get<ScreenshotOverlayGuard>())
     }
 }

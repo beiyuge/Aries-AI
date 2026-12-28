@@ -1,580 +1,281 @@
 package com.ai.phoneagent.ui.settings
 
-import android.Manifest
-import com.ai.phoneagent.R
 import android.app.Activity
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.os.Build
-import android.os.VibrationEffect
-import android.os.Vibrator
-import android.os.VibratorManager
-import android.provider.Settings
-import android.widget.Toast
+import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.dimensionResource
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.unit.IntOffset
+import com.ai.phoneagent.ui.findActivity
+import com.ai.phoneagent.automation.HomeFrame
+import com.ai.phoneagent.home.HomeSurface
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.navigation.NavController
-import com.ai.phoneagent.feature.settings.R as SettingsR
-import com.ai.phoneagent.helper.FeedbackLogExporter
+import com.ai.phoneagent.R
+import com.ai.phoneagent.automation.AutomationLevel
+import com.ai.phoneagent.automation.AutomationRuntime
+import com.ai.phoneagent.automation.SettingsAutomation
+import com.ai.phoneagent.core.automation.DeviceCapabilities
+import com.ai.phoneagent.data.preferences.VirtualDisplayConfigRepository.AutomationSettings
+import com.ai.phoneagent.automation.SettingsAppearance
+import com.ai.phoneagent.automation.SettingsCommand
+import com.ai.phoneagent.automation.SettingsLoading
+import com.ai.phoneagent.automation.SettingsDestination
+import com.ai.phoneagent.automation.SettingsFrame
+import com.ai.phoneagent.automation.SettingsProvider
+import com.ai.phoneagent.automation.SettingsSwatch
+import com.ai.phoneagent.core.designsystem.theme.previewColors
 import com.ai.phoneagent.navigation.Routes
-import com.ai.phoneagent.ui.AboutScreen
-import com.ai.phoneagent.ui.automation.AutomationControlScreen
-import com.ai.phoneagent.viewmodel.AboutViewModel
-import com.ai.phoneagent.viewmodel.AutomationViewModel
+import com.ai.phoneagent.ui.flutter.flutterPalette
+import com.ai.phoneagent.viewmodel.AppearanceState
+import com.ai.phoneagent.viewmodel.AppearanceViewModel
 import com.ai.phoneagent.viewmodel.SettingsViewModel
-import com.ai.phoneagent.core.designsystem.R as DesignR
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalLifecycleOwner
-import kotlinx.coroutines.launch
+import com.ai.phoneagent.viewmodel.SettingsViewModel.SettingsPage
+import com.ai.phoneagent.viewmodel.availablePalettes
 import org.koin.androidx.compose.koinViewModel
+import org.koin.compose.koinInject
+
+internal sealed interface SettingsAction {
+    class Command(val type: SettingsCommand, val value: String) : SettingsAction
+
+    // Deliberately not data classes. A secret must never appear in toString().
+    class Service(
+        val id: String?, val name: String, val endpoint: String, val model: String,
+        val label: String?, val credential: String?,
+    ) : SettingsAction
+    class EnabledModels(val models: List<String>) : SettingsAction
+    class Key(val id: String?, val label: String, val credential: String?) : SettingsAction
+}
+
+internal class SettingsProjection(val frame: SettingsFrame, val perform: suspend (SettingsAction) -> Boolean)
 
 @Composable
 fun SettingsRoute(
     navController: NavController,
     viewModel: SettingsViewModel = koinViewModel(),
-    isActive: Boolean = true,
-    onExitToChat: (() -> Unit)? = null,
     embedded: Boolean = false,
 ) {
-    val context = LocalContext.current
-    val automationOwner = remember(context) {
-        var current = context
-        while (current is android.content.ContextWrapper && current !is Activity) current = current.baseContext
-        current as androidx.lifecycle.ViewModelStoreOwner
-    }
-    val automationVm: AutomationViewModel = koinViewModel(viewModelStoreOwner = automationOwner)
-    val lifecycleOwner = LocalLifecycleOwner.current
-    var isExitingSettingsRoute by remember { mutableStateOf(false) }
-
-    // 组合期解析资源，Configuration 变化随重组刷新（LocalContextGetResourceValueCall）
-    val ariesLoginFailedText = stringResource(R.string.aries_login_failed)
-    val ariesLogoutSuccessText = stringResource(R.string.aries_logout_success)
-
-    val exitSettingsRoute = remember(navController, onExitToChat) {
-        exitSettingsRoute@{
-            if (onExitToChat != null) { onExitToChat(); return@exitSettingsRoute }
-            if (isExitingSettingsRoute) return@exitSettingsRoute
-            isExitingSettingsRoute = true
-            if (!navController.popBackStack()) {
-                isExitingSettingsRoute = false
-            }
-        }
-    }
-
-    androidx.compose.runtime.LaunchedEffect(isActive) {
-        if (isActive) { viewModel.refreshLocalModelState(); automationVm.onRefreshStatus() }
-    }
-    DisposableEffect(lifecycleOwner, viewModel, isActive) {
-        val observer =
-            LifecycleEventObserver { _, event ->
-                if (event == Lifecycle.Event.ON_RESUME && isActive) {
-                    viewModel.refreshLocalModelState()
-                    if (!embedded) viewModel.restoreSettings()
-                }
-            }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-    }
-
-    val isSubPage = viewModel.currentPage != SettingsViewModel.SettingsPage.Home
-    if (isSubPage && isActive) {
-        BackHandler {
-            viewModel.openHomePage()
-        }
-    }
-
-    val currentPage by remember { derivedStateOf { viewModel.currentPage } }
-
-    AnimatedContent(
-        targetState = currentPage,
-        transitionSpec = {
-            val spec = spring<IntOffset>(
-                dampingRatio = Spring.DampingRatioNoBouncy,
-                stiffness = Spring.StiffnessMedium
-            )
-            if (viewModel.pageTransitionForward) {
-                slideInHorizontally(
-                    animationSpec = spec,
-                    initialOffsetX = { it },
-                ) + fadeIn(animationSpec = tween(220)) togetherWith
-                    slideOutHorizontally(
-                        animationSpec = spec,
-                        targetOffsetX = { -it },
-                    ) + fadeOut(animationSpec = tween(220))
-            } else {
-                slideInHorizontally(
-                    animationSpec = spec,
-                    initialOffsetX = { -it },
-                ) + fadeIn(animationSpec = tween(220)) togetherWith
-                    slideOutHorizontally(
-                        animationSpec = spec,
-                        targetOffsetX = { it },
-                    ) + fadeOut(animationSpec = tween(220))
-            }
-        },
-        label = "settingsPageTransition",
-    ) { page ->
-        when (page) {
-            SettingsViewModel.SettingsPage.Home -> {
-                DrawerSettingsScreen(
-                    onBack = exitSettingsRoute,
-                    embedded = embedded,
-                    accountName = viewModel.ariesLoggedInUser,
-                    modelSummary = viewModel.resolveApiModel(),
-                    executionSummary = stringResource(if (automationVm.isBackgroundMode) R.string.ui_v2_background else R.string.ui_v2_foreground),
-                    confirmationSummary = stringResource(if (automationVm.autoApprove) R.string.ui_v2_confirm_enabled else R.string.ui_v2_confirm_disabled),
-                    accessibilitySummary = automationVm.accessibilityStatusText,
-                    onOpenControl = { navController.navigate(Routes.Automation.route) },
-                    onOpenPermissions = { navController.navigate(Routes.PermissionGuide.route) },
-                    onOpenAccount = { viewModel.openModelApiPage() },
-                    onOpenAppearance = { viewModel.navigateTo(SettingsViewModel.SettingsPage.Appearance) },
-                    onOpenModelApi = { viewModel.openModelApiPage() },
-                    onOpenAutomation = { viewModel.navigateTo(SettingsViewModel.SettingsPage.Automation) },
-                    onOpenAbout = { viewModel.navigateTo(SettingsViewModel.SettingsPage.About) },
-                )
-            }
-
-            SettingsViewModel.SettingsPage.ModelApi -> {
-                DrawerModelApiConfigScreen(
-                    currentApiMode = viewModel.currentApiMode,
-                    apiInput = viewModel.apiInputText,
-                    apiBaseUrl = viewModel.apiBaseUrlText,
-                    apiModel = viewModel.apiModelText,
-                    apiStatus = viewModel.apiStatusText,
-                    apiStatusPositive = viewModel.apiStatusPositive,
-                    qwenButtonText = viewModel.qwenButtonText,
-                    qwenButtonEnabled = viewModel.qwenButtonEnabled,
-                    showAriesApiSection = viewModel.showAriesApiSection,
-                    ariesLoggedInUser = viewModel.ariesLoggedInUser,
-                    ariesSelectedModel = viewModel.ariesSelectedModel,
-                    onChangeAriesModel = { viewModel.openAriesModelSelectionDialog() },
-                    onBack = { viewModel.openHomePage() },
-                    onApiModeChange = { mode ->
-                        viewModel.onApiModeChange(mode) { message ->
-                            Toast.makeText(context, message, Toast.LENGTH_LONG).show()
-                        }
-                    },
-                    onApiInputChange = { value -> viewModel.onApiInputChanged(value) },
-                    onOpenApiKeyPage = { viewModel.openApiKeyPage(context) },
-                    onOpenMembership = { viewModel.openMembershipPage() },
-                    onAriesLoginClick = {
-                        val activity = context as? Activity
-                        if (activity == null) {
-                            Toast.makeText(context, ariesLoginFailedText, Toast.LENGTH_SHORT).show()
-                        } else {
-                            viewModel.submitAriesSsoLogin(
-                                activity = activity,
-                                onSuccess = { msg -> Toast.makeText(context, msg, Toast.LENGTH_SHORT).show() },
-                                onError = { msg -> Toast.makeText(context, msg, Toast.LENGTH_LONG).show() },
-                            )
-                        }
-                    },
-                    onAriesLogout = {
-                        viewModel.ariesLogout()
-                        Toast.makeText(context, ariesLogoutSuccessText, Toast.LENGTH_SHORT).show()
-                    },
-                    onApiBaseUrlChange = { value -> viewModel.onApiBaseUrlChange(value) },
-                    onApiModelChange = { value -> viewModel.onApiModelChange(value) },
-                    onCheckApi = {
-                        viewModel.checkApiConnection { message ->
-                            Toast.makeText(context, message, Toast.LENGTH_LONG).show()
-                        }
-                    },
-                    onDownloadQwenModel = {
-                        viewModel.enqueueQwenDownloads { message ->
-                            Toast.makeText(context, message, Toast.LENGTH_LONG).show()
-                        }
-                    },
-                )
-                // Aries 模型选择对话框
-                if (viewModel.showAriesModelDialog) {
-                    AlertDialog(
-                        onDismissRequest = { viewModel.dismissAriesModelDialog() },
-                        title = { Text(stringResource(com.ai.phoneagent.R.string.aries_model_select_title)) },
-                        text = {
-                            LazyColumn {
-                                items(viewModel.ariesAvailableModels) { model ->
-                                    Text(
-                                        text = model.id,
-                                        style = androidx.compose.material3.MaterialTheme.typography.bodyMedium,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clickable { viewModel.selectAriesModel(model.id) }
-                                            .then(
-                                                Modifier.height(
-                                                    dimensionResource(DesignR.dimen.m3t_compact_button_height)
-                                                )
-                                            ),
-                                    )
-                                }
-                            }
-                        },
-                        confirmButton = {},
-                        dismissButton = {
-                            TextButton(onClick = { viewModel.dismissAriesModelDialog() }) {
-                                Text(stringResource(SettingsR.string.action_cancel))
-                            }
-                        },
-                    )
-                }
-            }
-
-            SettingsViewModel.SettingsPage.Automation -> {
-                AutomationPreferencesScreen(onBack = { viewModel.openHomePage() },
-                    onOpenControl = { navController.navigate(Routes.Automation.route) })
-            }
-
-            SettingsViewModel.SettingsPage.Membership -> {
-                MembershipScreen(
-                    accountName = viewModel.ariesLoggedInUser,
-                    effectiveModel = viewModel.resolveApiModel(),
-                    onBack = { viewModel.openHomePage() },
-                )
-            }
-
-            SettingsViewModel.SettingsPage.Appearance -> {
-                AppearanceScreen(
-                    onNavigateBack = { viewModel.openHomePage() }
-                )
-            }
-
-            SettingsViewModel.SettingsPage.About -> {
-                SettingsAboutContent(
-                    onBack = { viewModel.openHomePage() },
-                    onNavigate = { route -> navController.navigate(route) },
-                )
-            }
-        }
-    }
+    val projection = projectSettings(navController, viewModel, embedded)
+    val frame = HomeFrame(0, flutterPalette(), 0, true, settings = projection.frame)
+    HomeSurface(frame, settings = projection)
 }
-
-// 导出失败的 Toast 在非 @Composable 函数中按事件时点解析资源：组合期解析的值在 Configuration 变化后会过期，
-// 事件时点解析始终取当前配置（LocalContextGetResourceValueCall）。
-private fun showExportFailedToast(context: Context, reason: String) {
-    Toast.makeText(
-        context,
-        context.getString(SettingsR.string.about_feedback_export_failed, reason),
-        Toast.LENGTH_LONG,
-    ).show()
-}
-
-// ── About content embedded in Settings ───────────────────────────────────────
 
 @Composable
-private fun SettingsAboutContent(
-    onBack: () -> Unit,
-    onNavigate: (String) -> Unit,
-    viewModel: AboutViewModel = koinViewModel(),
-) {
-    val uiState by viewModel.uiState.collectAsState()
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var showFeedbackConfirmDialog by remember { mutableStateOf(false) }
-    var isExportingFeedbackBundle by remember { mutableStateOf(false) }
-
-    // 组合期解析资源，Configuration 变化随重组刷新（LocalContextGetResourceValueCall）
-    val websiteUrl = stringResource(SettingsR.string.about_website_url)
-    val sourceCodeUrl = stringResource(SettingsR.string.about_source_code_url)
-    val feedbackChooserTitle = stringResource(SettingsR.string.about_feedback_share_chooser)
-    val feedbackShareSubject = stringResource(SettingsR.string.about_feedback_share_subject)
-
-    val vibrateLight = {
-        try {
-            val vibrator =
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    val manager =
-                        context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
-                    manager?.defaultVibrator
-                } else {
-                    @Suppress("DEPRECATION")
-                    context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+internal fun projectSettings(
+    navController: NavController,
+    viewModel: SettingsViewModel,
+    embedded: Boolean,
+): SettingsProjection {
+    val activity = LocalContext.current.findActivity() as ComponentActivity
+    val runtime = koinInject<AutomationRuntime>()
+    var accessibility by remember(activity) { mutableStateOf<Int?>(null) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(lifecycle, embedded, viewModel, activity) {
+        // addObserver also delivers ON_RESUME when switching back to an already resumed tab.
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                viewModel.refreshLocalModelState()
+                val device = DeviceCapabilities.read(activity)
+                accessibility = when {
+                    device.accessibilityConnected -> R.string.automation_status_accessibility_connected
+                    device.accessibilityEnabled -> R.string.automation_status_accessibility_enabled_waiting
+                    else -> R.string.automation_status_accessibility_disabled
                 }
-            if (vibrator != null) {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    vibrator.vibrate(
-                        VibrationEffect.createOneShot(30, VibrationEffect.DEFAULT_AMPLITUDE),
-                    )
-                } else {
-                    @Suppress("DEPRECATION")
-                    vibrator.vibrate(30)
-                }
+                if (!embedded) viewModel.restoreSettings()
             }
-        } catch (_: Throwable) {}
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
     }
 
-    AboutScreen(
-        appVersionText = uiState.appVersionText,
-        promptVersionText = uiState.promptVersionText,
-        checkUpdateButtonText = uiState.checkUpdateButtonText,
-        onBack = {
-            vibrateLight()
-            onBack()
-        },
-        onCheckUpdate = {
-            vibrateLight()
-            viewModel.checkForUpdates()
-        },
-        onOpenChangelog = {
-            vibrateLight()
-            onNavigate(Routes.UpdateHistory.route)
-        },
-        onOpenUserAgreement = {
-            vibrateLight()
-            onNavigate(Routes.UserAgreement.route)
-        },
-        onOpenLicenses = {
-            vibrateLight()
-            onNavigate(Routes.Licenses.route)
-        },
-        onOpenWebsite = {
-            vibrateLight()
-            try {
-                context.startActivity(
-                    Intent(
-                        Intent.ACTION_VIEW,
-                        Uri.parse(websiteUrl),
-                    ),
-                )
-            } catch (_: Exception) {
-                Toast.makeText(context, SettingsR.string.about_open_url_failed, Toast.LENGTH_SHORT).show()
-            }
-        },
-        onOpenSourceCode = {
-            vibrateLight()
-            try {
-                context.startActivity(
-                    Intent(
-                        Intent.ACTION_VIEW,
-                        Uri.parse(sourceCodeUrl),
-                    ),
-                )
-            } catch (_: Exception) {
-                Toast.makeText(context, SettingsR.string.about_open_url_failed, Toast.LENGTH_SHORT).show()
-            }
-        },
-        onTaskFeedback = {
-            vibrateLight()
-            showFeedbackConfirmDialog = true
-        },
-        onCopyContact = {
-            vibrateLight()
-            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-            clipboard.setPrimaryClip(ClipData.newPlainText("text", "zhangyongqi@njit.edu.cn"))
-            Toast.makeText(context, SettingsR.string.about_contact_copied, Toast.LENGTH_SHORT).show()
-        },
-        onDeveloperTap = {
-            vibrateLight()
-            viewModel.handleDeveloperTap()
-        },
-        onAliasTap = {
-            viewModel.handleAliasTap()
-        },
+    val page = viewModel.currentPage
+    val options = if (page == SettingsPage.Home || page == SettingsPage.Automation) {
+        runtime.options.collectAsState().value
+    } else null
+    val editable = page == SettingsPage.Automation && !runtime.taskActive.collectAsState().value
+    // The Android back dispatcher and the Flutter sheet share one lifetime.
+    // A different page, task, provider or settings snapshot closes the old picker.
+    var choosingEffort by remember(page, editable, options, viewModel.provider, viewModel.loaded) {
+        mutableStateOf(false)
+    }
+    fun back() {
+        when {
+            choosingEffort -> choosingEffort = false
+            viewModel.showingModels -> viewModel.dismissModels()
+            viewModel.currentPage != SettingsPage.Home -> viewModel.openHomePage()
+            !embedded -> navController.popBackStack()
+        }
+    }
+    BackHandler(enabled = page != SettingsPage.Home) { back() }
+    val destination = when (page) {
+        SettingsPage.Automation -> SettingsDestination.AUTOMATION
+        SettingsPage.Home -> SettingsDestination.HOME
+        SettingsPage.ModelApi -> SettingsDestination.MODEL
+        SettingsPage.Membership -> SettingsDestination.MEMBERSHIP
+        SettingsPage.Appearance -> SettingsDestination.APPEARANCE
+    }
+    val appearance: AppearanceViewModel = koinViewModel()
+    val style = if (page == SettingsPage.Appearance) appearance.state.collectAsState().value else null
+    // The summary and the editor must describe the same start policy. The
+    // settings overview never accepts edits or subscribes to task progress.
+    val controls = if (options != null) {
+        SettingsAutomation(options.level, options.reasoningEffort, options.autoStart,
+            editable = editable, choosingEffort = choosingEffort,
+            webTools = options.webTools, shizukuTools = options.shizukuTools)
+    } else null
+    val loading = when {
+        viewModel.loaded -> null
+        viewModel.loadFailed -> SettingsLoading.FAILED
+        else -> SettingsLoading.PENDING
+    }
+    val frame = SettingsFrame(
+        revision = 0, page = destination, palette = flutterPalette(), embedded = embedded,
+        provider = viewModel.provider, providerName = viewModel.providerName,
+        account = viewModel.account.takeIf { viewModel.unlocked }.orEmpty(),
+        model = viewModel.model, status = viewModel.status, positive = viewModel.positive,
+        checking = viewModel.checking,
+        accessibility = accessibility?.takeIf { page == SettingsPage.Home }?.let { stringResource(it) },
+        automation = controls,
+        connection = if (page == SettingsPage.ModelApi && loading == null) viewModel.connection() else null,
+        loading = loading,
+        appearance = style?.project(),
     )
+    return SettingsProjection(frame) bind@ { action ->
+        if (viewModel.currentPage != page || viewModel.provider != frame.provider) {
+            return@bind false
+        }
+        if ((controls?.choosingEffort == true) != choosingEffort) return@bind false
+        if (action is SettingsAction.Command && action.type == SettingsCommand.BACK) {
+            back()
+            return@bind true
+        }
+        if (loading != null || !viewModel.loaded) {
+            if (loading != SettingsLoading.FAILED || !viewModel.loadFailed ||
+                action !is SettingsAction.Command || action.type != SettingsCommand.RETRY_LOAD) return@bind false
+            viewModel.restoreSettings()
+            return@bind true
+        }
+        if (page == SettingsPage.ModelApi) return@bind viewModel.modelAction(activity, action)
+        if (action !is SettingsAction.Command) return@bind false
+        if (page == SettingsPage.Automation) {
+            if (options == null || controls?.editable != true) return@bind false
+            if (action.type == SettingsCommand.REASONING_MENU) {
+                if (frame.provider == SettingsProvider.LOCAL || action.value.isNotEmpty() ||
+                    runtime.taskActive.value || runtime.options.value != options) return@bind false
+                choosingEffort = !choosingEffort
+                return@bind true
+            }
+            if ((action.type == SettingsCommand.REASONING) != choosingEffort) return@bind false
+            val next = options.edit(action, frame.provider) ?: return@bind false
+            val applied = runtime.changeOptions(next, expected = options)
+            if (applied) choosingEffort = false
+            return@bind applied
+        }
+        if (page == SettingsPage.Appearance) {
+            return@bind style != null && appearance.update(action.type, action.value)
+        }
+        if (page != SettingsPage.Home) return@bind false
+        when (action.type) {
+            SettingsCommand.OPEN_MODEL -> viewModel.openModelApiPage()
+            SettingsCommand.OPEN_APPEARANCE -> viewModel.navigateTo(SettingsPage.Appearance)
+            SettingsCommand.OPEN_AUTOMATION -> viewModel.navigateTo(SettingsPage.Automation)
+            SettingsCommand.OPEN_PERMISSIONS -> navController.navigate(Routes.PermissionGuide.route)
+            SettingsCommand.OPEN_ABOUT -> navController.navigate(Routes.About.route)
+            else -> return@bind false
+        }
+        true
+    }
+}
 
-    if (showFeedbackConfirmDialog) {
-        AlertDialog(
-            onDismissRequest = { showFeedbackConfirmDialog = false },
-            title = { Text(stringResource(SettingsR.string.about_feedback_confirm_title)) },
-            text = { Text(stringResource(SettingsR.string.about_feedback_confirm_message)) },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        showFeedbackConfirmDialog = false
-                        isExportingFeedbackBundle = true
-                        scope.launch {
-                            val result = FeedbackLogExporter.exportSanitizedBundle(context)
-                            isExportingFeedbackBundle = false
-                            result.onSuccess { bundleFile ->
-                                FeedbackLogExporter.shareBundle(
-                                    context = context,
-                                    file = bundleFile,
-                                    chooserTitle = feedbackChooserTitle,
-                                    subject = feedbackShareSubject,
-                                ).onFailure {
-                                    showExportFailedToast(context, it.message.orEmpty())
-                                }
-                            }.onFailure {
-                                showExportFailedToast(context, it.message.orEmpty())
-                            }
-                        }
-                    },
-                ) {
-                    Text(stringResource(SettingsR.string.about_feedback_confirm_action))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showFeedbackConfirmDialog = false }) {
-                    Text(stringResource(SettingsR.string.action_cancel))
-                }
-            },
-        )
+/** Automatic approvals require a dedicated confirmation from the current settings frame. */
+internal fun AutomationSettings.edit(action: SettingsAction.Command, provider: SettingsProvider): AutomationSettings? =
+    when (action.type) {
+        SettingsCommand.LEVEL -> copy(level = action.value).takeUnless {
+            it.level == AutomationLevel.FULL.name || it.level == AutomationLevel.SMART.name
+        }
+        SettingsCommand.CONFIRM_SMART -> copy(level = AutomationLevel.SMART.name).takeIf { action.value.isEmpty() }
+        SettingsCommand.CONFIRM_FULL -> copy(level = AutomationLevel.FULL.name).takeIf { action.value.isEmpty() }
+        SettingsCommand.REASONING -> copy(reasoningEffort = action.value).takeUnless { provider == SettingsProvider.LOCAL }
+        SettingsCommand.WEB_TOOLS -> action.value.toBooleanStrictOrNull()?.let { copy(webTools = it) }
+            ?.takeUnless { provider == SettingsProvider.LOCAL }
+        SettingsCommand.SHIZUKU_TOOLS -> action.value.toBooleanStrictOrNull()?.let { copy(shizukuTools = it) }
+            ?.takeIf { level == AutomationLevel.FULL.name && provider != SettingsProvider.LOCAL }
+        SettingsCommand.AUTO_START -> action.value.toBooleanStrictOrNull()?.let { copy(autoStart = it) }
+        else -> null
     }
 
-    if (isExportingFeedbackBundle) {
-        AlertDialog(
-            onDismissRequest = {},
-            title = { Text(stringResource(SettingsR.string.about_feedback_confirm_title)) },
-            text = {
-                Column {
-                    CircularProgressIndicator(modifier = Modifier.fillMaxWidth())
-                    Text(stringResource(SettingsR.string.about_feedback_exporting))
-                }
-            },
-            confirmButton = {},
-        )
+private suspend fun SettingsViewModel.modelAction(activity: Activity, action: SettingsAction): Boolean {
+    if (action is SettingsAction.EnabledModels) return enableModels(action.models)
+    if (action is SettingsAction.Service) {
+        return !showingModels && saveProvider(action.id, action.name, action.endpoint, action.model, action.label, action.credential)
     }
+    if (action is SettingsAction.Key) {
+        return !showingModels && saveKey(action.id, action.label, action.credential)
+    }
+    if (action !is SettingsAction.Command) return false
+    if (showingModels) {
+        return when (action.type) {
+            SettingsCommand.DISMISS_MODELS -> {
+                dismissModels()
+                true
+            }
+            SettingsCommand.SELECT_MODEL -> selectModel(action.value)
+            SettingsCommand.VERIFY_CONNECTION -> verify(action.value)
+            SettingsCommand.REFRESH_MODELS -> discover(automatic = false)
+            else -> false
+        }
+    }
+    return when (action.type) {
+        SettingsCommand.PROVIDER -> changeProvider(action.value)
+        SettingsCommand.REMOVE_PROVIDER -> removeProvider(action.value)
+        SettingsCommand.SELECT_KEY -> selectKey(action.value)
+        SettingsCommand.REMOVE_KEY -> removeKey(action.value)
+        SettingsCommand.REFRESH_MODELS -> discover(automatic = false)
+        SettingsCommand.MANUAL_MODEL -> manualModel(action.value)
+        SettingsCommand.VERIFY_CONNECTION -> verify(action.value)
+        SettingsCommand.KEY_PORTAL -> {
+            if (provider != SettingsProvider.OFFICIAL) return false
+            activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://open.bigmodel.cn/usercenter/proj-mgmt/apikeys")))
+            true
+        }
+        SettingsCommand.DOWNLOAD -> download()
+        SettingsCommand.LOGIN -> signIn(activity)
+        SettingsCommand.LOGOUT -> signOut()
+        SettingsCommand.SHOW_MODELS -> showModels()
+        SettingsCommand.OPEN_MEMBERSHIP -> {
+            if (!unlocked) return false
+            navigateTo(SettingsPage.Membership)
+            true
+        }
+        else -> false
+    }
+}
 
-    uiState.updateDialogState?.let { state ->
-        AlertDialog(
-            onDismissRequest = { viewModel.dismissUpdateDialog() },
-            title = {
-                Text(
-                    stringResource(SettingsR.string.m3t_updates_found) + " ${state.entry.versionTag}",
-                )
-            },
-            text = {
-                Text(state.entry.body.ifBlank { stringResource(SettingsR.string.m3t_updates_no_changelog) })
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        viewModel.dismissUpdateDialog()
-                        viewModel.handleDownload(state.entry)
-                    },
-                ) {
-                    Text(stringResource(SettingsR.string.about_check_updates))
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = {
-                        viewModel.dismissUpdateDialog()
-                        onNavigate(Routes.UpdateHistory.route)
-                    },
-                ) {
-                    Text(stringResource(SettingsR.string.about_changelog))
-                }
-            },
-        )
+@Composable
+private fun AppearanceState.project(): SettingsAppearance {
+    val dark = theme == "dark" || (theme == "system" && isSystemInDarkTheme())
+    val swatches = availablePalettes.map { style ->
+        val colors = style.previewColors(dark)?.let { preview ->
+            listOf(preview.primary, preview.secondary, preview.tertiary).map {
+                it.toArgb().toLong() and 0xffffffffL
+            }
+        }.orEmpty()
+        SettingsSwatch(style.storageKey, colors)
     }
-
-    uiState.errorDialogState?.let { state ->
-        AlertDialog(
-            onDismissRequest = { viewModel.dismissErrorDialog() },
-            title = { Text(stringResource(SettingsR.string.about_check_failed)) },
-            text = { Text(state.message) },
-            confirmButton = {
-                TextButton(onClick = { viewModel.dismissErrorDialog() }) {
-                    Text(stringResource(SettingsR.string.action_ok))
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = {
-                        viewModel.dismissErrorDialog()
-                        onNavigate(Routes.UpdateHistory.route)
-                    },
-                ) {
-                    Text(stringResource(SettingsR.string.about_changelog))
-                }
-            },
-        )
-    }
-
-    uiState.upToDateDialogState?.let { state ->
-        AlertDialog(
-            onDismissRequest = { viewModel.dismissUpToDateDialog() },
-            title = { Text(stringResource(SettingsR.string.about_up_to_date)) },
-            text = {
-                Text(
-                    stringResource(SettingsR.string.about_current_version_format, state.currentVersion),
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = { viewModel.dismissUpToDateDialog() }) {
-                    Text(stringResource(SettingsR.string.action_ok))
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = {
-                        viewModel.dismissUpToDateDialog()
-                        onNavigate(Routes.UpdateHistory.route)
-                    },
-                ) {
-                    Text(stringResource(SettingsR.string.about_changelog))
-                }
-            },
-        )
-    }
-
-    uiState.downloadOptionsDialogState?.let { state ->
-        AlertDialog(
-            onDismissRequest = { viewModel.dismissDownloadOptionsDialog() },
-            title = { Text(stringResource(SettingsR.string.m3t_updates_choose_source)) },
-            text = {
-                Column {
-                    state.options.forEach { option ->
-                        TextButton(
-                            onClick = {
-                                viewModel.dismissDownloadOptionsDialog()
-                                viewModel.openReleaseUrlWithFeedback(option.second)
-                            },
-                            modifier = androidx.compose.ui.Modifier.fillMaxWidth(),
-                        ) {
-                            Text(option.first)
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { viewModel.dismissDownloadOptionsDialog() }) {
-                    Text(stringResource(SettingsR.string.action_cancel))
-                }
-            },
-        )
-    }
+    return SettingsAppearance(
+        theme, palette.storageKey, swatches, dark, amoled, fontFamily, fontScale.toDouble(),
+        plainMessages, expandThinking, codeWrap, codeNumbers, codeCollapse,
+    )
 }

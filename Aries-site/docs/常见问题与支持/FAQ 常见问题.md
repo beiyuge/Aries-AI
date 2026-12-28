@@ -21,57 +21,7 @@
 
 ## 系统架构概览
 
-在深入具体问题之前，先了解 Aries AI 的整体架构，有助于理解各问题之间的关联：
-
-```mermaid
-flowchart TD
-    subgraph UserLayer["👤 用户交互层"]
-        MainUI[MainActivity 主对话界面]
-        FloatingChat[FloatingChatService 悬浮窗]
-        VoiceInput[语音输入模块]
-    end
-
-    subgraph AutomationCore["⚙️ 自动化核心层"]
-        Agent[UiAutomationAgent Agent 主循环]
-        Parser[ActionParser 动作解析器]
-        Executor[ActionExecutor 动作执行器]
-        Config[AgentConfiguration 配置管理]
-    end
-
-    subgraph ToolSystem["🔧 工具系统层"]
-        ToolReg[ToolRegistration 工具注册中心]
-        UITools[UI 工具: tap/swipe/input_text/click_element 等]
-        AppTools[应用工具: launch_app/get_installed_apps]
-        SysTools[系统工具: wait/finish]
-        ExtTools[扩展工具: 网络/文件系统]
-    end
-
-    subgraph PlatformLayer["📱 平台执行层"]
-        VirtualDisplay[VirtualDisplayController 虚拟屏]
-        Shizuku[ShizukuBridge 系统级交互]
-        Accessibility[AccessibilityService 无障碍服务]
-    end
-
-    subgraph ExternalLayer["☁️ 外部服务层"]
-        AutoGlmClient[AutoGlmClient API 客户端]
-        LLM[大语言模型 GPT-4V/GLM-4V 等]
-        SpeechEngine[Sherpa-onnx 本地语音识别]
-    end
-
-    UserLayer --> AutomationCore
-    AutomationCore --> ToolSystem
-    ToolSystem --> PlatformLayer
-    AutomationCore --> ExternalLayer
-    PlatformLayer --> VirtualDisplay
-    PlatformLayer --> Shizuku
-    PlatformLayer --> Accessibility
-    ExternalLayer --> LLM
-    ExternalLayer --> SpeechEngine
-```
-
-> **架构说明**：Aries AI 采用分层架构设计。用户通过主界面或悬浮窗发起任务，自动化核心层（Agent 主循环）负责协调整个流程：采集屏幕状态 → 调用大模型推理 → 解析动作指令 → 通过工具系统分发执行。平台执行层提供三种执行通道（虚拟屏/Shizuku/无障碍服务），外部服务层负责与 AI 模型和语音引擎交互。各层职责清晰，便于维护和扩展。
-
----
+Rust 主循环负责任务与工具决策，Flutter 展示任务详情、结果和自动化偏好，Android 负责设备交互和系统能力。参见[技术总览](../TECHNICAL_OVERVIEW.md)。
 
 ## 自动化执行流程
 
@@ -125,58 +75,7 @@ sequenceDiagram
 
 ## 工具系统架构
 
-Aries AI 提供了丰富的工具集，供 AI 模型在自动化任务中调用：
-
-```mermaid
-flowchart LR
-    subgraph Registration["ToolRegistration 工具注册中心"]
-        direction TB
-        RegisterAll["registerAllTools()"]
-        RegUI["registerUITools()"]
-        RegApp["registerAppTools()"]
-        RegSys["registerSystemTools()"]
-    end
-
-    subgraph UITools["UI 交互工具 (15个)"]
-        Tap["tap - 坐标点击"]
-        Swipe["swipe - 滑动"]
-        Screenshot["screenshot - 截图"]
-        GetUITree["get_ui_tree - UI树获取"]
-        InputText["input_text - 文本输入"]
-        ClickElement["click_element - 元素点击"]
-        SetInputText["set_input_text - 定位输入"]
-        WaitElement["wait_for_element - 等待元素"]
-        PressBack["press_back - 返回键"]
-        PressHome["press_home - Home键"]
-        PressKey["press_key - 按键"]
-        GetPageInfo["get_page_info - 页面信息"]
-        GetCurrentApp["get_current_app - 当前应用"]
-        ScrollElement["scroll_to_element - 滚动查找"]
-        FindElements["find_elements - 查找元素"]
-    end
-
-    subgraph AppTools["应用管理工具 (3个)"]
-        LaunchApp["launch_app - 启动应用"]
-        InstalledApps["get_installed_apps - 已安装列表"]
-        CurrentPkg["get_current_package - 当前包名"]
-    end
-
-    subgraph SysTools["系统工具 (2个)"]
-        Wait["wait - 等待"]
-        Finish["finish - 完成任务"]
-    end
-
-    RegisterAll --> RegUI
-    RegisterAll --> RegApp
-    RegisterAll --> RegSys
-    RegUI --> UITools
-    RegApp --> AppTools
-    RegSys --> SysTools
-```
-
-> **工具系统说明**：`ToolRegistration` 是工具注册中心，在初始化时通过 `registerAllTools()` 统一注册所有可用工具。每个工具包含三个核心要素：名称（name）、危险检查（dangerCheck）、描述生成器（descriptionGenerator）和执行器（executor）。AI 模型输出的动作指令最终会匹配到对应工具的 executor 进行实际执行。UI 工具类占比最大（15 个），覆盖了移动端常见的所有交互操作。
-
----
+工具由当前任务阶段决定。模型只能使用收到的工具和参数，主循环将实际结果作为回执交给下一轮。工具范围和失败处理见[工具系统架构](../AI%20工具框架/工具系统架构.md)。
 
 ## 基础问题
 
@@ -479,64 +378,15 @@ private fun shouldUseShizukuInteraction(): Boolean {
 2. **Shizuku 通道** → 次优先，非虚拟屏下的系统级交互
 3. **无障碍服务通道** → 兜底方案，兼容性最广
 
-### Q22: 系统提示词是如何构建的？
+### Q22 如何控制自动化模型的思考强度和工具选择？
 
-**A:** `PromptTemplates` 负责构建发送给大模型的系统提示词：
+点输入栏的「思考」或进入「设置 → 自动化偏好」。七档分别为 `minimal`、`low`、`medium`、`high`、`xhigh`、`max`、`ultra`，用于下一次在线对话和自动化。支持情况取决于提供商和模型。
 
-```kotlin
-fun buildSystemPrompt(
-        screenW: Int,
-        screenH: Int,
-        config: Any?,
-        enforceDesc: Boolean = false,
-): String {
-    // 计算屏幕宽高比
-    val ratio = if (screenW > 0 && screenH > 0) {
-        val d = gcd(screenW, screenH)
-        "${screenW / d}:${screenH / d}"
-    } else "1:1"
+主助手可在一轮中同时请求多项读取和设备任务。任务按顺序占用设备。子 Agent 每轮只能执行一项操作，也可以合并多项读取。整组无法执行时先提示模型重选。多次失败请检查接口是否支持 Chat Completions 工具协议，参阅[工具格式](../自动化引擎/动作解析器%20(ActionParser).md)。
 
-    return """# 移动 UI 自动化核心提示词
+### Q23 工具怎样分类
 
-请直接输出动作，不要输出其他说明。
-输出格式：
-<answer>
-	do(action="操作名", 参数="值", desc="动作简述")
-</answer>
-
-动作说明：
-- 启动应用: do(action="Launch", app="应用名", desc="启动XXX")
-- 点击: do(action="Tap", element=[500,300], desc="点击搜索框")
-- 输入: do(action="Type", text="内容", desc="输入内容")
-- 滑动: do(action="Swipe", start=[500,800], end=[500,200], desc="向上滑动")
-..."""
-}
-```
-> Source: [PromptTemplates.kt](https://github.com/ZG0704666/Aries-AI/blob/main/app/src/main/java/com/ai/phoneagent/core/templates/PromptTemplates.kt#L36-L80)
-
-> **设计意图**：提示词要求模型直接输出结构化动作指令（do 格式），而非自然语言描述，确保动作解析器能精确提取操作参数。同时传递屏幕分辨率和宽高比信息给模型，提高坐标点击的准确度。
-
-### Q23: 工具系统如何注册和分类？
-
-**A:** 核心注册逻辑在 `ToolRegistration` 中：
-
-```kotlin
-object ToolRegistration {
-    fun registerAllTools(handler: AIToolHandler, context: Context) {
-        registerUITools(handler, context)    // 15 个 UI 工具
-        registerAppTools(handler, context)   // 3 个应用工具
-        registerSystemTools(handler, context) // 2 个系统工具
-        registerNetworkTools(handler, context) // 网络扩展工具
-        registerFileTools(handler, context)    // 文件系统扩展工具
-    }
-}
-```
-> Source: [ToolRegistration.kt](https://github.com/ZG0704666/Aries-AI/blob/main/app/src/main/java/com/ai/phoneagent/core/tools/ToolRegistration.kt#L46-L65)
-
-每个工具注册时包含三个核心回调：
-- **`dangerCheck`**: 检查操作是否有风险（如涉及支付）
-- **`descriptionGenerator`**: 生成人类可读的操作描述
-- **`executor`**: 实际执行逻辑，返回 `ToolResult`
+`aries-model/src/catalog.rs` 同时定义可用范围、参数和校验规则。选屏、启动、普通界面和时间选择器有各自的工具范围。`observe_image`、`note` 和 `interact` 返回本轮结果后仍可继续任务。
 
 ### Q24: 模型调用的超时配置是什么？
 
@@ -792,33 +642,9 @@ adb install app/build/outputs/apk/debug/app-debug.apk
 
 详见 [构建指南](../BUILDING.md)
 
-### Q36: 如何添加新的工具？
+### Q36 如何添加新的工具
 
-**A:** 添加工具步骤：
-
-1. 在 `core/tools/` 目录创建新的工具类
-2. 在 `ToolRegistration.kt` 中注册工具，参考现有模式：
-
-```kotlin
-handler.registerTool(
-    name = "your_tool_name",
-    dangerCheck = { false },
-    descriptionGenerator = { tool -> "工具描述" },
-    executor = { tool ->
-        // 实现执行逻辑
-        ToolResult(
-            toolName = tool.name,
-            success = true,
-            result = StringResultData("执行结果")
-        )
-    }
-)
-```
-> Source: [ToolRegistration.kt](https://github.com/ZG0704666/Aries-AI/blob/main/app/src/main/java/com/ai/phoneagent/core/tools/ToolRegistration.kt#L72-L109)
-
-3. 在 `registerAllTools()` 方法中调用新的注册方法
-4. 编写单元测试
-5. 更新文档
+在 `aries-model` 定义工具及参数，在 `aries-agent` 处理请求和回执，在 `aries-policy` 增加策略测试。需要设备能力时才扩展 Android 执行层。还要验证参数错误、页面变化、取消以及操作结果未知时的处理。
 
 ### Q37: 如何调试 Aries AI？
 

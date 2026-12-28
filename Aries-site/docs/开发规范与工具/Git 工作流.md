@@ -317,14 +317,14 @@ Closes #005" \
 - 支持detail参数(minimal/summary/full)
 
 ### 影响范围
-- `ToolRegistration.kt` - 新增工具注册
+- `catalog.rs` - 新增工具注册
 - `PhoneAgentAccessibilityService.kt` - 新增getUiHierarchy方法
 
 ## 测试
 
 ### 单元测试
 - [x] ScreenshotCacheTest通过
-- [x] ToolRegistrationTest通过
+- [x] `cargo test -p aries-model` 通过
 - [x] 测试覆盖率≥70%
 
 ### 集成测试
@@ -436,7 +436,7 @@ flowchart LR
 
 2. **第42行**：缺少异常处理
    - 建议：添加try-catch块
-   - 位置：`ToolRegistration.kt:42`
+   - 位置：`catalog.rs:42`
 ```
 
 > Source: [Aries-site/docs/开发规范与工具/Git%20工作流.md](https://github.com/ZG0704666/Aries-AI/blob/main/Aries-site/docs/开发规范与工具/Git%20工作流.md#L272-L295)
@@ -544,7 +544,7 @@ git merge feature/xxx-张三
 git status
 # 输出示例：
 # both modified:   app/src/main/java/.../ScreenshotCache.kt
-# both modified:   app/src/main/java/.../ToolRegistration.kt
+# both modified:   rust/crates/aries-model/src/catalog.rs
 
 # 4. 打开冲突文件，冲突标记如下：
 # <<<<<<< HEAD

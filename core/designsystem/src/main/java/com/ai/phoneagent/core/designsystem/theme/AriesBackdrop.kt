@@ -3,7 +3,11 @@ package com.ai.phoneagent.core.designsystem.theme
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -12,7 +16,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.res.colorResource
+import androidx.compose.ui.res.dimensionResource
 import com.ai.phoneagent.core.designsystem.R
 import com.ai.phoneagent.core.designsystem.theme.glass.LocalAriesGlassBackdrop
 import com.kyant.backdrop.backdrops.layerBackdrop
@@ -23,12 +29,23 @@ import com.kyant.backdrop.backdrops.rememberLayerBackdrop
  *
  * @property dark 是否为深色模式。
  * @property amoled 是否为 AMOLED 纯黑模式（此时不绘制光晕）。
- * @property defaultAccent 是否使用默认强调色（决定光晕取绿色/紫色还是主题主色）。
+ * @property palette 当前强调色，保留首页页签的原始取色。
  */
-data class AriesBackdropStyle(val dark: Boolean, val amoled: Boolean, val defaultAccent: Boolean)
+data class AriesBackdropStyle(
+    val dark: Boolean,
+    val amoled: Boolean,
+    val palette: ThemeColorStyle,
+) {
+    fun composerScrim(colors: ColorScheme): Color =
+        if (!dark && palette == ThemeColorStyle.FOREST) {
+            colors.primary.copy(alpha = .15f).compositeOver(colors.surface)
+        } else {
+            colors.background
+        }
+}
 
 /** 当前背景样式，由 [AriesMaterialTheme] 向下提供。 */
-val LocalAriesBackdrop = staticCompositionLocalOf { AriesBackdropStyle(false, false, true) }
+val LocalAriesBackdrop = staticCompositionLocalOf { AriesBackdropStyle(false, false, ThemeColorStyle.DEFAULT) }
 
 /**
  * 背景宿主：把光晕绘制进一个 GraphicsLayer，并通过 [LocalAriesGlassBackdrop] 下发给玻璃元件。
@@ -45,8 +62,13 @@ fun AriesBackdrop(modifier: Modifier = Modifier, content: @Composable BoxScope.(
     val tertiary = MaterialTheme.colorScheme.tertiary
     val green = colorResource(if (style.dark) R.color.aries_glow_green else R.color.aries_glow_green_light)
     val purple = colorResource(if (style.dark) R.color.aries_glow_purple else R.color.aries_glow_purple_light)
-    val topColor = if (style.defaultAccent) green else primary
-    val bottomColor = if (style.defaultAccent) purple else tertiary
+    val topColor = if (style.palette == ThemeColorStyle.DEFAULT) green else primary
+    val bottomColor = if (style.palette == ThemeColorStyle.DEFAULT) purple else tertiary
+    // Fade the decorative light below the existing tab bar. The content area
+    // needs the same neutral surface that its text and controls are tested on.
+    val topInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val fadeStart = topInset + dimensionResource(R.dimen.aries_nav_height) + dimensionResource(R.dimen.m3t_spacing_sm) * 2
+    val fadeEnd = fadeStart + dimensionResource(R.dimen.m3t_spacing_xxl)
     val topAlpha = if (style.dark) .34f else .5f
     val bottomAlpha = if (style.dark) .28f else .42f
 
@@ -67,6 +89,13 @@ fun AriesBackdrop(modifier: Modifier = Modifier, content: @Composable BoxScope.(
                             listOf(bottomColor.copy(alpha = bottomAlpha), Color.Transparent),
                             center = Offset(size.width * .82f, size.height * .96f),
                             radius = size.width * 1.2f,
+                        )
+                    )
+                    drawRect(
+                        Brush.verticalGradient(
+                            listOf(background.copy(alpha = 0f), background),
+                            startY = fadeStart.toPx(),
+                            endY = fadeEnd.toPx(),
                         )
                     )
                 }

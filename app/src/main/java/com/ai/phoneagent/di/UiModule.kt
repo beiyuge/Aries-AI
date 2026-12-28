@@ -17,13 +17,13 @@
  */
 package com.ai.phoneagent.di
 
+import android.app.Application
 import com.ai.phoneagent.viewmodel.AboutViewModel
 import com.ai.phoneagent.viewmodel.AppearanceViewModel
 import com.ai.phoneagent.viewmodel.AutomationViewModel
 import com.ai.phoneagent.viewmodel.ChatViewModel
 import com.ai.phoneagent.viewmodel.SettingsViewModel
 import com.ai.phoneagent.viewmodel.UpdateHistoryViewModel
-import com.ai.phoneagent.core.tools.ToolRegistration
 import org.koin.androidx.viewmodel.dsl.viewModel
 import org.koin.dsl.module
 
@@ -31,33 +31,25 @@ import org.koin.dsl.module
  * UI 层 Koin DI 模块。
  *
  * 绑定：
- * - [ChatViewModel] — 聊天附件管理的 AndroidViewModel。
+ * - [ChatViewModel] — 聊天会话、附件和请求生命周期。
  *
  * AboutViewModel / UpdateHistoryViewModel 通过 `get()` 从 [appModule] 解析
  * [com.ai.phoneagent.updates.ReleaseRepository]，而非直接实例化。
  */
 val uiModule = module {
 
-    // ChatViewModel 是 AndroidViewModel；Koin 的 viewModel {} 块会自动处理 Application 参数。
-    viewModel { ChatViewModel(get()) }
+    factory { com.ai.phoneagent.home.ChatClient(get<Application>(), get(), get(), get()) }
+    viewModel { ChatViewModel(get(), get(), get(), get(), get(), get()) }
     viewModel {
         AutomationViewModel(
             application = get(),
             appPrefsRepository = get(),
-            automationResultsRepository = get(),
-            toolRegistration = get<ToolRegistration>(),
-            liveNotification = get(),
-            automationOverlay = get(),
-            appPackageManager = get(),
-            screenshotOverlayGuard = get(),
-            promptTemplates = get(),
-            localMnnInferenceEngine = get(),
+            runtime = get(),
             modelScopeModelDownloader = get(),
-            virtualScreenPreviewOverlay = get(),
         )
     }
-    viewModel { SettingsViewModel(get(), get(), get(), get(), get()) }
+    viewModel { SettingsViewModel(get(), get(), get(), get()) }
     viewModel { AppearanceViewModel(get(), get()) }
     viewModel { AboutViewModel(get(), get(), get()) }
-    viewModel { UpdateHistoryViewModel(get(), get()) }
+    viewModel { UpdateHistoryViewModel(get()) }
 }

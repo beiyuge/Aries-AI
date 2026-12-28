@@ -1,744 +1,211 @@
 # 自动化 Agent 主循环
 
-Aries AI 自动化系统的核心调度引擎，负责驱动「截图采集 → 模型推理 → 动作解析 → 动作执行 → 反馈修复」的闭环自动化流程。
+在首页输入「定个闹钟」，Aries 会先询问时间。输入「打开日历，查看本周安排」，Aries 才需要观察界面和调用模型。Aries 根据指令自动选择处理方式。
 
-## 概述
+## 先判断任务需要什么
 
-`UiAutomationAgent` 是整个 Aries AI 自动化系统的中枢控制器。它实现了一个基于 **观察-推理-执行循环（Observation-Reasoning-Action Loop）** 的智能 Agent，能够接收用户的自然语言任务描述，自动完成 Android 设备上的 UI 操作。
+### 设置单次闹钟
 
-### 核心能力
+1. 在首页单独发送「定个闹钟」，不附加图片或文件。也可以直接说「帮我定个早上七点半的闹钟」。
+2. 悬浮窗可用时，直接在卡片上输入，无需返回任务页。悬浮窗不可用时，使用应用内对话框。没有给出时间时，用 24 小时制输入 `0730` 或 `07:30`。已识别的时间会预填，仍可修改。
+3. 核对预览中的日期和时刻，点「设置闹钟」。取消时不会发出请求。
+4. 若系统提示选择时钟应用，请先选择。看到「已提交给系统时钟」后，在时钟应用中核实实际结果。
 
-- **多模态感知**：并行采集设备截图和 UI 树（无障碍层级结构），构建完整的界面状态描述
-- **AI 模型决策**：将界面状态发送给 AI 模型（支持 AutoGLM 远程 API 和本地 MNN 推理），由模型输出下一步应执行的动作
-- **动作解析与执行**：解析模型输出的结构化动作指令，分发到虚拟屏、Shizuku 或无障碍服务通道执行
-- **失败自修复**：当动作执行失败或输出格式异常时，自动构造修复提示请求模型重新生成
-- **上下文管理**：维护对话历史，通过三种策略（移除图片、Token 估算裁剪、对话轮数裁剪）防止上下文溢出
-- **进度可视化**：通过悬浮窗（AutomationOverlay）实时展示步骤进度、思考过程和执行状态
+`aries-agent/src/entry.rs` 调用 `alarm.rs` 识别完整的单次创建指令。配置在线模型后，先由主助手识别用户委托，再交给子 Agent。使用本地模型或没有在线密钥时，首页可直接识别这类无附件指令。快捷入口无需读取屏幕或开启无障碍服务。「完全」档下，明确有效的时间会直接提交。「智能」档仅在任务卡已通过独立审批且原话与提议的日期、时间一致时直接提交。智能档的离线入口保留手动确认，缺少时间仍需填写。修改、删除、查询、重复闹钟和多步任务不走该入口。
 
-### 使用场景
+**为什么有时不能指定明天？** 这里使用 `AlarmClock.ACTION_SET_ALARM`，只传小时、分钟和跳过时钟界面的请求。它只能表达下一次响铃。假设现在是今天早上 6 点，下一次 7 点半仍在今天。「明天早上七点半」会因日期不符被拦下。若已过今天的 7 点半，则可提交明天的 7 点半。需要指定其他日期时，请在时钟应用内设置。
 
-- 通过自然语言指令操作手机应用（如「帮我在微信中给张三发一条消息」）
-- 跨应用自动化工作流（如「打开淘宝搜索某商品并截图」）
-- 需要后台静默执行的自动化任务（虚拟屏模式）
+系统接口没有「已保存」回调。找不到时钟、权限被拒或无法确认请求是否送达时，应用会提示原因。遇到结果不明的情况，请先核实，避免重复创建。
 
-### 设计原则
+有些系统时钟收到请求后仍会打开「添加闹钟」。如果无障碍已经连接，Aries 会短暂检查由本次请求打开的系统时钟窗口。只有识别出新建页面、单次响铃、选中的时间和唯一的保存按钮时，才会继续处理已经确认的请求。它不会再发一次系统请求，也不会在旧的编辑页、应用选择器或其他应用上点保存。保存前会再次核对日期和时间。提交后仍需以系统时钟为准。
 
-`UiAutomationAgent` 采用了清晰的分层架构，将不同职责拆分到独立组件中：
+### 执行界面任务
 
-- **配置层**：`AgentConfiguration` — 统一管理所有可调参数
-- **解析层**：`ActionParser` — 解析模型输出的结构化动作
-- **执行层**：`ActionExecutor` — 按通道优先级执行具体动作
-- **缓存层**：`ScreenshotManager` — 截图缓存、节流与压缩优化
-- **模板层**：`PromptTemplates` — 构造系统提示词与修复提示词
+在「设置 → 模型与 API」配置模型，在「设置 → 系统权限」检查无障碍及已连接的 Shizuku 授权。普通任务可直接说「打开日历，查看本周安排」。若要保留主屏，请说「在后台打开日历，查看本周安排」。
 
-这种分层设计确保了各组件的单一职责和可测试性，Agent 本身仅负责协调流程。
+| 任务要求 | 启动条件和行为 |
+|---|---|
+| 普通界面操作 | 需要无障碍服务。已连接并授权的 Shizuku 可辅助操作，否则使用无障碍主屏输入。 |
+| 明确要求后台或隔离 | 需要无障碍、已授权的 Shizuku 和设备的虚拟屏支持。隔离不可用时提示原因，不转到主屏继续输入。 |
+| 授权尚未完成 | 打开「设置 → 系统权限」手动授权。授权 Shizuku 和通过它开启无障碍是两次独立操作。 |
 
-## 架构
+`ExecutionPlan.resolve` 识别单次系统闹钟并检查设备能力。界面任务的前后台选择由模型参数决定。比如「打开后台管理」中的「后台」可以是页面名称，应用不会按关键词将它送到虚拟屏。虚拟屏隔离效果仍受 Android 版本、ROM 和目标应用兼容性影响。
 
-### 整体架构图
+### 主助手与自动化子 Agent
+
+用户只需在对话里描述目标。Rust 从完整的 `tool_calls` 组装并校验主助手的请求。普通文字、思考片段和历史控制标记不会触发手机操作。以下是 `run_automation` 的参数示例。
+
+```json
+{"instruction":"打开日历，查看本周安排","background":true}
+```
+
+主助手每轮最多发出 8 个调用，可以同时请求时间、网页等读取和多项独立任务。先核对整组，再执行读取并逐一提交设备任务。设备任务经核验成功（`SUCCEEDED`）后可以继续。若带 `inspect_app` 的查看任务返回 `OBSERVED`，同一批只能接着执行同样指定了查看范围的任务。遇到第一个通用操作即停止，后续任务一并标记为已中断。没有限定范围的观察、仅已提交、模型自报完成、失败、取消或结果不明也会中断后续任务。已使用过网页或搜索结果的请求需要用户明确启动手机操作。主助手只接收与调用 ID 配对的结果。设备结果包含状态、步数、摘要及是否核验。用户切换会话时仍只写回原会话。切换账号或服务后，旧任务的结果不会发给新服务。
+
+仅请求读取时，主助手最多进行四轮工具调用。收到设备结果后只请求文字总结。模型在一次完整回复里声明工具却没有可用调用时，先让它重新选择一次，保留之前成功的回执，忽略这次无效请求。在正常聊天中，模型可以直接回答。
+
+### 只查看指定应用的内容
+
+例如「打开美团，看看首页有哪些吃的」。用户直接说出需求即可。主助手可以在同一个 `run_automation` 调用里指定 `inspect_app`。
+
+```json
+{"instruction":"打开美团，看看首页有哪些吃的","background":true,"inspect_app":"美团"}
+```
+
+1. `inspect_app` 填指令中出现的应用名或完整包名。Android 在本机解析，Rust 核对目标。启动后只读取指定应用的窗口。若跳到其他应用，先短暂等待，仍不匹配就结束，不把其他应用的文字交给模型。
+2. 子 Agent 可以等待加载、读取可见文字、查找元素、读取列表或请求当前画面。前后台都只允许启动一次目标应用。即使使用「完全」档，查看任务也不能点击、输入、滑动、切换应用或提交订单。确实需要操作的任务省略 `inspect_app`。
+3. 子 Agent 读到相关文字后，用 `report_visible` 选择当前画面中读过的元素编号。设备提取对应原文，任务显示「已读取页面文字」。主助手可以引用这些摘录。若没有显示首页标记，仅凭应用名不能判断当前一定在首页。
+4. 页面文字不足、只看到图片或需要自由说明时，子 Agent 可以用 `finish` 汇报已观察到的内容和限制。界面标明结果来自模型。没有读到有效内容时不能直接报完成。
+
+### 模型怎样选屏
+
+- `true` 表示使用虚拟屏，`false` 表示使用主屏。手动确认、自动启动和从同一条消息重试时都保留这个值。该参数不能修改确认档位或授予系统权限。
+- 普通界面任务若还没有选屏，Rust 只提供 `select_display`，模型传入 `background`，可同时指定 `app`。这次请求不含屏幕内容，只有选屏且连接成功后才会读取目标应用。
+- 选屏参数不合法时，请求模型重新选择，期间不会派发设备输入。连接后不能更换屏幕。需要核验列表的完整单次闹钟流程默认使用主屏，显式指定的后台参数仍然有效。
+
+## 工具目录与屏幕读取
+
+Android 采集当前可见元素的标签、控件类型、启用和选中状态，并保留本机定位信息。选屏后，通用任务在应用启动、窗口切换、系统跳转和闹钟编辑期间使用同一份工具目录。每次调用都要检查当前窗口是否满足条件。模型可以分页查看界面或用 `find_element` 查找目标，二者使用同一份快照中的元素编号。界面切换后要重新读取，不能把旧编号用于新页面。
+
+如果切换应用时出现「打开方式」「是否允许打开」等系统弹窗，`read_screen` 可以刷新当前窗口。助手从可点击元素中选择对应应用或「仅此一次」，用 `tap` 和元素 ID 确认。执行前会再次核对窗口和节点。弹窗消失时本次点击失效，不会落到后面的页面。系统窗口不允许截图、坐标操作、输入或滑动，锁屏、安装和敏感权限弹窗仍需本人处理。跳转结束后要重新读屏核对目标应用，弹窗本身不能证明任务完成。
+
+系统分享面板和打开文件时的应用选择器可能由同一个系统组件显示。只有「选择一个应用」等泛化标题时，还要有「仅此一次」等跳转选项。出现明确的分享或发送提示时交由用户处理。即使按钮显示普通的应用名，本机也会检查其无障碍描述和动作标识，避免直接触发发送或付款。
+
+`select_display` 只在选屏阶段可用。明确限定的 `inspect_app` 任务保持只读。需要点击跳转确认时，主助手应创建通用任务。任务落在 Aries 自身窗口或空白虚拟屏时，读取会刷新窗口，仍无可用目标就返回 `no_surface`，不会操作 Aries 自身。
+
+自动化子 Agent 同一轮可合并最多 8 个只读调用，在同一份观察上分别求值并返回结果。多个操作，或把读取和操作放在一起，会整批拒绝，跳过所有设备动作。Rust 通过 `retry_tools` 告诉模型重新选择。空调用或无效格式也先重试。重试次数受限，连续无进展时才请用户检查。接口鉴权失败和已派发但结果不明的操作单独处理，不能当作格式问题重放。
+
+推荐轮播刷新时，虚拟屏可以直接读取已核对窗口的无障碍文字。截图和界面内容不一致时会丢弃该图。仅查询包名、尺寸或元素数量时，只要窗口、应用、焦点、尺寸及读取权限仍符合要求，可以使用最新的元数据。这项例外不适用于包含文字或截图的混合查询，也不能授权设备输入。
+
+聊天和自动化共用「模型与 API」中选定的提供商、密钥和模型。自动发现的目录只表示服务返回了该 ID，实际工具与图片能力还取决于接口。详见[提供商与模型选择](../多模型接入/多模型接入总览.md)。
+
+## 调节模型思考
+
+点首页输入栏的「思考」，在原位置滑动选择档位。也可以进入「设置 → 自动化偏好」。新值应用于下一次在线对话与自动化请求。旧配置的默认档迁移为 `medium`，旧关闭档迁移为 `minimal`。本地模型、正在生成或任务运行中不能调整。
+
+| 请求强度 | 自动化单轮模型请求上限 |
+|---|---|
+| `minimal` | 45 秒 |
+| `low` | 60 秒 |
+| `medium` | 90 秒 |
+| `high` | 150 秒 |
+| `xhigh` | 180 秒 |
+| `max` | 240 秒 |
+| `ultra` | 300 秒 |
+
+实际等待还受任务总时限、空闲超时和网络限制。支持分档的兼容服务接收 `reasoning_effort`。DeepSeek 官方接口同时收到 `thinking.type=enabled`，同一轮工具调用的 `reasoning_content` 会随对应助理消息原样回传。普通历史消息只带正文。提供商可以合并多个档位，部分服务只支持开关。仅当服务明确拒绝某个参数时才移除对应字段。
+
+参考 [DeepSeek 思考模式](https://api-docs.deepseek.com/guides/thinking_mode/) 和[官方协议实现](https://github.com/deepseek-ai/deepseek-recipe/blob/935817c66f5d6e64838f419692545f06787e485f/deepseek-recipe/src/protocol/reasoning.rs)。
+
+## 在悬浮窗中处理提示
+
+执行跨应用任务时，悬浮窗顶部显示当前步数和状态。拖动标题可以让开目标控件，轻点标题可以收起或展开。暂停、继续和停止都能在卡片内完成。任务有新问题时，卡片会自动展开。隔离屏任务的预览也在这张卡片中。暂停、接管或核实时，可在预览中点击、滑动、返回或回到隔离屏主页。
+
+| 状态 | 用户可以做什么 | 引擎接下来做什么 |
+|---|---|---|
+| 等待确认 | 核对应用、操作和目标，点「允许一次」或「拒绝并停止」 | 重新读取目标，确认仍匹配后执行。拒绝则结束本次任务。 |
+| 等待补充信息 | 填写缺少的信息并提交，勿输入密码或验证码 | 在下一次请求中带上回答。空白回答无法提交。 |
+| 等待接管 | 收起卡片，在目标应用中完成需要本人处理的步骤，再点「已处理，继续」 | 重新观察当前界面并继续规划。 |
+| 等待核实 | 检查上一个动作是否已生效，再点「已核实，继续」 | 根据新界面继续，避免重复派发结果不明的操作。 |
+
+悬浮窗优先通过已连接的无障碍服务显示。系统不允许显示时，可回到 Flutter 任务页。两处共用 `AutomationRuntime.submit`，每个答复必须匹配运行 ID、当前序号和提示 ID。一个窗口提交后，另一处的同一按钮失效。任务结束时窗口会退出，输入框会清空。
+
+## 操作确认方式
+
+在「设置 → 自动化偏好」里选择档位。任务开始后本次策略固定，运行、暂停或等待回复期间无法修改。旧版执行方式开关不再参与任务路由。
+
+| 档位 | 适用范围 |
+|---|---|
+| 谨慎 | 在均衡基础上，首次进入敏感应用等操作也要确认。 |
+| 均衡（默认） | 可识别的浏览、返回和普通纵向滚动可以直接执行，修改内容前询问。 |
+| 便捷 | 在均衡基础上，允许在普通输入框中编辑。 |
+| 智能 | 普通操作和提交未付款订单直接执行。发送、支付、敏感授权或删除等关键操作前暂停。 |
+| 完全 | 主动确认风险后，允许直接执行已支持的操作，包括输入、发送、提交订单、确认交易、删除和读取私密应用，可能产生费用或无法撤销。使用云端模型可能传出界面内容。 |
+
+「完全」仅适合可信的任务和模型。它不会替你授予 Android 权限、填写缺失的信息或解除系统保护。窗口、输入框、目标或必要图像发生变化时，旧操作仍会失效。已发出但结果不明的动作仍需核实。
+
+设置首页会显示当前档位和启动方式。关闭自动启动后，需点按主对话里的任务卡才能启动。这个开关独立于执行中是否询问。
+
+- 谨慎、均衡和便捷使用「普通任务倒计时启动」。仅符合条件的普通任务可以倒计时启动。
+- 智能使用「审批通过后自动启动」。审批助手核对本次请求，通过后即可启动，没有倒计时。
+- 完全使用「直接启动任务」。符合条件的任务卡立即启动，无须等待审批或倒计时。
+
+启用智能或完全档前，确认框会说明当前开关的效果。调整档位不会让之前排队的任务自动获得新的启动权限。
+
+### 智能审批
+
+在「操作确认方式」选择「智能」并确认提示。设备会根据本步工具、意图和实际控件判断是否需要暂停。普通操作不逐步调用审批模型。
+
+- **任务启动**　开启「审批通过后自动启动」时，新产生的可见任务卡先送审。审批中点「改为手动确认」即可撤回自动启动。关闭此开关后，由你点按卡片启动，执行中仍可智能审批。离开当前对话、修改草稿或切换配置会使原自动启动条件失效。
+- **普通操作**　点击、长按、双击、滑动、聚焦、输入搜索词、编辑草稿等直接执行。`intent` 只描述本步的直接效果。没有填写意图，或者使用通用的 `edit`、`commit`，不会单独触发询问。
+- **订单和付款**　选商品、加入购物车、结算和提交未付款订单可以直接执行。提交订单可能产生履约义务。订单和付款是同一个按钮，或页面明确提示下单自动扣款时，系统会暂停。未付款下单使用 `order`，付款使用 `pay`。应用可能省略扣款提示，请留意免密支付设置。
+- **关键操作**　`send`、`pay`、`authorize` 会触发确认，`credential` 会请求你在本机处理。设备还会核对控件文字、按钮子项、实际点击位置及确认弹窗。即使标为浏览，也不能替代关键操作的授权。你明确要求先询问时会保留确认。私密应用的云端读取许可独立判断。
+- **独立审批**　仅在任务卡自动启动和受限的单次闹钟流程中使用。审批助手只收到本轮有效的用户原话和一个提议，含任务指令或时钟应用及时间。不附带聊天历史、界面树、截图、工具回执或待输入文字。带附件、含网页结果、历史重试、恢复的任务卡和外部启动请求不会获得自动启动授权。
+- **审批回执**　`ApprovalAgent.kt` 单独调用当前自动化模型，云端模型可能按用量收费。只接受一次编号匹配的 `review_action`。拒绝、格式错误、调用失败或超时会转为手动确认。每次最多等待 30 秒，受任务剩余空闲时限约束。上次结果不明时仍须核实。
+- **复核目标**　点击前再次比对窗口和目标。在同一窗口里，推荐文字刷新时，如果已批准的固定浏览按钮名称、位置、控件路径和状态都没变，可以继续这一次点击。目标变更、切换窗口或暂停会使原批准失效。列表行、坐标点击和关键提交不会沿用这种宽松比对。
+- **只读任务**　查看美团首页时，限定查看的任务卡必须在原话和指令中都指定美团。批准该卡也只能查看美团。它不能点击、下单、给其他任务授权，或开启主对话的 Shizuku 查询。
+
+## 运行流程
+
+`AutomationRuntime` 持有任务和设备占用权，调用一次 `NativeAgent.run`。Rust 的 `runtime.rs` 管理选屏、时限和取消，`lib.rs` 只接收当前正在等待的事件。每轮 Android 执行一项工作，返回同一运行 ID 和序号。前台和后台使用相同的工具、策略和回执处理。
 
 ```mermaid
 flowchart TD
-    subgraph User["用户/调用层"]
-        VM[AutomationViewModel]
-        UserInput[用户自然语言任务]
-    end
-
-    subgraph Agent["UiAutomationAgent — Agent 主循环"]
-        Run[run 入口]
-        Loop[runAgentLoop 主循环]
-        SmartLaunch[智能应用启动]
-        ContextMgr[上下文管理 & trimHistory]
-        RepairLoop[动作修复循环]
-    end
-
-    subgraph Perception["感知层"]
-        SM[ScreenshotManager]
-        SC[ScreenshotCache]
-        ST[ScreenshotThrottler]
-        UIDump[UI 树采集<br/>无障碍/Shizuku/虚拟屏]
-    end
-
-    subgraph Model["模型推理层"]
-        AutoGlm[AutoGlmClient<br/>远程 API]
-        MNN[LocalMnnInferenceEngine<br/>本地推理]
-    end
-
-    subgraph Parse["解析层"]
-        AP[ActionParser]
-        PAT[ParsedAgentAction]
-    end
-
-    subgraph Execute["执行层"]
-        AE[ActionExecutor]
-        VD[虚拟屏通道]
-        SH[Shizuku 通道]
-        AS[无障碍服务通道]
-    end
-
-    subgraph Infra["基础设施"]
-        Config[AgentConfiguration]
-        PT[PromptTemplates]
-        Overlay[AutomationOverlay]
-        Bridge[ShizukuBridge]
-        VDC[VirtualDisplayController]
-    end
-
-    VM --> Run
-    UserInput --> VM
-    Run --> SmartLaunch
-    Run --> Loop
-    Loop --> SM
-    Loop --> UIDump
-    SM --> SC
-    SM --> ST
-    Loop --> ContextMgr
-    Loop --> AutoGlm
-    Loop --> MNN
-    Loop --> AP
-    AP --> PAT
-    Loop --> RepairLoop
-    RepairLoop --> AutoGlm
-    RepairLoop --> MNN
-    Loop --> AE
-    AE --> VD
-    AE --> SH
-    AE --> AS
-    AE --> Bridge
-    AE --> VDC
-    Loop --> Overlay
-    Loop --> PT
-    Loop --> Config
+    A[启动任务] --> B[绑定主屏或虚拟屏]
+    B --> C[本地读取并检查权限]
+    C --> D{是否有待核验的本地操作}
+    D -->|有| E[检查滚轮或列表的实际结果]
+    E -->|还需要下一步| F[按策略确认并复核目标]
+    E -->|核验结束| G[返回结果]
+    D -->|无| H[选择一组读取或一项操作]
+    H -->|获取内容| I[读取当前页或截图]
+    I --> G
+    H -->|请求操作| F
+    F --> J[Android 执行并返回回执]
+    J --> C
+    H -->|补充信息| K[在悬浮窗或任务页询问]
+    K --> G
+    G -->|仍有后续任务| H
+    G -->|本地任务已结束| L[保存结果并释放设备]
+    H -->|有完成证据| L
 ```
 
-- **UiAutomationAgent** 是整个架构的中心调度器，负责连接感知、推理、解析与执行各层
-- **感知层** 通过 `ScreenshotManager` 获取截图（支持缓存和节流），同时通过无障碍服务或 Shizuku 采集 UI 树
-- **模型推理层** 支持两种后端：远程 AutoGLM API (`AutoGlmClient`) 和本地 MNN 推理引擎 (`LocalMnnInferenceEngine`)
-- **解析层** 的 `ActionParser` 支持多种输出格式（`<think>/<answer>` XML 标签、中文标签、纯文本）
-- **执行层** 按优先级选择通道：虚拟屏 > Shizuku > 无障碍服务
+`aries-model` 生成工具表并按调用 ID 配对请求和结果。`frame.rs` 在每次观察后检查读取策略。`planner.rs` 处理工具选择，`device.rs` 统一处理权限确认、派发和回执。`procedures.rs` 驱动需要多次观察的列表定位和闹钟操作。图片临时保存在 Android，只在模型调用 `observe_image` 后附加。
 
-### 核心数据模型
+普通模型请求先看到目标和页面概况。通过 `read_screen` 获取控件，或通过 `find_element` 定位可见标签。点击或输入后需要新的观察证据。坐标操作要先取得当前截图。明确的单次纵向滑动收到同向位移并复查窗口后即可结束。
 
-```mermaid
-classDiagram
-    class ParsedAgentAction {
-        +String metadata
-        +String? actionName
-        +Map~String,String~ fields
-        +String raw
-    }
+### 时间滚轮如何确认
 
-    class AgentResult {
-        +Boolean success
-        +String message
-        +Int steps
-    }
+`aries-agent/src/alarm.rs` 解析完整意图，Android 按设备当地日期计算下一次响铃并解析系统时钟。编辑时，Android 保留无障碍节点绑定，把可见控件的短标签、位置和支持的动作交给 `picker.rs`。Rust 决定列、选中值和单步操作，Android 在执行前重新核对窗口、节点和位置。保存后 `alarm_scene.rs` 在设备本地核验列表行，原始节点路径不进入模型请求。
 
-    class Control {
-        <<interface>>
-        +isPaused() Boolean
-        +confirm(message: String) Boolean
-    }
+例如把「上午 08:48」调到「下午 07:50」。Aries 读取滚轮选中项，先调分钟，再调小时，最后核对上下午。每次只动一列，下一步根据新选中值决定。分钟经过 59、小时经过 12 时，时钟可能自动进位。通知栏时间、预计响铃倒计时和灰色相邻行都不能作为当前选中时间。
 
-    class AgentConfiguration {
-        +Int maxSteps
-        +Long stepDelayMs
-        +Int maxModelRetries
-        +Int maxParseRepairs
-        +Int maxActionRepairs
-        +Float temperature
-        +Int maxContextTokens
-        +Int maxUiTreeChars
-        +Int maxHistoryTurns
-        +Boolean useBackgroundVirtualDisplay
-        +Boolean useShizukuInteraction
-    }
+标准滚轮优先使用无障碍单步动作。有些时钟把每列显示为普通列表，翻页可能一次越过多个值。遇到这种列表或自绘滚轮时，优先点击相邻项，只有能辨认相邻值和行距时才拖动一行。复查时主动刷新当前窗口的滚轮及其子节点。无变化时只重读，不再次发送同一个手势。读数跳过目标、页面更换或选中值冲突时停止。悬浮窗会分别显示调整、核对和保存进度。
 
-    class ChatRequestMessage {
-        +String role
-        +ChatContent content
-    }
+「打开时钟，帮我定个晚上七点五十的闹钟」等指令保留界面流程。若进入系统时钟的添加页，Rust 会使用指令里的目标时间。明确的单次创建任务还会检查「只响一次」和保存按钮，在通过保存策略后提交一次。「智能」档的在线委托可直接进入添加页，分别审批调时与保存。调时获批后按列回读，无需为每一格重新审批。「完全」档可自动提交。仍需手动确认时，在悬浮窗或任务页核对保存目标。其他界面任务可由模型调用 `set_time`，这个动作本身只调整时间。
 
-    UiAutomationAgent --> ParsedAgentAction : 使用
-    UiAutomationAgent --> AgentResult : 返回
-    UiAutomationAgent --> Control : 依赖
-    UiAutomationAgent --> AgentConfiguration : 配置
-    UiAutomationAgent --> ChatRequestMessage : 使用
-```
+如果指令还要求返回列表核实，例如「打开手机的时钟应用，进入闹钟页面，新建一个闹钟，时间设置为明天上午10点，重复方式设为仅一次（不重复），保存后返回闹钟列表并确认该闹钟已创建」，本地流程会检查系统时钟包名、日期、添加入口和编辑器。已看到同一时间的闹钟时停止，避免重复创建。保存后只读列表，最多再等待六次。同一行的时间、单次标记和开启状态均匹配时显示已完成。保存已发出但无法核实时显示已提交，回执丢失且查不到结果时说明未确认，均不再次点击保存。
 
-> Source: [AgentModels.kt](https://github.com/ZG0704666/Aries-AI/blob/main/app/src/main/java/com/ai/phoneagent/core/agent/AgentModels.kt#L7-L12)
+### 列表定位如何确认
 
-### 执行通道架构
+例如「将第 2 个列表滑到第 37 项」。选屏和读取授权完成后，Rust 按当前快照选定列表。只有两个列表，且它们在指定方向上互不重叠时，也可以说「把右侧列表滚到第 37 项」或「上方列表滑到第 5 项」。目标已可见时不发送动作。应用支持按行定位时只请求一次直达，随后重新读取原列表。列表编号发生变化时会按窗口和控件身份重新匹配。旁边列表的内容、滚动事件和页面时钟变化都不能证明目标已到达。
 
-```mermaid
-flowchart TD
-    Action[动作指令] --> Router{执行通道选择}
+没有直达能力时，Rust 依据原列表可见范围翻页，也能按完整文字查找。每次只发送一个操作，查找最多派发 12 次，并受任务步数限制。原列表消失、内容未变化或出现反向滚动时会短暂复查，仍无法确认时结束本次定位。定位成功后，单独的定位任务直接结束，包含点击等后续步骤的任务把定位结果交还模型，由模型按需读取新画面。
 
-    Router -->|虚拟屏模式| VD[虚拟屏通道]
-    Router -->|Shizuku 模式| SH[Shizuku 通道]
-    Router -->|无障碍模式| AS[无障碍服务通道]
+悬浮窗会显示定位、翻页和核对内容的进度。协议及示例见[动作解析器](./动作解析器%20(ActionParser).md)。
 
-    subgraph VDChannel["虚拟屏通道"]
-        VD --> VD_Tap[injectTapBestEffort]
-        VD --> VD_Swipe[injectSwipeBestEffort]
-        VD --> VD_Text[injectTextOnVirtualDisplay]
-        VD --> VD_Back[injectBackBestEffort]
-        VD --> VD_Home[injectHomeBestEffort]
-    end
+在组合任务中，列表到达边界时工具会返回 `list_blocked`。模型可以改用查询、读取其他列表或补图。同一画面上重复要求无法验证的动作会被拦截。独立的定位任务则直接说明未达到目标的原因。
 
-    subgraph SHChannel["Shizuku 通道"]
-        SH --> SH_Tap[input tap x y]
-        SH --> SH_Swipe[input swipe]
-        SH --> SH_Key[input keyevent]
-        SH --> SH_Text[剪贴板 + 粘贴]
-    end
+## 恢复和停止
 
-    subgraph ASChannel["无障碍服务通道"]
-        AS --> AS_Tap[clickAwait]
-        AS --> AS_Swipe[swipeAwait]
-        AS --> AS_Text[setTextOnFocused]
-        AS --> AS_Back[GLOBAL_ACTION_BACK]
-        AS --> AS_Home[GLOBAL_ACTION_HOME]
-    end
-```
+| 情况 | 处理 |
+|---|---|
+| 窗口过渡或缺少要求的图片 | 分别等待 100、200、300、500、800、1000 毫秒重读，等待可取消，不消耗输入步数。 |
+| 派发前目标失效 | 丢弃旧授权并重新定位。首次立即重试，连续变化时按 150、300、600 毫秒退避。 |
+| 重复读取相同范围 | 新读到的有效元素编号和非空列表算作进展。仅轮播文案变化不会无限重置次数。只查看任务连续两次重复且有可用内容时，收起读取工具，请模型直接汇报。只有列表文字或截图时，仅允许给出未经核验的模型总结。 |
+| 查找无结果或分页超出范围 | 提示改用可见文字、正确的分页位置或画面。空结果不足以证明完成。 |
+| 参数无效、目标不存在、焦点不符或能力未注册 | 反馈具体原因并在有限次数内重新规划。 |
+| 输入可能已发出 | 先读屏，再提示核查。已发出的操作不会被当作安全失败重试。 |
+| 模型要求辅助动作 | `observe_image` 补图，`note` 写入本次任务笔记，`interact` 等待用户回答。页面元数据可用只读查询 `get_current_package` 和 `get_page_info`。 |
+| 超时或中断 | 模型的网络重试共用本轮时限，用户问题等待 5 分钟。到达时限显示「已超时」，其他停止原因显示「已停止」。进程退出后只恢复状态与脱敏进度，不恢复待执行动作或批准。 |
 
-执行通道的优先级选择逻辑：
-1. **虚拟屏模式**（`useBackgroundVirtualDisplay=true`）：所有操作在后台虚拟屏执行，不干扰前台用户操作
-2. **Shizuku 模式**（`useShizukuInteraction=true` 且非虚拟屏）：利用 Shizuku 的 ADB 级权限直接注入事件，绕过无障碍的局限性
-3. **无障碍模式**（默认）：通过 Android AccessibilityService 执行操作，兼容性最广但受系统限制
-
-## Agent 主循环详解
-
-### 主循环执行流程
-
-```mermaid
-sequenceDiagram
-    participant VM as AutomationViewModel
-    participant Agent as UiAutomationAgent
-    participant SM as ScreenshotManager
-    participant Model as AI 模型
-    participant Parser as ActionParser
-    participant Executor as ActionExecutor
-    participant Overlay as AutomationOverlay
-
-    VM->>Agent: run(apiKey, baseUrl, model, task, service, control, onLog)
-
-    Note over Agent: 初始化阶段
-    Agent->>Agent: 获取屏幕尺寸
-    Agent->>SM: 初始化 ScreenshotManager
-    Agent->>Agent: 检查 Shizuku/虚拟屏 就绪状态
-    Agent->>Agent: 准备虚拟屏（如启用）
-
-    Note over Agent: 进入主循环
-    Agent->>Agent: trySmartAppLaunch(task)
-    Agent->>Agent: 构建 System Prompt
-    Agent->>Overlay: 显示预览悬浮窗（虚拟屏模式）
-
-    loop 每步迭代 (step < maxSteps)
-        Agent->>Agent: ensureActive & awaitIfPaused
-
-        Note over Agent,SM: 感知阶段
-        Agent->>Agent: 刷新虚拟屏分辨率
-        Agent->>Overlay: updateProgress("读取界面")
-        Agent->>Agent: 并行采集 UI 树 + 截图
-        Agent->>SM: getOptimizedScreenshot(service)
-        SM-->>Agent: ScreenshotData
-
-        Note over Agent,Model: 推理阶段
-        Agent->>Agent: 构建多模态消息 (截图 + UI树)
-        Agent->>Agent: trimHistory(history)
-        Agent->>Overlay: updateProgress("请求模型")
-        Agent->>Model: requestModelWithRetry(messages)
-        Model-->>Agent: 模型回复
-
-        Note over Agent,Parser: 解析阶段
-        Agent->>Parser: parseWithThinking(reply)
-        Parser-->>Agent: (thinking, answer)
-        Agent->>Parser: parse(answer)
-        Parser-->>Agent: ParsedAgentAction
-
-        alt 动作 = finish
-            Agent-->>VM: AgentResult(true, message, step)
-        else 动作需要修复
-            Agent->>Agent: 动作修复循环 (最多 maxActionRepairs 次)
-            Agent->>Model: 构造修复提示词, 请求修复
-            Model-->>Agent: 修复后的动作
-        end
-
-        Note over Agent,Executor: 执行阶段
-        Agent->>Overlay: updateProgress("准备执行")
-        Agent->>Executor: execute(action, service, ...)
-        Executor-->>Agent: 执行结果 (true/false)
-
-        alt 执行失败 & 可重试
-            Agent->>Agent: 进入修复循环
-        else 执行成功
-            Agent->>Agent: delay(stepDelay + extraDelay)
-        end
-
-        Agent->>Agent: 更新历史消息中的观察结果
-    end
-
-    Agent-->>VM: AgentResult(false, "达到最大步数限制", maxSteps)
-    Agent->>Agent: cleanupVirtualDisplay (finally)
-```
-
-### 详细步骤分解
-
-主循环的每一次迭代（Step）包含以下核心阶段：
-
-#### 1. 感知阶段 —— 界面状态采集
-
-> Source: [UiAutomationAgent.kt](https://github.com/ZG0704666/Aries-AI/blob/main/app/src/main/java/com/ai/phoneagent/UiAutomationAgent.kt#L249-L287)
-
-Agent 根据当前配置选择数据采集方式：
-
-- **虚拟屏模式**：使用纯视觉驱动（`[虚拟屏模式-纯视觉驱动]`），UI 树信息由截图替代
-- **Shizuku 模式**：通过 `ShizukuBridge.dumpUiHierarchyXml()` 采集 UI 层级（可禁用仅用截图）
-- **无障碍模式**：通过 `service.dumpUiTreeWithRetry()` 采集 UI 树
-
-截图通过 `ScreenshotManager.getOptimizedScreenshot()` 获取，内部集成了缓存、节流和压缩优化。
-
-两点补充说明（与当前代码核对）：
-
-- Shizuku UI 树采集受编译期常量 `ENABLE_SHIZUKU_UI_TREE` 门控（当前源码中为 `false`，即 Shizuku 模式实际以截图驱动），且仅在「非虚拟屏 + `useShizukuInteraction=true`」时才会尝试启用（`UiAutomationAgent.kt` 感知阶段）
-- 仓库中另有独立的 `ShizukuUiTreeSummarizer`（`core.utils`），负责把 `uiautomator` 原始 XML 精简为结构化摘要（`XmlPullParser` 流式解析 → 按 `shouldKeep` 评分筛选节点 → 限制 `maxNodes` → 输出摘要 XML），用于控制 Shizuku UI 树的噪声与 token 成本；它是独立工具类，不直接挂接在主循环采集路径上
-
-#### 2. 推理阶段 —— 构建请求并调用模型
-
-```kotlin
-// 构建多模态消息
-val userContent: ChatContent =
-    if (screenshot != null) {
-        ChatContent.Multimodal(
-            listOf(
-                ContentPart.ImageUrlPart(
-                    ImageUrl("data:${screenshot.mimeType};base64,${screenshot.base64Png}")
-                ),
-                ContentPart.TextPart(userMsg)
-            )
-        )
-    } else {
-        ChatContent.Text(userMsg)
-    }
-```
-
-> Source: [UiAutomationAgent.kt](https://github.com/ZG0704666/Aries-AI/blob/main/app/src/main/java/com/ai/phoneagent/UiAutomationAgent.kt#L319-L333)
-
-首步（step=1）消息中包含用户任务描述 + 屏幕信息 + UI 树；后续步骤仅含屏幕信息 + UI 树。截图以 base64 编码的 Data URL 形式附加。
-
-模型调用通过 `requestModelWithRetry` 方法，支持：
-- **远程 API**：`AutoGlmClient.sendChatResult()`
-- **本地推理**：`LocalMnnInferenceEngine.sendChatResult()`
-- **指数退避重试**：失败时使用 `computeModelRetryDelayMs` 计算等待时间
-
-#### 3. 解析阶段 —— 提取思考与动作
-
-> Source: [ActionParser.kt](https://github.com/ZG0704666/Aries-AI/blob/main/app/src/main/java/com/ai/phoneagent/core/parser/ActionParser.kt#L184-L224)
-
-`ActionParser.parseWithThinking()` 支持多种输出格式：
-
-| 格式 | 示例 |
-|------|------|
-| Open-AutoGLM 格式 | `<think>思考内容</think><answer>do(action="Tap", ...)</answer>` |
-| Aries 中文格式 | `【思考开始】思考内容【思考结束】【回答开始】do(...)` |
-| 纯文本格式 | 直接查找 `finish(message=` 或 `do(action=` |
-
-第一步时还会从思考文本中解析预估步骤数（`parseEstimatedSteps`），用于进度显示。
-
-如果动作解析失败（metadata 不是 "do" 也不是 "finish"），会触发 **解析修复循环**（`parseActionWithRepair`），最多重试 `maxParseRepairs` 次。
-
-#### 4. 执行阶段 —— 动作分发与修复
-
-动作执行是一个内层循环，支持失败修复：
-
-```mermaid
-flowchart TD
-    Start([获得 ParsedAgentAction]) --> CheckMeta{检查 metadata}
-
-    CheckMeta -->|finish| ReturnSuccess([返回成功])
-    CheckMeta -->|do| CheckType{检查动作类型}
-
-    CheckType -->|take_over| ReturnTakeOver([返回接管])
-    CheckType -->|note/call_api/interact| ReturnInteract([返回需要交互])
-    CheckType -->|Tap+Type 合并| MergeExec[合并执行 Tap+Type]
-    CheckType -->|普通动作| NormalExec[正常执行]
-
-    MergeExec --> ExecResult{执行成功?}
-    NormalExec --> ExecResult
-
-    ExecResult -->|是| CalcDelay[计算延迟 & 等待]
-    ExecResult -->|否| CanRepair{repairAttempt < maxActionRepairs?}
-    CanRepair -->|是| Repair[构造修复提示 → 请求模型修复]
-    CanRepair -->|否| ReturnFail([返回执行失败])
-    Repair --> Reparse[重新解析修复动作]
-    Reparse --> CheckMeta
-
-    CalcDelay --> NextStep([进入下一步])
-```
-
-关键设计决策：
-- **Tap+Type 合并执行**（`executeTapAndTypeCombined`）：当检测到连续 Tap 后紧跟 Type 动作时，将它们合并为一次操作，减少延迟和不稳定性。仅在 Shizuku 或虚拟屏模式下启用。
-- **动作修复**：执行失败后不直接终止，而是将失败动作发送给模型请求修复，由模型生成新的替代动作。
-- **敏感内容检测**：在执行 Tap/Type 前通过 `ActionUtils.looksSensitive()` 检测 UI 树中是否包含敏感关键词（如支付密码、银行卡号等），如检测到则跳过操作。
-
-#### 5. 上下文管理 —— trimHistory
-
-> Source: [UiAutomationAgent.kt](https://github.com/ZG0704666/Aries-AI/blob/main/app/src/main/java/com/ai/phoneagent/UiAutomationAgent.kt#L1206-L1251)
-
-Agent 使用三种策略防止上下文超出模型限制：
-
-1. **移除图片保留文本**：将历史中的多模态消息转换为纯文本，仅保留文本部分
-2. **Token 估算裁剪**：当 `estimateHistoryTokens(history) > maxContextTokens` 时，从最早的非系统消息开始逐条移除
-3. **对话轮数裁剪**：仅保留最近 `maxHistoryTurns` 轮对话（每轮包含一对 user + assistant 消息）
-
-三种策略按顺序执行，确保上下文始终在可控范围内。
-
-### 生命周期管理
-
-```mermaid
-stateDiagram-v2
-    [*] --> Init: run() 调用
-    Init --> PreLaunch: 初始化截图管理器
-    PreLaunch --> VirtualDisplaySetup: 检查虚拟屏配置
-    VirtualDisplaySetup --> SmartLaunch: trySmartAppLaunch
-    SmartLaunch --> LoopEntry: 进入主循环
-
-    state LoopEntry {
-        [*] --> Perceive: 采集截图+UI树
-        Perceive --> ModelInfer: 构建消息+请求模型
-        ModelInfer --> Parse: 解析动作
-        Parse --> Execute: 执行动作
-        Execute --> Wait: 延迟等待
-        Wait --> Perceive: 下一步
-    }
-
-    LoopEntry --> Finish: metadata="finish"
-    LoopEntry --> MaxSteps: step >= maxSteps
-    LoopEntry --> Error: 不可恢复错误
-
-    Finish --> Cleanup: finally 块
-    MaxSteps --> Cleanup
-    Error --> Cleanup
-    Cleanup --> [*]: 返回 AgentResult
-
-    state Cleanup {
-        [*] --> HidePreview: 隐藏虚拟屏预览悬浮窗
-        HidePreview --> CleanVD: 清理虚拟屏资源
-    }
-```
-
-`run()` 方法使用 **try-finally** 模式确保虚拟屏资源在任何退出路径下都被正确清理。`runAgentLoop` 被设计为私有挂起函数，从 `run` 中取出以支持此清理模式。
-
-## 使用示例
-
-### 基本用法
-
-```kotlin
-// 创建 Agent 配置
-val config = AgentConfiguration(
-    maxSteps = 50,
-    stepDelayMs = 200L,
-    maxModelRetries = 2
-)
-
-// 创建 Agent 实例
-val agent = UiAutomationAgent(appContext, config)
-
-// 执行自动化任务
-val result = agent.run(
-    apiKey = "your-api-key",
-    baseUrl = "https://api.example.com",
-    model = "autoglm-phone",
-    useThirdPartyApi = false,
-    task = "打开微信，搜索'张三'，发送消息'你好'",
-    service = accessibilityService,
-    control = object : UiAutomationAgent.Control {
-        override fun isPaused(): Boolean = false
-        override suspend fun confirm(message: String): Boolean = true
-    },
-    onLog = { msg -> Log.d("Agent", msg) }
-)
-
-if (result.success) {
-    Log.i("Agent", "任务完成：${result.message}，共 ${result.steps} 步")
-} else {
-    Log.e("Agent", "任务失败：${result.message}")
-}
-```
-
-> Sources:
-> - [UiAutomationAgent.kt](https://github.com/ZG0704666/Aries-AI/blob/main/app/src/main/java/com/ai/phoneagent/UiAutomationAgent.kt#L109-L168)
-> - [AgentConfiguration.kt](https://github.com/ZG0704666/Aries-AI/blob/main/app/src/main/java/com/ai/phoneagent/core/config/AgentConfiguration.kt#L38-L63)
-
-### 虚拟屏模式（后台静默执行）
-
-```kotlin
-// 启用虚拟屏模式，在后台执行不干扰前台用户
-val bgConfig = AgentConfiguration(
-    useBackgroundVirtualDisplay = true,
-    maxSteps = 100
-)
-
-val agent = UiAutomationAgent(appContext, bgConfig)
-val result = agent.run(
-    apiKey = apiKey,
-    baseUrl = baseUrl,
-    model = model,
-    task = "在淘宝中搜索'机械键盘'并按销量排序",
-    service = null, // 虚拟屏模式不需要无障碍服务连接
-    control = NoopControl,
-    onLog = { appendLog(it) }
-)
-```
-
-> Sources:
-> - [UiAutomationAgent.kt](https://github.com/ZG0704666/Aries-AI/blob/main/app/src/main/java/com/ai/phoneagent/UiAutomationAgent.kt#L132-L148)
-> - [AgentConfiguration.kt](https://github.com/ZG0704666/Aries-AI/blob/main/app/src/main/java/com/ai/phoneagent/core/config/AgentConfiguration.kt#L46)
-
-### 从 ViewModel 中的实际调用
-
-```kotlin
-// AutomationViewModel 中的实际调用代码
-val agent = UiAutomationAgent(appContext, config)
-val result =
-    agent.run(
-        apiKey = apiKey,
-        baseUrl = baseUrl,
-        model = model,
-        useThirdPartyApi = useThirdPartyApi,
-        task = task,
-        service = svc,
-        control =
-            object : UiAutomationAgent.Control {
-                override fun isPaused(): Boolean = paused
-                override suspend fun confirm(message: String): Boolean {
-                    if (autoApprove) return true
-                    // 弹出确认对话框...
-                    return suspendCancellableCoroutine { cont -> /* ... */ }
-                }
-            },
-        onLog = { msg ->
-            appendLog(msg)
-            // 虚拟屏状态更新...
-        },
-    )
-```
-
-> Source: [AutomationViewModel.kt](https://github.com/ZG0704666/Aries-AI/blob/main/app/src/main/java/com/ai/phoneagent/viewmodel/AutomationViewModel.kt#L903-L959)
-
-## 配置选项
-
-以下是 `AgentConfiguration` 中的核心配置参数。所有参数都有合理的默认值，可直接使用默认配置完成任务。
-
-### 执行参数
-
-| 参数 | 类型 | 默认值 | 描述 |
-|------|------|--------|------|
-| `useBackgroundVirtualDisplay` | Boolean | `false` | 是否使用后台虚拟屏模式。true 时自动化在虚拟屏执行，不影响前台 |
-| `useShizukuInteraction` | Boolean | `false` | 是否启用 Shizuku 交互能力，失败不回退到无障碍 |
-| `maxSteps` | Int | `100` | 最大执行步数，防止模型在错误 UI 上无限循环 |
-| `stepDelayMs` | Long | `160` | 每步之间的基础延迟（毫秒），给系统与无障碍事件队列喘息时间 |
-| `postActionDelayMs` | Long | `120` | 动作执行后的统一 settle delay |
-
-### 模型调用参数
-
-| 参数 | 类型 | 默认值 | 描述 |
-|------|------|--------|------|
-| `maxModelRetries` | Int | `3` | 模型调用最大重试次数（处理网络波动/服务端错误） |
-| `modelRetryBaseDelayMs` | Long | `700` | 重试基础延迟（毫秒），采用指数退避策略 |
-| `maxParseRepairs` | Int | `2` | 解析修复最大次数（输出格式不符合预期时） |
-| `maxActionRepairs` | Int | `1` | 动作执行修复最大次数（元素找不到/点击无效时） |
-| `temperature` | Float? | `0.0` | 温度参数，自动化任务通常希望更确定性 |
-| `topP` | Float? | `0.85` | nucleus sampling 参数 |
-| `frequencyPenalty` | Float? | `0.2` | 频率惩罚，减少重复 token |
-| `maxTokens` | Int? | `4096` | 单次回复的最大 token 数 |
-
-### 上下文管理参数
-
-| 参数 | 类型 | 默认值 | 描述 |
-|------|------|--------|------|
-| `maxContextTokens` | Int | `20000` | 最大上下文 token 数，触发裁剪策略 |
-| `maxUiTreeChars` | Int | `3000` | UI 树最大字符数，超过时截断 |
-| `maxHistoryTurns` | Int | `6` | 最多保留对话轮数 |
-
-### 截图优化参数
-
-| 参数 | 类型 | 默认值 | 描述 |
-|------|------|--------|------|
-| `enableScreenshotCache` | Boolean | `true` | 是否启用截图缓存 |
-| `enableScreenshotThrottle` | Boolean | `true` | 是否启用截图节流 |
-| `screenshotCompressionQuality` | Int | `85` | 截图压缩质量 (0-100) |
-| `screenshotMaxSizeKB` | Int | `150` | 截图目标最大体积 (KB) |
-| `screenshotCacheMaxSize` | Int | `3` | 截图缓存最大张数 |
-| `screenshotCacheTtlMs` | Long | `2000` | 截图缓存 TTL (毫秒) |
-| `screenshotThrottleMinIntervalMs` | Long | `1100` | 截图最小间隔 (毫秒) |
-| `screenshotScalePercent` | Int | `80` | 截图缩放比例 (百分比) |
-
-### 动作延迟参数
-
-| 参数 | 类型 | 默认值 | 描述 |
-|------|------|--------|------|
-| `launchActionDelayMs` | Long | `1050` | 启动应用后延迟 |
-| `tapActionDelayMs` | Long | `320` | 点击后延迟 |
-| `typeActionDelayMs` | Long | `260` | 输入后延迟 |
-| `swipeActionDelayMs` | Long | `420` | 滑动后延迟 |
-| `backActionDelayMs` | Long | `220` | 返回后延迟 |
-| `homeActionDelayMs` | Long | `420` | 回到桌面后延迟 |
-| `waitActionDelayMs` | Long | `650` | 等待后延迟 |
-| `defaultActionDelayMs` | Long | `240` | 默认延迟 |
-
-> Source: [AgentConfiguration.kt](https://github.com/ZG0704666/Aries-AI/blob/main/app/src/main/java/com/ai/phoneagent/core/config/AgentConfiguration.kt#L38-L421)
-
-## API 参考
-
-### `UiAutomationAgent`
-
-#### 构造函数
-
-```kotlin
-class UiAutomationAgent(
-    private val appContext: Context,
-    private val config: AgentConfiguration = AgentConfiguration.DEFAULT,
-)
-```
-
-**参数：**
-- `appContext` (Context): 应用上下文，用于创建组件和访问系统服务
-- `config` (AgentConfiguration): Agent 配置，默认使用 `AgentConfiguration.DEFAULT`
-
-> Source: [UiAutomationAgent.kt](https://github.com/ZG0704666/Aries-AI/blob/main/app/src/main/java/com/ai/phoneagent/UiAutomationAgent.kt#L61-L64)
-
-#### `run()`
-
-```kotlin
-suspend fun run(
-    apiKey: String,
-    baseUrl: String,
-    model: String,
-    useThirdPartyApi: Boolean = false,
-    task: String,
-    service: PhoneAgentAccessibilityService?,
-    control: Control = NoopControl,
-    onLog: (String) -> Unit,
-): AgentResult
-```
-
-启动自动化 Agent 执行任务。
-
-**参数：**
-- `apiKey` (String): AI 模型 API 密钥
-- `baseUrl` (String): AI 模型 API 基础 URL
-- `model` (String): 模型名称
-- `useThirdPartyApi` (Boolean): 是否使用第三方 API（影响提示词中的 desc 规则）
-- `task` (String): 用户任务描述（自然语言）
-- `service` (PhoneAgentAccessibilityService?): 无障碍服务实例，为 null 时仅支持 Shizuku/虚拟屏模式
-- `control` (Control): 任务控制接口，用于暂停和确认
-- `onLog` ((String) -> Unit): 日志回调
-
-**返回值：** `AgentResult` 包含：
-- `success` (Boolean): 任务是否成功完成
-- `message` (String): 结果消息（成功时为完成消息，失败时为错误描述）
-- `steps` (Int): 已执行的步数
-
-**内部流程：**
-1. 获取屏幕尺寸
-2. 初始化 `ScreenshotManager`
-3. 检查 Shizuku 可用性（如需要）
-4. 准备虚拟屏（如启用）
-5. 进入 `runAgentLoop` 主循环
-6. finally 块中清理虚拟屏资源
-
-> Source: [UiAutomationAgent.kt](https://github.com/ZG0704666/Aries-AI/blob/main/app/src/main/java/com/ai/phoneagent/UiAutomationAgent.kt#L109-L168)
-
-#### `Control` 接口
-
-```kotlin
-interface Control {
-    fun isPaused(): Boolean
-    suspend fun confirm(message: String): Boolean
-}
-```
-
-**方法：**
-- `isPaused()`: 检查任务是否处于暂停状态。返回 true 时主循环会等待直到恢复
-- `confirm(message)`: 请求用户确认操作。返回 true 表示用户同意
-
-**默认实现：** `NoopControl` 始终返回 `isPaused=false`，`confirm=false`
-
-> Source: [UiAutomationAgent.kt](https://github.com/ZG0704666/Aries-AI/blob/main/app/src/main/java/com/ai/phoneagent/UiAutomationAgent.kt#L91-L99)
-
-#### `AgentResult`
-
-```kotlin
-data class AgentResult(
-    val success: Boolean,
-    val message: String,
-    val steps: Int,
-)
-```
-
-> Source: [UiAutomationAgent.kt](https://github.com/ZG0704666/Aries-AI/blob/main/app/src/main/java/com/ai/phoneagent/UiAutomationAgent.kt#L103-L107)
-
-### `ParsedAgentAction`
-
-```kotlin
-data class ParsedAgentAction(
-    val metadata: String,           // "do" 或 "finish" 或 "unknown"
-    val actionName: String?,        // 动作名称（如 tap, swipe, type）
-    val fields: Map<String, String>, // 动作参数字典
-    val raw: String = ""            // 原始响应文本
-)
-```
-
-`metadata` 的可能值：
-- `"do"` — 可执行的动作指令
-- `"finish"` — 任务完成
-- `"unknown"` — 无法解析的动作
-
-> Source: [AgentModels.kt](https://github.com/ZG0704666/Aries-AI/blob/main/app/src/main/java/com/ai/phoneagent/core/agent/AgentModels.kt#L7-L12)
-
-### 支持的动作类型
-
-| 动作名称 | 别名 | 参数 | 描述 |
-|----------|------|------|------|
-| `Launch` | `open_app`, `start_app` | `app`/`package` | 启动应用 |
-| `Tap` | `click`, `press` | `element`/`point`, `x`, `y` | 点击指定坐标 |
-| `Type` | `input`, `text`, `type_name` | `text` | 输入文本 |
-| `Swipe` | `scroll` | `start`, `end`, `start_x/y`, `end_x/y`, `duration` | 滑动操作 |
-| `LongPress` | `long_press` | `element` | 长按 |
-| `DoubleTap` | `double_tap` | `element` | 双击 |
-| `Back` | — | — | 返回上一页 |
-| `Home` | — | — | 回到桌面 |
-| `Wait` | `sleep` | `duration` | 等待指定时长 |
-| `Take_over` | `takeover` | `message` | 请求用户接管 |
-| `Note` | `call_api`, `interact` | — | 需要交互/扩展能力 |
-| `finish` | — | `message` | 完成任务 |
-
-> Source: [ActionExecutor.kt](https://github.com/ZG0704666/Aries-AI/blob/main/app/src/main/java/com/ai/phoneagent/core/executor/ActionExecutor.kt#L183-L211)
-
-## 错误处理与容错机制
-
-Agent 主循环具备多层容错能力：
-
-| 层级 | 机制 | 配置参数 | 描述 |
-|------|------|----------|------|
-| 模型调用 | 指数退避重试 | `maxModelRetries`, `modelRetryBaseDelayMs` | 网络波动、服务端错误时自动重试 |
-| 输出解析 | 格式化修复 | `maxParseRepairs` | 输出不符合 `do()/finish()` 格式时请求模型修正 |
-| 动作执行 | 动作替换修复 | `maxActionRepairs` | 执行失败时让模型重新规划替代动作 |
-| 上下文 | 多层裁剪 | `maxContextTokens`, `maxHistoryTurns` | 防止上下文溢出导致模型输出质量下降 |
-| 生命周期 | try-finally | — | 确保虚拟屏等资源在任何退出路径下都被清理 |
-| 协程取消 | `ensureActive()` | — | 每步迭代开始检查协程是否被取消，支持优雅中止 |
-
-## 相关链接
-
-- [UiAutomationAgent.kt — 源代码](https://github.com/ZG0704666/Aries-AI/blob/main/app/src/main/java/com/ai/phoneagent/UiAutomationAgent.kt)
-- [AgentModels.kt — 数据模型](https://github.com/ZG0704666/Aries-AI/blob/main/app/src/main/java/com/ai/phoneagent/core/agent/AgentModels.kt)
-- [ActionExecutor.kt — 动作执行器](https://github.com/ZG0704666/Aries-AI/blob/main/app/src/main/java/com/ai/phoneagent/core/executor/ActionExecutor.kt)
-- [ActionParser.kt — 动作解析器](https://github.com/ZG0704666/Aries-AI/blob/main/app/src/main/java/com/ai/phoneagent/core/parser/ActionParser.kt)
-- [AgentConfiguration.kt — 配置管理](https://github.com/ZG0704666/Aries-AI/blob/main/app/src/main/java/com/ai/phoneagent/core/config/AgentConfiguration.kt)
-- [ScreenshotManager.kt — 截图管理](https://github.com/ZG0704666/Aries-AI/blob/main/app/src/main/java/com/ai/phoneagent/core/cache/ScreenshotManager.kt)
-- [PromptTemplates.kt — 提示词模板](https://github.com/ZG0704666/Aries-AI/blob/main/app/src/main/java/com/ai/phoneagent/core/templates/PromptTemplates.kt)
-- [AutoGlmClient.kt — API 客户端](https://github.com/ZG0704666/Aries-AI/blob/main/app/src/main/java/com/ai/phoneagent/net/AutoGlmClient.kt)
-- [AutomationViewModel.kt — 调用入口](https://github.com/ZG0704666/Aries-AI/blob/main/app/src/main/java/com/ai/phoneagent/viewmodel/AutomationViewModel.kt)
-- [Aries AI 开发文档](https://github.com/ZG0704666/Aries-AI/blob/main/Aries%20AI%20%E5%BC%80%E5%8F%91%E6%96%87%E6%A1%A3.md)
+「已读取页面文字」只说明设备返回了摘录。「模型报告已完成」只说明模型给出了结论。界面操作完成后应在目标应用核实实际结果。构建与设备测试见[构建脚本与工具链](../开发规范与工具/构建脚本与工具链.md)。

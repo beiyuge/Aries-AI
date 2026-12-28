@@ -7,7 +7,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
-import androidx.core.content.ContextCompat
 import com.ai.phoneagent.core.designsystem.R
 
 /**
@@ -15,8 +14,6 @@ import com.ai.phoneagent.core.designsystem.R
  *
  * 色值统一由 `action_tokens.xml`（values / values-night）提供，经主题化
  * Context 解析后自动跟随明暗限定符；[DEFAULT] 使用 m3t 默认色板资源。
- * 强调色主色与 `AriesActionStyle` 的动作渐变起点同源，保证按钮渐变与
- * 全局 Material 角色色一致。
  *
  * @property storageKey 持久化到本地配置时使用的键名。
  */
@@ -55,9 +52,9 @@ fun ThemeAccent.previewColors(isDarkTheme: Boolean): ThemeAccentPreview {
     return when (this) {
         ThemeAccent.DEFAULT ->
             ThemeAccentPreview(
-                primary = themedContext.requireThemeColor(R.color.m3t_primary),
-                secondary = themedContext.requireThemeColor(R.color.m3t_secondary),
-                tertiary = themedContext.requireThemeColor(R.color.m3t_tertiary),
+                primary = themedContext.themeColor(R.color.m3t_primary),
+                secondary = themedContext.themeColor(R.color.m3t_secondary),
+                tertiary = themedContext.themeColor(R.color.m3t_tertiary),
             )
 
         else -> {
@@ -74,7 +71,6 @@ fun ThemeAccent.previewColors(isDarkTheme: Boolean): ThemeAccentPreview {
 
 /**
  * 将强调色配色叠加到基础 [ColorScheme]；颜色取自主题化资源，
- * 与 `AriesActionStyle` 的动作渐变同源（`aries_<accent>_primary` 即渐变起点色）。
  * [ThemeAccent.DEFAULT] 强调色保持原样返回。
  */
 internal fun ColorScheme.applyThemeAccent(
@@ -212,7 +208,7 @@ private fun ThemeAccent.resourcePalette(context: Context): ThemeAccentResourcePa
         ThemeAccent.DEFAULT -> null
         else -> {
             val ids = resourceIds()
-            fun color(id: Int) = Color(ContextCompat.getColor(context, id))
+            fun color(id: Int) = context.themeColor(id)
             ThemeAccentResourcePalette(
                 primary = color(ids.primary),
                 onPrimary = color(ids.onPrimary),

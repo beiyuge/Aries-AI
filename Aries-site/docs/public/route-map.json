@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-02T00:13:52.463Z",
+  "generatedAt": "2026-12-16T07:09:36.571Z",
   "origins": {
     "site": "https://aries-agent.com",
     "docs": "https://docs.aries-agent.com"
@@ -131,7 +131,7 @@
         },
         {
           "file": "系统服务与权限/设备控制器 (DeviceController)",
-          "title": "设备控制器 (DeviceController)"
+          "title": "Android 设备执行与回执"
         },
         {
           "file": "AI 工具框架/工具系统架构",
@@ -139,7 +139,7 @@
         },
         {
           "file": "AI 工具框架/网络工具执行器",
-          "title": "网络与文件工具"
+          "title": "模型请求与网络、文件边界"
         },
         {
           "file": "AI 工具框架/应用包名管理",
@@ -230,7 +230,7 @@
     },
     {
       "file": "技术架构/DI 依赖注入 (Koin)",
-      "title": "DI 依赖注入 (Koin)",
+      "title": "Android 依赖注入与任务作用域",
       "slug": "architecture/di",
       "url": "https://docs.aries-agent.com/architecture/di",
       "source": "Aries-site/docs/技术架构/DI 依赖注入 (Koin).md"
@@ -454,28 +454,28 @@
     },
     {
       "file": "系统服务与权限/设备控制器 (DeviceController)",
-      "title": "设备控制与无障碍服务",
+      "title": "Android 设备执行与回执",
       "slug": "system/device-controller",
       "url": "https://docs.aries-agent.com/system/device-controller",
       "source": "Aries-site/docs/系统服务与权限/设备控制器 (DeviceController).md"
     },
     {
       "file": "AI 工具框架/工具系统架构",
-      "title": "工具系统、注册与权限",
+      "title": "工具调用与执行策略",
       "slug": "tools/architecture",
       "url": "https://docs.aries-agent.com/tools/architecture",
       "source": "Aries-site/docs/AI 工具框架/工具系统架构.md"
     },
     {
       "file": "AI 工具框架/网络工具执行器",
-      "title": "网络与文件工具",
+      "title": "模型请求与网络、文件边界",
       "slug": "tools/network-executor",
       "url": "https://docs.aries-agent.com/tools/network-executor",
       "source": "Aries-site/docs/AI 工具框架/网络工具执行器.md"
     },
     {
       "file": "AI 工具框架/应用包名管理",
-      "title": "应用包名管理",
+      "title": "应用名称与包名解析",
       "slug": "tools/packages",
       "url": "https://docs.aries-agent.com/tools/packages",
       "source": "Aries-site/docs/AI 工具框架/应用包名管理.md"

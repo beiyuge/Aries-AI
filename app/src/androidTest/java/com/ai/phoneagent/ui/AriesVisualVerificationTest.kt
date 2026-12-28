@@ -1,12 +1,12 @@
 package com.ai.phoneagent.ui
 
 import android.graphics.Bitmap
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -28,11 +28,10 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.ai.phoneagent.core.designsystem.theme.AriesMaterialTheme
 import com.ai.phoneagent.core.designsystem.theme.ThemeColorStyle
 import com.ai.phoneagent.core.designsystem.theme.ThemeMode
-import com.ai.phoneagent.core.designsystem.theme.ariesHomeBackground
-import com.ai.phoneagent.core.designsystem.theme.glass.AriesLiquidButton
-import com.ai.phoneagent.core.designsystem.theme.glass.AriesLiquidCircleButton
-import com.ai.phoneagent.ui.inputbar.InputBar
-import com.ai.phoneagent.ui.inputbar.InputState
+import androidx.compose.material3.Button
+import com.ai.phoneagent.core.designsystem.theme.contentColors
+import androidx.compose.material3.IconButton
+import com.ai.phoneagent.ui.home.HomeScreen
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -52,22 +51,20 @@ class AriesVisualVerificationTest {
         compose.setContent {
             AriesMaterialTheme(themeMode = mode, themeColorStyle = theme, amoledDark = amoled) {
                 Column(
-                    Modifier.fillMaxSize().ariesHomeBackground().padding(20.dp),
+                    Modifier.fillMaxSize().padding(20.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
                     Text("${theme.name} / ${mode.name}", color = MaterialTheme.colorScheme.onSurface)
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        AriesLiquidButton(onClick = {}, modifier = Modifier.testTag("enabled")) { Text("普通操作") }
-                        AriesLiquidButton(onClick = { disabledClicks++ }, enabled = false,
-                            modifier = Modifier.testTag("disabled")) { Text("不可用") }
-                        AriesLiquidCircleButton(onClick = {}, size = 48.dp) { Text("＋") }
+                    MaterialTheme(colorScheme = MaterialTheme.colorScheme.contentColors()) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Button(onClick = {}, modifier = Modifier.testTag("enabled")) { Text("普通操作") }
+                            Button(onClick = { disabledClicks++ }, enabled = false,
+                                modifier = Modifier.testTag("disabled")) { Text("不可用") }
+                            IconButton(onClick = {}) { Text("＋") }
+                        }
                     }
-                    Text("发送渐变", color = MaterialTheme.colorScheme.onSurface)
-                    PreviewInput(InputState.Typing, "检查渐变与文字")
-                    Text("停止保持语义色", color = MaterialTheme.colorScheme.onSurface)
-                    PreviewInput(InputState.Generating, "")
-                    Text("语音入口", color = MaterialTheme.colorScheme.onSurface)
-                    PreviewInput(InputState.Idle, "")
+                    // Input and voice states are exercised by Flutter widget tests and HomeDeviceTest.
+
                 }
             }
         }
@@ -92,11 +89,31 @@ class AriesVisualVerificationTest {
         assertEquals(0, disabledClicks)
     }
 
-    @androidx.compose.runtime.Composable
-    private fun PreviewInput(state: InputState, text: String) {
-        InputBar(state = state, text = text, onTextChange = {}, onSend = {},
-            onVoiceStart = {}, onVoiceEnd = {}, onVoiceCancel = {}, onAttachmentClick = {},
-            agentModeEnabled = false, onAgentToggle = {}, onModelSelect = {}, onModeChange = {})
+    @Test
+    fun lightForestComposerFadesIntoItsLocalScrim() {
+        var theme by mutableStateOf(ThemeColorStyle.FOREST)
+        compose.setContent {
+            AriesMaterialTheme(themeMode = ThemeMode.LIGHT, themeColorStyle = theme) {
+                androidx.compose.foundation.layout.Box(Modifier.fillMaxSize()) {
+                    HomeScreen(onPageSelected = { false }) { }
+                }
+            }
+        }
+        save("forest-home-light")
+        val forest = homeComposerEdgePixels()
+        assertEquals(android.graphics.Color.WHITE, forest.last())
+        org.junit.Assert.assertTrue("The forest scrim should be visible around the composer", forest.distinct().size > 5)
+        org.junit.Assert.assertTrue("The forest scrim should fade into the navigation area", forest.zipWithNext().all { (a, b) ->
+            kotlin.math.abs(android.graphics.Color.blue(a) - android.graphics.Color.blue(b)) <= 2
+        })
+        compose.runOnIdle { theme = ThemeColorStyle.OCEAN }
+        save("ocean-home-light")
+        assertEquals(listOf(android.graphics.Color.WHITE), homeComposerEdgePixels().distinct())
+    }
+
+    private fun homeComposerEdgePixels(): List<Int> {
+        val bitmap = compose.onRoot().captureToImage().asAndroidBitmap()
+        return (bitmap.height * 3 / 4 until bitmap.height).map { y -> bitmap.getPixel(4, y) }
     }
 
     private fun save(name: String) {

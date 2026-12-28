@@ -19,7 +19,9 @@ interface ConversationDao {
     @Query("DELETE FROM conversations")
     suspend fun clearAll()
 
-    /** 删除不在给定 ID 列表中的会话，用于清理已不存在的记录。 */
-    @Query("DELETE FROM conversations WHERE id NOT IN (:ids)")
-    suspend fun deleteMissing(ids: List<Long>)
+    @Query("SELECT id FROM conversations")
+    suspend fun ids(): List<Long>
+
+    @Query("DELETE FROM conversations WHERE id IN (:ids)")
+    suspend fun deleteById(ids: List<Long>)
 }

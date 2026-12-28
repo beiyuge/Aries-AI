@@ -97,3 +97,12 @@ atomcode-*.md
 app/build_corrupt_*/
 app/cxx_corrupt_*/
 .workbuddy/memory/2026-10-31.md
+
+# Rust and Flutter build products
+/rust/target/
+/flutter_module/.android/
+/flutter_module/.ios/
+/flutter_module/.dart_tool/
+/flutter_module/.flutter-plugins*
+/flutter_module/.packages
+/flutter_module/coverage/

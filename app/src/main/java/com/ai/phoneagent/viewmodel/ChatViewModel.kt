@@ -1,413 +1,495 @@
 package com.ai.phoneagent.viewmodel
 
 import android.app.Application
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.net.Uri
-import android.util.Base64
-import android.util.Base64OutputStream
+import android.os.SystemClock
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.ai.phoneagent.data.AttachmentInfo
+import com.ai.phoneagent.R
+import com.ai.phoneagent.automation.AutomationLevel
+import com.ai.phoneagent.automation.AutomationRuntime
+import com.ai.phoneagent.core.automation.ReasoningEffort
+import com.ai.phoneagent.core.automation.TaskSnapshot
+import com.ai.phoneagent.core.automation.TaskStatus
+import com.ai.phoneagent.data.local.StoredMessageRecord
+import com.ai.phoneagent.data.local.StoredTaskCard
+import com.ai.phoneagent.data.preferences.AppPreferencesRepository
+import com.ai.phoneagent.data.preferences.ChatProfile
+import com.ai.phoneagent.data.preferences.VirtualDisplayConfigRepository.AutomationSettings
+import com.ai.phoneagent.home.ContextPlan
+import com.ai.phoneagent.data.preferences.MainUiPreferencesRepository
 import com.ai.phoneagent.helper.AttachmentManager
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
+import com.ai.phoneagent.home.AttachmentIntake
+import com.ai.phoneagent.home.AttachmentUnavailable
+import com.ai.phoneagent.automation.ReviewOrigin
+import com.ai.phoneagent.home.ChatArchive
+import com.ai.phoneagent.home.ChatClient
+import com.ai.phoneagent.home.ChatProtocol
+import com.ai.phoneagent.home.ChatReply
+import com.ai.phoneagent.home.ChatStream
+import com.ai.phoneagent.home.ChildResult
+import com.ai.phoneagent.home.ConversationBook
+import com.ai.phoneagent.home.SetupRequired
+import com.ai.phoneagent.home.imageMime
+import com.ai.phoneagent.home.messages
+import com.ai.phoneagent.home.replace
+import com.ai.phoneagent.home.turn
+import com.ai.phoneagent.net.AutoGlmClient
+import com.ai.phoneagent.net.ChatRequestOwner
+import com.ai.phoneagent.home.LiveTurn
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import java.io.ByteArrayOutputStream
-import java.io.File
-import java.io.InputStream
-import kotlin.math.roundToInt
+import kotlinx.coroutines.withContext
 
-/**
- * ChatViewModel
- * 
- * 管理聊天相关的状态，包括附件管理
- */
-class ChatViewModel(application: Application) : AndroidViewModel(application) {
-    private companion object {
-        private const val MAX_BASE64_IMAGE_BYTES = 2L * 1024L * 1024L
-        private const val MAX_RAW_FALLBACK_IMAGE_BYTES = 512L * 1024L
-        private const val MAX_IMAGE_EDGE_PX = 1568
-        private const val JPEG_QUALITY_START = 85
-        private const val JPEG_QUALITY_MIN = 55
-        private const val JPEG_QUALITY_STEP = 10
+/** Activity-retained state. No Activity, launcher, navigation or Flutter engine is retained. */
+internal class ChatViewModel(
+    private val app: Application,
+    private val archive: ChatArchive,
+    preferences: AppPreferencesRepository,
+    ui: MainUiPreferencesRepository,
+    private val runtime: AutomationRuntime,
+    val client: ChatClient,
+) : AndroidViewModel(app) {
+    private class Draft(val text: String, val files: AttachmentManager)
+    private val drafts = mutableMapOf<Long, Draft>()
+    val intake = AttachmentIntake(viewModelScope)
+    val importing get() = intake.busy
+    var attachments by mutableStateOf(AttachmentManager(app))
+        private set
+    private var pendingStart by mutableStateOf<ParentTurn?>(null)
+    val autoStartCandidate: StoredMessageRecord?
+        get() = pendingStart?.takeIf {
+            it.requestedUnder == runtime.options.value && it.profile == profile.value
+        }?.card
+    private var visible = false
+
+    fun homeVisible(value: Boolean) {
+        visible = value
+        if (!value) disarm()
     }
 
-    private data class EncodedImagePayload(
-        val base64: String,
-        val mimeType: String,
-    )
-    
-    // 附件管理器
-    private val attachmentManager = AttachmentManager(application)
-    
-    // 附件列表状态
-    val attachments: StateFlow<List<AttachmentInfo>> = attachmentManager.attachments
-    
-    // Toast事件
-    val toastEvent = attachmentManager.toastEvent
-    
-    // 附件选择器可见性
-    private val _attachmentSelectorVisible = MutableStateFlow(false)
-    val attachmentSelectorVisible: StateFlow<Boolean> = _attachmentSelectorVisible
-    
-    /**
-     * 显示附件选择器
-     */
-    fun showAttachmentSelector() {
-        _attachmentSelectorVisible.value = true
+    fun disarm() { pendingStart = null }
+    val profile = preferences.chatProfileFlow.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+    val expandThinking = ui.thinkingExpandedByDefaultFlow
+    val plainMessages = ui.plainMessagesFlow
+    val saveFailed = archive.saveFailed
+    class Notice(val messageId: Int, val settings: Boolean = false)
+    private val events = Channel<Notice>(Channel.BUFFERED)
+    val notices = events.receiveAsFlow()
+
+    var book by mutableStateOf<ConversationBook?>(null)
+        private set
+    var readFailed by mutableStateOf(false)
+        private set
+    private var loading: Job? = null
+    var draft by mutableStateOf("")
+        private set
+    var draftVersion by mutableLongStateOf(0L)
+        private set
+    var scrollSignal by mutableLongStateOf(0L)
+    var generating by mutableStateOf(false)
+        private set
+    var stream by mutableStateOf<ChatStream?>(null)
+        private set
+    private val owner = ChatRequestOwner()
+    private var generation: Job? = null
+
+    // Ephemeral by design. No key, screenshot or serialized invocation is stored in Room.
+    // A restored card may show its receipt but must not replay a model request.
+    private class ParentTurn(
+        val conversation: Long,
+        var card: StoredMessageRecord,
+        val profile: ChatProfile,
+        val plan: ContextPlan,
+        val retry: Boolean,
+        val images: Boolean,
+        val effort: ReasoningEffort,
+        val response: ChatReply,
+        val origin: ReviewOrigin?,
+        val requestedUnder: AutomationSettings?,
+    ) {
+        var runId: String? = null
+        val results = mutableListOf<ChildResult>()
+        var next = checkNotNull(response.handoff)
+        var complete = false
     }
-    
-    /**
-     * 隐藏附件选择器
-     */
-    fun hideAttachmentSelector() {
-        _attachmentSelectorVisible.value = false
-    }
-    
-    /**
-     * 切换附件选择器显示状态
-     */
-    fun toggleAttachmentSelector() {
-        _attachmentSelectorVisible.value = !_attachmentSelectorVisible.value
-    }
-    
-    /**
-     * 添加附件
-     */
-    fun addAttachment(attachment: AttachmentInfo) {
-        attachmentManager.addAttachment(attachment)
-    }
-    
-    /**
-     * 移除附件
-     */
-    fun removeAttachment(filePath: String) {
-        attachmentManager.removeAttachment(filePath)
-    }
-    
-    /**
-     * 清空所有附件
-     */
-    fun clearAttachments() {
-        attachmentManager.clearAttachments()
-    }
-    
-    /**
-     * 处理文件附件
-     */
-    fun handleAttachment(filePath: String) {
-        viewModelScope.launch {
-            attachmentManager.handleAttachment(filePath)
+    private val parents = mutableMapOf<Long, ParentTurn>()
+
+    // An explicit retry of the latest live card starts a fresh run. Keep only
+    // the original request, never a verdict, continuation or persisted grant.
+    private data class LiveRetry(val runId: String, val origin: ReviewOrigin)
+    private var liveRetry: LiveRetry? = null
+
+    // Never infer the user's intent from a proposed instruction, a restored
+    // message, a previous conversation or a model's tool arguments.
+    internal fun reviewOrigin(rowId: Long, message: StoredMessageRecord): ReviewOrigin? {
+        val current = book?.takeIf { it.activeId == rowId } ?: return null
+        val parent = parents[rowId]
+        if (parent == null) {
+            val retry = liveRetry ?: return null
+            if (generating || message.card?.outcome == null || message.runId != retry.runId ||
+                profile.value != retry.origin.profile ||
+                current.active.messages.lastOrNull { it.isUser || it.card != null } !== message) return null
+            return retry.origin
         }
+        if (parent.card !== message || parent.runId != null || parent.complete ||
+            current.active.messages.lastOrNull() !== message || profile.value != parent.profile) return null
+        return parent.origin
     }
-    
-    /**
-     * 处理拍照附件
-     */
-    fun handleTakenPhoto(uri: android.net.Uri) {
-        viewModelScope.launch {
-            attachmentManager.handleTakenPhoto(uri)
-        }
+
+    // Only the original settings may arm a new card. A subsequent opt-in
+    // (especially a switch to Full) cannot start an older queued operation.
+    private fun offerAutoStart(parent: ParentTurn) {
+        val settings = parent.requestedUnder ?: return
+        if (!settings.autoStart || settings != runtime.options.value || !parent.response.autoEligible ||
+            !visible || book?.activeId != parent.conversation || profile.value != parent.profile ||
+            book?.active?.messages?.lastOrNull() !== parent.card || draft.isNotBlank() ||
+            attachments.attachments.value.isNotEmpty()) return
+        if (settings.level == AutomationLevel.SMART.name && parent.origin == null) return
+        pendingStart = parent
     }
-    
-    /**
-     * 捕获屏幕内容
-     */
-    fun captureScreenContent() {
-        viewModelScope.launch {
-            attachmentManager.captureScreenContent()
-        }
-    }
-    
-    /**
-     * 捕获位置信息
-     */
-    fun captureLocation() {
-        viewModelScope.launch {
-            attachmentManager.captureLocation()
-        }
-    }
-    
-    /**
-     * 创建附件引用
-     */
-    fun createAttachmentReference(attachment: AttachmentInfo): String {
-        return attachmentManager.createAttachmentReference(attachment)
-    }
-    
-    /**
-     * 获取附件管理器（供UI组件使用）
-     */
-    fun getAttachmentManager(): AttachmentManager {
-        return attachmentManager
-    }
-    
-    private fun buildAttachmentAwareText(
-        userMessage: String,
-        nonImageAttachments: List<AttachmentInfo>
-    ): String {
-        val messageBuilder = StringBuilder(userMessage.trim())
-        nonImageAttachments.forEachIndexed { index, attachment ->
-            if (messageBuilder.isNotEmpty()) {
-                messageBuilder.append("\n\n")
+
+    fun load(restore: Boolean) {
+        if (book != null || loading?.isActive == true) return
+        readFailed = false
+        loading = viewModelScope.launch {
+            try {
+                val saved = archive.open(restore)
+                change(saved.reconcile(runtime.restoredTask()))
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // A failed read must not be followed by an empty write.
+                readFailed = true
+                return@launch
             }
-            messageBuilder.append("附件").append(index + 1).append("：")
-            messageBuilder.append(attachment.fileName.ifBlank { "未命名文件" })
-            messageBuilder.append("（").append(attachment.mimeType).append("，")
-            messageBuilder.append(attachment.fileSize).append("字节）")
-            if (attachment.content.isNotBlank()) {
-                messageBuilder.append("\n附件内容：\n")
-                messageBuilder.append(attachment.content.trim())
+            runtime.completions.collect(::receive)
+        }
+    }
+
+    fun retrySave() { book?.let(archive::save) }
+
+    private fun change(next: ConversationBook) {
+        val old = book
+        if (old == next) return
+        if (old != null && old.activeId != next.activeId) {
+            liveRetry = null
+            disarm()
+            if (next.rows.any { it.id == old.activeId }) drafts[old.activeId] = Draft(draft, attachments)
+            val saved = drafts.remove(next.activeId)
+            replaceDraft(saved?.text.orEmpty())
+            attachments = saved?.files ?: AttachmentManager(app)
+        }
+        parents.entries.removeAll { (id, parent) ->
+            val last = next.rows.firstOrNull { it.id == id }?.messages?.lastOrNull()
+            if (parent.runId == null) last !== parent.card else last?.runId != parent.runId
+        }
+        book = next
+        archive.save(next)
+    }
+
+    fun select(id: Long) { book?.let { change(it.select(id)) } }
+    fun newChat() { book?.let { change(it.newChat(System.currentTimeMillis())) } }
+
+    fun delete(id: Long) {
+        drafts.remove(id)
+        if (owner.conversationId == id) {
+            stream?.stop()
+            generation?.cancel()
+        }
+        book?.let { change(it.delete(id, System.currentTimeMillis())) }
+    }
+
+    fun editAttachment(token: Long, remove: Boolean): Boolean {
+        if (importing || generating) return false
+        val file = attachments.attachments.value.singleOrNull { it.previewToken == token } ?: return false
+        disarm()
+        if (remove) attachments.removeAttachment(token)
+        else replaceDraft(listOf(draft, "【${file.fileName}】").filter(String::isNotBlank).joinToString("\n"))
+        return true
+    }
+
+    fun editDraft(value: String, version: Long): Boolean {
+        if (version != draftVersion) return false
+        if (draft != value) disarm()
+        draft = value
+        return true
+    }
+
+    fun replaceDraft(text: String) {
+        disarm()
+        draft = text
+        draftVersion++
+    }
+
+    /** An edit or retry belongs to an exact turn, including repeated, identical prompts. */
+    fun generate(retryIndex: Int? = null, edited: String? = null): Boolean {
+        if (importing) return false
+        val row = book?.active ?: return false
+        val config = profile.value ?: return false
+        val settings = runtime.options.value
+        val effort = ReasoningEffort.from(settings?.reasoningEffort.orEmpty())
+        val retry = retryIndex != null
+        val text = draft.trim()
+        val files = if (retry) emptyList() else attachments.attachments.value.toList()
+        if (!retry && text.isEmpty() && files.isEmpty()) return false
+        if (retryIndex != null) {
+            if (retryIndex !in row.messages.indices) return false
+            if (row.messages.drop(retryIndex).any { it.runId != null && it.card != null && it.card.outcome == null }) {
+                events.trySend(Notice(R.string.home_retry_active_task))
+                return false
             }
         }
-        return messageBuilder.toString().trim()
-    }
-
-    private fun isImageAttachment(attachment: AttachmentInfo): Boolean {
-        if (attachment.mimeType.startsWith("image/", ignoreCase = true)) return true
-        val extension =
-            attachment.fileName.substringAfterLast('.', "").ifBlank {
-                attachment.filePath.substringAfterLast('.', "")
-            }.lowercase()
-        return extension in setOf("jpg", "jpeg", "png", "gif", "webp", "heic", "heif", "bmp")
-    }
-
-    private fun resolveImageMimeType(attachment: AttachmentInfo): String {
-        if (attachment.mimeType.startsWith("image/", ignoreCase = true)) {
-            return attachment.mimeType
+        if (parents[row.id]?.runId != null) {
+            events.trySend(Notice(R.string.home_retry_active_task))
+            return false
         }
-        return when (
-            attachment.fileName.substringAfterLast('.', "").ifBlank {
-                attachment.filePath.substringAfterLast('.', "")
-            }.lowercase()
-        ) {
-            "jpg", "jpeg" -> "image/jpeg"
-            "png" -> "image/png"
-            "gif" -> "image/gif"
-            "webp" -> "image/webp"
-            "heic", "heif" -> "image/heic"
-            "bmp" -> "image/bmp"
-            else -> "image/jpeg"
-        }
-    }
-
-    /**
-     * 构建包含附件的完整消息（多模态格式）
-     *
-     * 对于图片附件，返回 OpenAI 兼容 content 数组；
-     * 对于文本/文件附件，直接拼入可读文本内容传给模型。
-     */
-    fun buildMessageWithAttachments(
-        userMessage: String,
-        sourceAttachments: List<AttachmentInfo>? = null
-    ): Any {
-        val currentAttachments = sourceAttachments ?: attachments.value
-        if (currentAttachments.isEmpty()) {
-            return userMessage
-        }
-        
-        // 检查是否有图片附件
-        val imageAttachments = currentAttachments.filter { isImageAttachment(it) }
-        
-        val nonImageAttachments = currentAttachments.filterNot { isImageAttachment(it) }
-        val textPayload = buildAttachmentAwareText(userMessage, nonImageAttachments)
-
-        if (imageAttachments.isNotEmpty()) {
-            // 构建多模态内容数组（OpenAI格式）
-            val contentArray = mutableListOf<Map<String, Any>>()
-             
-            // 添加文本内容
-            if (textPayload.isNotBlank()) {
-                contentArray.add(mapOf(
-                    "type" to "text",
-                    "text" to textPayload
-                ))
-            }
-            
-            // 添加图片内容
-            imageAttachments.forEach { attachment ->
-                val imagePayload = encodeImagePayload(attachment)
-                if (imagePayload != null) {
-                    contentArray.add(mapOf(
-                        "type" to "image_url",
-                        "image_url" to mapOf(
-                            "url" to "data:${imagePayload.mimeType};base64,${imagePayload.base64}"
-                        )
-                    ))
+        if (!owner.begin(row.id)) return false
+        liveRetry = null
+        disarm()
+        val version = draftVersion
+        generating = true
+        generation = viewModelScope.launch {
+            var submitted = false
+            try {
+                val input = if (retry) row.messages else row.messages + StoredMessageRecord(
+                    app.getString(R.string.home_chat_user), text, true, attachments = files, structured = true,
+                )
+                val plan = ChatProtocol.plan(input, retryIndex) ?: return@launch
+                val prompt = input[plan.target]
+                val updated = if (edited == null) prompt else prompt.copy(content = edited.trim())
+                val turn = input.take(plan.target) + updated
+                val images = plan.indexes.any { i -> turn[i].attachments.any { it.imageMime != null } }
+                val connection = client.connect(config, images, effort)
+                connection.tools.webEnabled = { runtime.options.value?.webTools == true && profile.value == config }
+                connection.tools.systemEnabled = {
+                    val options = runtime.options.value
+                    options?.level == AutomationLevel.FULL.name && options.shizukuTools && profile.value == config
                 }
+                currentCoroutineContext().ensureActive()
+                if (connection.insecure) events.trySend(Notice(R.string.home_http_warning))
+                val history = client.history(turn, plan, retry)
+                currentCoroutineContext().ensureActive()
+                val current = book ?: return@launch
+                // A task result may have arrived during attachment encoding. Never overwrite it.
+                val live = current.rows.firstOrNull { it.id == row.id } ?: return@launch
+                if (retry && live.messages != row.messages) return@launch
+                if (!retry && (draftVersion != version || draft.trim() != text || attachments.attachments.value != files)) return@launch
+                change(current.update(row.id) {
+                    it.turn(if (retry) turn else it.messages + updated, System.currentTimeMillis())
+                })
+                if (!retry) {
+                    replaceDraft("")
+                    attachments.clearAttachments()
+                }
+                submitted = true
+                val now = SystemClock.elapsedRealtime()
+                val display = LiveTurn(row.id, "stream-${row.id}-$now", app.getString(R.string.app_name))
+                val request = ChatStream(connection, display)
+                stream = request
+                if (book?.activeId == row.id) scrollSignal++
+                val reply = request.collect(history, retry)
+                currentCoroutineContext().ensureActive()
+                if (reply == null) finish(row.id, R.string.home_chat_stopped)
+                else {
+                    val card = finish(row.id, reply, SystemClock.elapsedRealtime() - now)
+                    if (card != null && reply.handoff != null) {
+                        // Eligibility to start automatically is checked separately in offerAutoStart.
+                        // A manually started tool still needs the original user text for each review.
+                        val origin = if ((!retry || edited != null) && updated.isUser && updated.content.isNotBlank() &&
+                            updated.attachments.isEmpty()) ReviewOrigin(updated.content, config) else null
+                        val parent = ParentTurn(row.id, card, config, plan, retry, images, effort, reply, origin, settings)
+                        parents[row.id] = parent
+                        offerAutoStart(parent)
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: AttachmentUnavailable) {
+                events.trySend(Notice(R.string.home_image_unavailable))
+            } catch (missing: SetupRequired) {
+                events.trySend(Notice(missing.messageId, true))
+            } catch (error: Exception) {
+                val message = if (error is AutoGlmClient.ApiException && error.code == 429)
+                    R.string.chat_server_busy else R.string.home_chat_failed
+                if (submitted) finish(row.id, message) else events.trySend(Notice(message))
+            } finally {
+                release(row.id)
             }
-             
-            return contentArray
         }
-
-        return textPayload
-    }
-    
-    /**
-     * 读取图片文件并转换为base64
-     */
-    private fun encodeImagePayload(attachment: AttachmentInfo): EncodedImagePayload? {
-        readCompressedImageAsBase64(attachment.filePath)?.let {
-            return EncodedImagePayload(base64 = it, mimeType = "image/jpeg")
-        }
-
-        val rawBase64 = readImageAsBase64(attachment.filePath, MAX_RAW_FALLBACK_IMAGE_BYTES) ?: return null
-        return EncodedImagePayload(base64 = rawBase64, mimeType = resolveImageMimeType(attachment))
+        return true
     }
 
-    private fun readCompressedImageAsBase64(filePath: String): String? {
-        val bounds = BitmapFactory.Options().apply {
-            inJustDecodeBounds = true
+    private fun finish(id: Long, message: Int) {
+        val notice = StoredMessageRecord(app.getString(R.string.app_name), app.getString(message),
+            isUser = false, structured = true, notice = true)
+        book?.let { current ->
+            change(current.update(id) { it.copy(messages = it.messages + notice, updatedAt = System.currentTimeMillis()) })
         }
+    }
 
-        openAttachmentInputStream(filePath)?.use { input ->
-            BitmapFactory.decodeStream(input, null, bounds)
-        }
-
-        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+    private fun finish(id: Long, reply: ChatReply, elapsed: Long): StoredMessageRecord? {
+        val messages = reply.messages(app.getString(R.string.app_name), elapsed,
+            app.getString(R.string.automation_invalid_handoff))
+        if (messages.isEmpty()) {
+            finish(id, R.string.home_no_answer)
             return null
         }
-
-        val decodeOptions = BitmapFactory.Options().apply {
-            inSampleSize = calculateInSampleSize(bounds.outWidth, bounds.outHeight)
-            inPreferredConfig = Bitmap.Config.ARGB_8888
+        book?.let { current ->
+            change(current.update(id) { it.copy(messages = it.messages + messages, updatedAt = System.currentTimeMillis()) })
         }
-
-        val decodedBitmap =
-            openAttachmentInputStream(filePath)?.use { input ->
-                BitmapFactory.decodeStream(input, null, decodeOptions)
-            } ?: return null
-
-        val scaledBitmap = scaleBitmapIfNeeded(decodedBitmap)
-        if (scaledBitmap !== decodedBitmap) {
-            decodedBitmap.recycle()
-        }
-
-        return try {
-            compressBitmapAsBase64(scaledBitmap)
-        } finally {
-            scaledBitmap.recycle()
-        }
+        return messages.lastOrNull()?.takeIf { it.card != null }
     }
 
-    private fun calculateInSampleSize(width: Int, height: Int): Int {
-        var sampleSize = 1
-        var currentWidth = width
-        var currentHeight = height
-        while (currentWidth > MAX_IMAGE_EDGE_PX || currentHeight > MAX_IMAGE_EDGE_PX) {
-            sampleSize *= 2
-            currentWidth /= 2
-            currentHeight /= 2
-        }
-        return sampleSize.coerceAtLeast(1)
+    private fun release(id: Long) {
+        stream = null
+        owner.finish(id)
+        generating = false
+        resumeParent()
     }
 
-    private fun scaleBitmapIfNeeded(bitmap: Bitmap): Bitmap {
-        val maxEdge = maxOf(bitmap.width, bitmap.height)
-        if (maxEdge <= MAX_IMAGE_EDGE_PX) {
-            return bitmap
+    private fun receive(task: TaskSnapshot) {
+        val current = book ?: return
+        val updated = current.receipt(task)
+        if (updated === current) return
+        change(updated)
+        val parent = parents.values.singleOrNull { it.runId == task.runId } ?: return
+        parent.results += ChildResult(parent.next.id, task)
+        // A changed provider must never receive a previous provider's tool data.
+        val next = try {
+            check(profile.value == parent.profile)
+            ChatProtocol.nextDevice(parent.response.calls, parent.results)
+        } catch (_: Exception) {
+            parents.remove(parent.conversation)
+            return finish(parent.conversation, R.string.home_reply_unavailable)
         }
-
-        val scale = MAX_IMAGE_EDGE_PX.toFloat() / maxEdge.toFloat()
-        val scaledWidth = (bitmap.width * scale).roundToInt().coerceAtLeast(1)
-        val scaledHeight = (bitmap.height * scale).roundToInt().coerceAtLeast(1)
-        return Bitmap.createScaledBitmap(bitmap, scaledWidth, scaledHeight, true)
+        if (next != null) {
+            parent.next = next
+            val proposal = StoredMessageRecord(app.getString(R.string.app_name), next.instruction, false,
+                automationBackground = next.background, card = StoredTaskCard(next.instruction, inspectApp = next.inspectApp), structured = true)
+            parent.runId = null
+            parent.card = proposal
+            change(updated.update(parent.conversation) {
+                it.copy(messages = it.messages + proposal, updatedAt = System.currentTimeMillis())
+            })
+            offerAutoStart(parent)
+            return
+        }
+        parent.complete = true
+        resumeParent()
     }
 
-    private fun compressBitmapAsBase64(bitmap: Bitmap): String? {
-        var quality = JPEG_QUALITY_START
-        while (quality >= JPEG_QUALITY_MIN) {
-            val output = ByteArrayOutputStream()
-            val compressed = bitmap.compress(Bitmap.CompressFormat.JPEG, quality, output)
-            val bytes = output.toByteArray()
-            if (compressed && bytes.isNotEmpty() && bytes.size.toLong() <= MAX_BASE64_IMAGE_BYTES) {
-                return Base64.encodeToString(bytes, Base64.NO_WRAP)
-            }
-            quality -= JPEG_QUALITY_STEP
-        }
-        return null
-    }
-
-    private fun readImageAsBase64(filePath: String, maxBytes: Long): String? {
-        return try {
-            if (!isWithinByteLimit(filePath, maxBytes)) {
-                return null
-            }
-            openAttachmentInputStream(filePath)?.use { encodeStreamAsBase64(it, maxBytes) }
-        } catch (e: Exception) {
-            e.printStackTrace()
-            null
-        }
-    }
-
-    private fun isWithinByteLimit(filePath: String, maxBytes: Long): Boolean {
-        val context = getApplication<Application>()
-        return when {
-            filePath.startsWith("content://") -> {
-                val uri = Uri.parse(filePath)
-                context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { descriptor ->
-                    val declaredLength = descriptor.length.takeIf { it > 0L }
-                        ?: descriptor.declaredLength.takeIf { it > 0L }
-                    declaredLength == null || declaredLength in 1..maxBytes
-                } ?: true
-            }
-            filePath.startsWith("file://") -> {
-                Uri.parse(filePath).path
-                    ?.let(::File)
-                    ?.takeIf { it.exists() && it.isFile }
-                    ?.length()
-                    ?.let { it in 1..maxBytes }
-                    ?: false
-            }
-            else -> {
-                val file = File(filePath)
-                file.exists() && file.isFile && file.length() in 1..maxBytes
-            }
-        }
-    }
-
-    private fun openAttachmentInputStream(filePath: String): InputStream? {
-        val context = getApplication<Application>()
-        return when {
-            filePath.startsWith("content://") -> {
-                context.contentResolver.openInputStream(Uri.parse(filePath))
-            }
-            filePath.startsWith("file://") -> {
-                Uri.parse(filePath).path
-                    ?.let(::File)
-                    ?.takeIf { it.exists() && it.isFile }
-                    ?.inputStream()
-            }
-            else -> {
-                val file = File(filePath)
-                if (file.exists() && file.isFile) {
-                    file.inputStream()
-                } else {
-                    null
+    /** A second conversation can generate while a child runs. Serialize the
+     * return leg behind that stream, and consume the binding before any IO. */
+    private fun resumeParent() {
+        val parent = parents.values.firstOrNull { it.complete } ?: return
+        val id = parent.conversation
+        if (!owner.begin(id)) return
+        parents.remove(id)
+        generating = true
+        generation = viewModelScope.launch {
+            try {
+                val row = book?.rows?.firstOrNull { it.id == id } ?: return@launch
+                val last = row.messages.lastOrNull() ?: return@launch
+                if (last.runId != parent.runId || last.card?.outcome != parent.results.last().status) return@launch
+                if (profile.value != parent.profile) return@launch finish(id, R.string.home_reply_unavailable)
+                val connection = client.connect(parent.profile, parent.images, parent.effort)
+                val history = client.history(row.messages, parent.plan, parent.retry)
+                val receipt = withContext(Dispatchers.Default) {
+                    ChatProtocol.receipt(parent.response, parent.results, app.getString(R.string.home_child_skipped))
                 }
+                if (profile.value != parent.profile) return@launch finish(id, R.string.home_reply_unavailable)
+                val now = SystemClock.elapsedRealtime()
+                val display = LiveTurn(id, "result-${parent.runId}", app.getString(R.string.app_name))
+                val request = ChatStream(connection, display)
+                stream = request
+                val answer = request.collect(history, parent.retry, receipt)
+                currentCoroutineContext().ensureActive()
+                if (answer == null) finish(id, R.string.home_chat_stopped)
+                else if (answer.text.isBlank() || answer.invalidHandoff) finish(id, R.string.home_reply_unavailable)
+                else finish(id, answer, SystemClock.elapsedRealtime() - now)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                finish(id, R.string.home_reply_unavailable)
+            } finally {
+                release(id)
             }
         }
     }
 
-    private fun encodeStreamAsBase64(input: InputStream, maxBytes: Long): String? {
-        val rawOutput = ByteArrayOutputStream()
-        Base64OutputStream(rawOutput, android.util.Base64.NO_WRAP).use { base64Output ->
-            val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-            var totalBytes = 0L
-            while (true) {
-                val read = input.read(buffer)
-                if (read < 0) break
-                totalBytes += read.toLong()
-                if (totalBytes > maxBytes) {
-                    return null
-                }
-                base64Output.write(buffer, 0, read)
-            }
-            if (totalBytes <= 0L) {
-                return null
-            }
+    fun stop() {
+        val active = stream
+        if (active != null) active.stop() else generation?.cancel()
+    }
+
+    /** A locally started task is one card. It is excluded from model history and cannot auto-start again. */
+    fun recordTask(rowId: Long, task: TaskSnapshot) {
+        val current = book ?: return
+        val row = current.rows.firstOrNull { it.id == rowId } ?: return
+        if (row.messages.any { it.runId == task.runId }) return
+        val card = StoredMessageRecord(
+            app.getString(R.string.app_name), task.goal, false, runId = task.runId,
+            card = StoredTaskCard(task.goal), structured = true,
+        )
+        val next = current.update(rowId) { it.turn(it.messages + card, task.startedAt) }
+        // A late launch notification carries its own terminal result. Never
+        // reconcile unrelated cards against whichever task is on screen now.
+        change(next.receipt(task))
+        if (rowId == current.activeId) {
+            disarm()
+            scrollSignal++
         }
-        return rawOutput.toString(Charsets.UTF_8.name())
+    }
+
+    fun bindRun(rowId: Long, index: Int, expected: StoredMessageRecord, runId: String): Boolean {
+        val current = book ?: return false
+        val card = expected.card ?: return false
+        if (runId.isBlank() || generating || rowId != current.activeId || current.active.messages.getOrNull(index) !== expected ||
+            card.rejected || (expected.runId != null && card.outcome == null)) return false
+        val source = if (runtime.options.value?.level == AutomationLevel.SMART.name)
+            reviewOrigin(rowId, expected) else null
+        val pending = parents[rowId]
+        if (pending != null) {
+            if (pending.card !== expected || pending.runId != null || pending.next.instruction != card.instruction ||
+                pending.next.inspectApp != card.inspectApp || pending.next.background != expected.automationBackground) return false
+            if (profile.value != pending.profile) {
+                events.trySend(Notice(R.string.home_profile_changed))
+                return false
+            }
+            pending.runId = runId
+        }
+        liveRetry = source?.let { LiveRetry(runId, it) }
+        disarm()
+        change(current.update(rowId) {
+            it.replace(index, expected.copy(runId = runId, card = card.copy(outcome = null, logs = emptyList())))
+        })
+        return true
+    }
+
+    fun launchFailed(runId: String) {
+        val current = book ?: return
+        val row = current.rows.firstOrNull { it.messages.any { m -> m.runId == runId } } ?: return
+        val idx = row.messages.indexOfFirst { it.runId == runId }
+        val message = row.messages[idx]
+        val card = message.card ?: return
+        if (card.outcome == null) receive(TaskSnapshot(runId, card.instruction, System.currentTimeMillis(),
+            TaskStatus.FAILED, message = app.getString(R.string.home_task_start_failed)))
+    }
+
+    override fun onCleared() {
+        stream?.stop()
+        super.onCleared()
     }
 }

@@ -124,24 +124,18 @@ internal class VirtualAsyncInputInjector {
                 }
     }
 
-    private fun applyDisplayIdBestEffort(ev: InputEvent, displayId: Int) {
-        if (displayId <= 0) return
-        ensureSetDisplayIdMethod()
-        val m = setDisplayIdMethod ?: return
-        runCatching { m.invoke(ev, displayId) }
-    }
-
     private fun injectInputEventAsync(access: InputManagerAccess, displayId: Int, ev: InputEvent) {
-        // Always use ASYNC mode (0). Do not wait for result/finish.
-        // Different Android versions expose different signatures on IInputManager:
-        // - injectInputEvent(InputEvent, int mode)
-        // - injectInputEvent(InputEvent, int displayId, int mode)
-        runCatching {
-            when (access.injectInputEvent.parameterTypes.size) {
-                3 -> access.injectInputEvent.invoke(access.iInputManager, ev, displayId, 0)
-                else -> access.injectInputEvent.invoke(access.iInputManager, ev, 0)
+        require(displayId > 0) { "Missing virtual display" }
+        val result = when (access.injectInputEvent.parameterCount) {
+            3 -> access.injectInputEvent.invoke(access.iInputManager, ev, displayId, 0)
+            else -> {
+                ensureSetDisplayIdMethod()
+                val setter = checkNotNull(setDisplayIdMethod) { "Cannot target virtual display" }
+                setter.invoke(ev, displayId)
+                access.injectInputEvent.invoke(access.iInputManager, ev, 0)
             }
         }
+        check(result == true) { "Virtual display input was not accepted" }
     }
 
     fun injectKeyEventAsync(displayId: Int, keyCode: Int, action: Int) {
@@ -150,48 +144,8 @@ internal class VirtualAsyncInputInjector {
         val now = SystemClock.uptimeMillis()
         val ev = KeyEvent(now, now, action, keyCode, 0)
         ev.source = InputDevice.SOURCE_KEYBOARD
-        applyDisplayIdBestEffort(ev, displayId)
 
         injectInputEventAsync(access, displayId, ev)
-    }
-
-    /** 注入带修饰键的组合键（如 Ctrl+V） */
-    fun injectKeyComboAsync(displayId: Int, keyCode: Int, metaState: Int) {
-        val access = getIInputManager()
-
-        val now = SystemClock.uptimeMillis()
-        val downEv =
-                KeyEvent(
-                        now,
-                        now,
-                        KeyEvent.ACTION_DOWN,
-                        keyCode,
-                        0,
-                        metaState,
-                        -1,
-                        0,
-                        0,
-                        InputDevice.SOURCE_KEYBOARD
-                )
-        applyDisplayIdBestEffort(downEv, displayId)
-        injectInputEventAsync(access, displayId, downEv)
-
-        val upTime = SystemClock.uptimeMillis()
-        val upEv =
-                KeyEvent(
-                        now,
-                        upTime,
-                        KeyEvent.ACTION_UP,
-                        keyCode,
-                        0,
-                        metaState,
-                        -1,
-                        0,
-                        0,
-                        InputDevice.SOURCE_KEYBOARD
-                )
-        applyDisplayIdBestEffort(upEv, displayId)
-        injectInputEventAsync(access, displayId, upEv)
     }
 
     fun injectSingleTouchAsync(displayId: Int, downTime: Long, x: Float, y: Float, action: Int) {
@@ -238,7 +192,7 @@ internal class VirtualAsyncInputInjector {
                         InputDevice.SOURCE_TOUCHSCREEN,
                         0,
                 )
-        applyDisplayIdBestEffort(ev, displayId)
+
 
         injectInputEventAsync(access, displayId, ev)
 

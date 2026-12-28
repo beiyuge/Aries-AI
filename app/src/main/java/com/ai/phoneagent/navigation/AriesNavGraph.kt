@@ -1,23 +1,23 @@
 package com.ai.phoneagent.navigation
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.Text
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
 import androidx.navigation.NavType
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.navArgument
-import com.ai.phoneagent.ui.automation.AutomationScreen
 import com.ai.phoneagent.ui.onboarding.OnboardingRoute
 import com.ai.phoneagent.ui.settings.SettingsRoute
 import com.ai.phoneagent.ui.settings.AboutRoute
@@ -53,17 +53,20 @@ fun AriesNavGraph(
     NavHost(
         navController = navController,
         startDestination = Routes.Home.route,
+        enterTransition = { fadeIn(tween(250, 40)) + slideInHorizontally(tween(360, easing = FastOutSlowInEasing)) { it / 12 } },
+        exitTransition = { fadeOut(tween(180)) + slideOutHorizontally(tween(300, easing = FastOutSlowInEasing)) { -it / 16 } },
+        popEnterTransition = { fadeIn(tween(220, 30)) + slideInHorizontally(tween(300, easing = FastOutSlowInEasing)) { -it / 16 } },
+        popExitTransition = { fadeOut(tween(160)) + slideOutHorizontally(tween(260, easing = FastOutSlowInEasing)) { it / 12 } },
     ) {
         composable(Routes.Home.route) { homeContent() }
         composable(Routes.Settings.route) { SettingsRoute(navController = navController) }
         composable(Routes.About.route) { AboutRoute(navController = navController) }
         composable("task/{runId}", arguments = listOf(navArgument("runId") { type = NavType.StringType })) { entry ->
-            com.ai.phoneagent.ui.automation.TaskScreen(navController, entry.arguments?.getString("runId").orEmpty(), onStartNextTask = onStartNextTask)
+            com.ai.phoneagent.automation.TaskDestination(navController, entry.arguments?.getString("runId").orEmpty(), onStartNextTask = onStartNextTask)
         }
         composable("task/{runId}/result", arguments = listOf(navArgument("runId") { type = NavType.StringType })) { entry ->
-            com.ai.phoneagent.ui.automation.TaskScreen(navController, entry.arguments?.getString("runId").orEmpty(), true, onStartNextTask)
+            com.ai.phoneagent.automation.TaskDestination(navController, entry.arguments?.getString("runId").orEmpty(), true, onStartNextTask)
         }
-        composable(Routes.Automation.route) { AutomationScreen(navController = navController) }
         composable(Routes.UpdateHistory.route) { UpdateHistoryScreen(navController = navController) }
         composable(Routes.PermissionGuide.route) { PermissionGuideScreen(navController = navController) }
         composable(Routes.UserAgreement.route) { UserAgreementScreen(navController = navController) }
@@ -90,16 +93,5 @@ fun AriesNavGraph(
                 flow = entry.arguments?.getString(Routes.Onboarding.FLOW_ARG),
             )
         }
-    }
-}
-
-/** 占位页面（预留路由使用）。 */
-@Composable
-private fun PlaceholderRouteScreen() {
-    Box(
-        modifier = Modifier.fillMaxSize(),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(text = "TODO — T13/T14/T15 will fill this")
     }
 }

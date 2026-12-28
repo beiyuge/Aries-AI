@@ -49,7 +49,24 @@ fun localProperty(name: String, defaultValue: String): String =
 fun escapedBuildConfigString(value: String): String =
     value.replace("\\", "\\\\").replace("\"", "\\\"")
 
+// The APK always ships one Rust runtime and the Flutter task UI.
+val rustArtifacts = rootProject.file("rust/target/android")
+val flutterArtifacts = rootProject.file("flutter_module/build/host/outputs/repo/com/ai/aries/aries_ui")
+check(listOf("arm64-v8a", "x86_64").all { rustArtifacts.resolve("$it/libaries_android.so").isFile } &&
+    listOf("debug", "release").all { flutterArtifacts.resolve("flutter_$it/1.0/flutter_$it-1.0.aar").isFile }) {
+    "Run python3 scripts/build_android.py first to prepare both Rust ABIs and the Flutter AARs."
+}
+
+// Use the native host library in JVM tests. Never package it into the APK.
+val hostRust = rootProject.file("rust/target/debug")
+tasks.withType<Test>().configureEach {
+    inputs.file(hostRust.resolve(System.mapLibraryName("aries_android")))
+        .withPathSensitivity(PathSensitivity.NONE)
+    systemProperty("java.library.path", hostRust.absolutePath + File.pathSeparator + System.getProperty("java.library.path"))
+}
+
 android {
+    sourceSets["main"].jniLibs.directories.add(rustArtifacts.absolutePath)
     namespace = "com.ai.phoneagent"
     compileSdk = 37
     ndkVersion = "28.2.13676358"
@@ -108,8 +125,8 @@ android {
     }
 
     compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_11
-        targetCompatibility = JavaVersion.VERSION_11
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
     }
 
     buildFeatures {
@@ -133,7 +150,7 @@ android {
 
 kotlin {
     compilerOptions {
-        jvmTarget.set(JvmTarget.JVM_11)
+        jvmTarget.set(JvmTarget.JVM_17)
     }
 }
 
@@ -145,11 +162,12 @@ configurations.all {
 }
 
 dependencies {
+    debugImplementation(libs.aries.flutter.debug)
+    releaseImplementation(libs.aries.flutter.release)
+    implementation(libs.androidx.fragment.compose)
     implementation(project(":core:common"))
     implementation(project(":core:designsystem"))
-    implementation(project(":core:prompt"))
     implementation(project(":core:shizuku"))
-    implementation(project(":feature:settings"))
     implementation(project(":feature:updates"))
 
     // Shizuku - 虚拟屏核心依赖
@@ -188,7 +206,6 @@ dependencies {
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.navigation.compose)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
-    implementation(libs.androidx.compose.runtime.livedata)
     debugImplementation(libs.androidx.compose.ui.tooling)
     debugImplementation(libs.androidx.compose.ui.test.manifest)
     androidTestImplementation(platform(libs.androidx.compose.bom))
@@ -200,22 +217,8 @@ dependencies {
     testImplementation(libs.koin.test)
     testImplementation(libs.koin.test.junit4)
     
-    // Coil - 图片加载（既有代码用 Coil 2，新 Markdown 模块用 Coil 3）
-    implementation(libs.coil.compose)
-    implementation(libs.coil3.compose)
-    implementation(libs.coil3.network.okhttp)
-    
     // Lucide 图标
     implementation(libs.compose.icons.lucide)
-    
-    // Markdown 渲染器（mikepenz - 过渡期保留）
-    implementation(libs.multiplatform.markdown.renderer)
-    
-    // 自托管 Markdown 渲染模块依赖
-    implementation(libs.jetbrains.markdown)          // JetBrains AST parser
-    implementation(libs.quickjs.kt)                  // QuickJS + Prism.js highlighting
-    implementation(libs.jlatexmath.android)          // JLatexMath for Android
-    implementation(libs.jsoup)                       // HTML parsing
     
     // 测试依赖
     testImplementation(libs.mockk)
@@ -225,9 +228,8 @@ dependencies {
     testImplementation(libs.androidx.junit)
     testImplementation(libs.kotlinx.coroutines.test)
     
-    // ViewModel 和 LiveData
+    // ViewModel
     implementation(libs.androidx.lifecycle.viewmodel.ktx)
-    implementation(libs.androidx.lifecycle.livedata.ktx)
     implementation(libs.androidx.datastore.preferences)
     implementation(libs.androidx.room.runtime)
     implementation(libs.androidx.room.ktx)

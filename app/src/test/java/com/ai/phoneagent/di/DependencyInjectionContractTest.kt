@@ -18,7 +18,6 @@ class DependencyInjectionContractTest {
         listOf(
             "VirtualDisplayController.initialize",
             "koin.get<AutomationLiveNotification>()",
-            "koin.get<ImageLoader>()",
             "koin.get<TelemetryHeartbeatManager>()",
         ).forEach { initialization ->
             assertTrue(
@@ -33,16 +32,16 @@ class DependencyInjectionContractTest {
         val module = sourceFile("com/ai/phoneagent/di/AppModule.kt").readText()
         listOf(
             "single { ShizukuVirtualDisplayEngine() }",
-            "single { VirtualScreenPreviewOverlay(get()) }",
             "single { AutomationLiveNotification(androidContext()) }",
             "single { AutomationOverlay(get()) }",
-            "single { UIAutomationProgressOverlay(androidContext()) }",
-            "single { ScreenshotOverlayGuard(get(), get()) }",
-            "ToolRegistration(",
+            "single { ScreenshotOverlayGuard(get()) }",
+            "single { AppPackageManager() }",
+            "single { AutomationRuntime(",
         ).forEach { binding ->
             assertTrue("Missing production singleton binding: $binding", module.contains(binding))
         }
 
+        assertFalse("Only the Rust catalog registers actions", module.contains("ToolRegistration("))
         val mainSourceRoot = sourceFile("com/ai/phoneagent/AriesAgentApp.kt").parentFile
         checkNotNull(mainSourceRoot)
         val fallbackFiles = mainSourceRoot.walkTopDown()
