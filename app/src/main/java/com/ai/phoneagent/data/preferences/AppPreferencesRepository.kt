@@ -124,6 +124,18 @@ class AppPreferencesRepository(
         val ariesSelectedModel = stringPreferencesKey("aries_selected_model")
         val ariesApiKey = stringPreferencesKey("aries_api_key")
 
+        // Only the API credential and model choices survive the retired web login.
+        val aipingApiKey = stringPreferencesKey("aiping_api_key")
+        val useAipingApi = booleanPreferencesKey("use_aiping_api")
+        val aipingChatModel = stringPreferencesKey("aiping_chat_model")
+        val aipingAutomationModel = stringPreferencesKey("aiping_automation_model")
+        val retiredLogin = setOf(
+            stringPreferencesKey("aiping_web_access_token"),
+            stringPreferencesKey("aiping_account_info"),
+            stringPreferencesKey("aiping_logged_in_user"),
+        )
+        val legacySecrets = setOf(apiKey, autoglmApiKey, ariesApiKey, aipingApiKey, apiLastCheckKey, apiLastCheckSig)
+
         // ─── Appearance preferences ──────────────────────────────────────────
         val themeMode = stringPreferencesKey("theme_mode")
         val themeColorStyle = stringPreferencesKey("theme_color_style")
@@ -441,10 +453,9 @@ class AppPreferencesRepository(
      * @return 本次成功迁移的键数量。
      */
     suspend fun migrateLegacySecrets(): Int {
-        val secretKeys = listOf(Keys.apiKey, Keys.autoglmApiKey, Keys.ariesApiKey, Keys.apiLastCheckKey, Keys.apiLastCheckSig)
         val before = secretsStore.data.first()
         val legacy = linkedMapOf<Preferences.Key<String>, String>()
-        for (key in secretKeys) {
+        for (key in Keys.legacySecrets) {
             val value = before[key]
             if (secretStore.isLegacyPlaintext(value) && value != null) {
                 legacy[key] = value
@@ -499,29 +510,25 @@ class AppPreferencesRepository(
     private suspend fun relocateLegacyPreferences(): Int {
         val legacySnapshot = legacyStore.data.first()
         val entries = legacySnapshot.asMap()
-        if (entries.isEmpty()) return 0
-
-        val secretKeyNames =
-            setOf(
-                Keys.apiKey.name,
-                Keys.autoglmApiKey.name,
-                Keys.ariesApiKey.name,
-                Keys.apiLastCheckKey.name,
-                Keys.apiLastCheckSig.name,
-            )
+        // Older previews treated unrecognised fields as ordinary, backup-eligible
+        // preferences. Repair that path even after app_prefs has been emptied.
+        val ordinary = prefsStore.data.first()
+        val privateKeys = Keys.legacySecrets + Keys.retiredLogin
+        if (entries.isEmpty() && privateKeys.none { ordinary.contains(it) }) return 0
 
         secretsStore.edit { target ->
-            for ((key, value) in entries) {
-                if (key.name !in secretKeyNames || value !is String) continue
-                @Suppress("UNCHECKED_CAST")
-                val stringKey = key as Preferences.Key<String>
-                if (!target.contains(stringKey)) target[stringKey] = value
+            for (key in Keys.legacySecrets) {
+                val value = ordinary[key] ?: legacySnapshot[key] ?: continue
+                if (!target.contains(key)) target[key] = value
             }
         }
 
         prefsStore.edit { target ->
+            for (key in privateKeys) {
+                if (ordinary.contains(key) && target[key] == ordinary[key]) target.remove(key)
+            }
             for ((key, value) in entries) {
-                if (key.name in secretKeyNames) continue
+                if (key in privateKeys) continue
                 putUntypedIfAbsent(target, key, value)
             }
         }

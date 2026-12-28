@@ -101,7 +101,7 @@ class AppPreferencesSecretsTest {
         repo = newRepo(secretStore)
     }
 
-    private fun newRepo(store: SecretStore): AppPreferencesRepository {
+    private fun newRepo(store: SecretStore, upgrade: Boolean = false): AppPreferencesRepository {
         val context = ApplicationProvider.getApplicationContext<Context>()
         return AppPreferencesRepository(
             context = context,
@@ -109,7 +109,7 @@ class AppPreferencesSecretsTest {
             prefsStoreOverride = prefsStore,
             secretsStoreOverride = secretsStore,
             legacyStoreOverride = legacyStore,
-            backgroundMigrationEnabled = false,
+            backgroundMigrationEnabled = upgrade,
         )
     }
 
@@ -217,6 +217,78 @@ class AppPreferencesSecretsTest {
     }
 
     @Test
+    fun alphaUpgradeKeepsAiPingCredentialsOutOfBackupsAndOtherProviders() = runBlocking {
+        legacyStore.edit {
+            it[booleanPreferencesKey("use_aiping_api")] = true
+            it[stringPreferencesKey("aiping_api_key")] = "sample-ping"
+            it[stringPreferencesKey("aiping_web_access_token")] = "sample-login"
+            it[stringPreferencesKey("aiping_account_info")] = "sample-account"
+            it[stringPreferencesKey("aiping_logged_in_user")] = "sample-user"
+            it[stringPreferencesKey("aiping_chat_model")] = "chat-model"
+            it[stringPreferencesKey("aiping_automation_model")] = "vision-model"
+            it[Keys.apiKey] = "sample-main"
+            it[Keys.apiThirdPartyBaseUrl] = "https://unrelated.example/v1/"
+            it[Keys.themeMode] = "dark"
+        }
+        val upgraded = newRepo(secretStore, upgrade = true)
+        val state = upgraded.providers.snapshots.first()
+        assertTrue(legacyStore.data.first().asMap().isEmpty())
+        assertEquals("dark", upgraded.themeModeFlow.first())
+        for (data in listOf(prefsStore, secretsStore)) {
+            assertFalse(data.data.first().asMap().values.any { it.toString().contains("sample-") })
+        }
+        assertEquals("https://aiping.cn/api/v1/", state.chat.endpoint)
+        assertEquals(listOf("chat-model", "vision-model"), state.book.service?.enabledModels)
+        assertEquals("sample-ping", upgraded.providers.credential(state.chat))
+        val official = upgraded.providers.change(state.book, "select") { put("id", "official") }
+        assertEquals("sample-main", upgraded.providers.credential(official.chat))
+        val restored = newRepo(secretStore, upgrade = true).providers
+        assertEquals(official, restored.snapshots.first())
+    }
+
+    @Test
+    fun repairsEarlierPreviewOnceWithoutReplacingTheSelectedProviderOrRestoringDeletedKeys() = runBlocking {
+        val existing = repo.providers.change(repo.providers.snapshots.first().book, "create", "sample-custom", "个人") {
+            put("name", "AI Ping")
+            put("endpoint", "https://unrelated.example/v1/")
+            put("model", "custom")
+        }
+        prefsStore.edit {
+            it[booleanPreferencesKey("use_aiping_api")] = true
+            it[stringPreferencesKey("aiping_api_key")] = "sample-stranded"
+            it[stringPreferencesKey("aiping_web_access_token")] = "sample-session"
+            it[stringPreferencesKey("aiping_chat_model")] = "<invalid>"
+        }
+        val fixed = newRepo(secretStore, upgrade = true).providers
+        val current = fixed.snapshots.first()
+        assertFalse(prefsStore.data.first().asMap().values.any { it.toString().contains("sample-") })
+        assertEquals(existing.book.selected, current.book.selected)
+        assertEquals("sample-custom", fixed.credential(current.chat))
+        val ping = current.book.services.single { it.endpoint == "https://aiping.cn/api/v1/" }
+        assertFalse(ping.name.equals("AI Ping", ignoreCase = true))
+        val selected = fixed.change(current.book, "select") { put("id", ping.id) }
+        assertEquals("sample-stranded", fixed.credential(selected.chat))
+        assertEquals("Kimi-K2.6", selected.chat.model)
+        val removed = fixed.change(selected.book, "remove")
+        assertEquals(removed, newRepo(secretStore, upgrade = true).providers.snapshots.first())
+    }
+
+    @Test
+    fun retiredWebSessionWithoutAnApiKeyCannotBecomeAProviderCredential() = runBlocking {
+        legacyStore.edit {
+            it[booleanPreferencesKey("use_aiping_api")] = true
+            it[stringPreferencesKey("aiping_web_access_token")] = "sample-session-only"
+        }
+        val upgraded = newRepo(secretStore, upgrade = true).providers
+        val state = upgraded.snapshots.first()
+        assertTrue(state.book.keyIds.isEmpty())
+        assertEquals("", upgraded.credential(state.chat))
+        for (store in listOf(legacyStore, prefsStore, secretsStore)) {
+            assertFalse(store.data.first().asMap().values.any { it.toString().contains("sample-session-only") })
+        }
+    }
+
+    @Test
     fun `首次升级立即读取_等待旧混合存储拆分完成`() = runBlocking {
         legacyStore.edit { legacy ->
             legacy[stringPreferencesKey("api_key")] = "sk-upgrade"
@@ -225,16 +297,7 @@ class AppPreferencesSecretsTest {
             legacy[stringPreferencesKey("theme_mode")] = "dark"
         }
 
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        val upgradingRepo =
-            AppPreferencesRepository(
-                context = context,
-                secretStore = secretStore,
-                prefsStoreOverride = prefsStore,
-                secretsStoreOverride = secretsStore,
-                legacyStoreOverride = legacyStore,
-                backgroundMigrationEnabled = true,
-            )
+        val upgradingRepo = newRepo(secretStore, upgrade = true)
 
         val selected = upgradingRepo.chatProfileFlow.first()
         assertEquals("sk-upgrade", upgradingRepo.providers.credential(selected))

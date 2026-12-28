@@ -94,13 +94,24 @@ internal class ProviderVault(
     private fun slot(id: String) = when (id) {
         "legacy-main" -> Keys.apiKey
         "legacy-task" -> Keys.autoglmApiKey
+        "legacy-aiping-key" -> Keys.aipingApiKey
         else -> stringPreferencesKey("provider_key_$id")
     }
 
     /** The old shared key belongs to exactly one destination. If an old Aries
      * login was using it, promote it to the dedicated login slot without decrypting it. */
     internal fun migrate(prefs: Preferences, vault: MutablePreferences) {
-        if (vault.contains(registry)) return
+        vault[registry]?.let { existing ->
+            // Repair an earlier preview without switching the user's current service.
+            if (!vault[Keys.aipingApiKey].isNullOrBlank()) {
+                val book = Json.decodeFromString<ProviderBook>(existing)
+                val updated = book.withAiPing(prefs, vault, activate = false)
+                if (updated != book) {
+                    vault[registry] = Json.encodeToString(updated.copy(revision = book.revision + 1))
+                }
+            }
+            return
+        }
         if (prefs[Keys.useAriesApi] == true && !prefs[Keys.ariesLoggedInUser].isNullOrBlank() &&
             !vault.contains(Keys.ariesApiKey)
         ) {
@@ -112,6 +123,28 @@ internal class ProviderVault(
         vault[registry] = Json.encodeToString(legacy(prefs, vault))
         vault.remove(Keys.apiLastCheckKey)
         vault.remove(Keys.apiLastCheckSig)
+    }
+
+    private fun validModel(value: String): Boolean =
+        value.isNotBlank() && value.length <= 256 &&
+            value.none { it.isISOControl() || it in "<>\u202e\u2066\u2067\u2068\u2069" }
+
+    private fun ProviderBook.withAiPing(p: Preferences, s: Preferences, activate: Boolean): ProviderBook {
+        if (s[Keys.aipingApiKey].isNullOrBlank() || services.size >= 64 ||
+            services.any { it.id == "legacy-aiping" } || "legacy-aiping-key" in keyIds
+        ) return this
+        val models = listOfNotNull(
+            p[Keys.aipingChatModel]?.trim()?.takeIf(::validModel) ?: "Kimi-K2.6",
+            p[Keys.aipingAutomationModel]?.trim()?.takeIf(::validModel),
+        ).distinct()
+        val name = generateSequence(1) { it + 1 }
+            .map { if (it == 1) "AI Ping" else "AI Ping ($it)" }
+            .first { candidate -> services.none { it.name.equals(candidate, ignoreCase = true) } }
+        val key = KeyHandle("legacy-aiping-key", "原有密钥")
+        val service = RemoteService(
+            "legacy-aiping", name, "https://aiping.cn/api/v1/", models.first(), key.id, listOf(key), models,
+        )
+        return copy(services = services + service, selected = if (activate) service.id else selected)
     }
 
     private fun legacy(p: Preferences, s: Preferences): ProviderBook {
@@ -142,13 +175,11 @@ internal class ProviderVault(
                 // An invalid legacy URL is never sent to the renderer or replaced
                 // with a different service while its credential is still present.
                 add(RemoteService("legacy-custom", "自定义 API", providerEndpoint(url).orEmpty(),
-                    model.ifEmpty { AutoGlmClient.DEFAULT_MODEL }.takeIf { value ->
-                        value.length <= 256 && value.none { it.isISOControl() || it in "<>\u202e\u2066\u2067\u2068\u2069" }
-                    }.orEmpty(),
+                    model.ifEmpty { AutoGlmClient.DEFAULT_MODEL }.takeIf(::validModel).orEmpty(),
                     scoped.firstOrNull()?.id.orEmpty(), scoped))
             }
         }
-        return ProviderBook(0, selected, services)
+        return ProviderBook(0, selected, services).withAiPing(p, s, activate = p[Keys.useAipingApi] == true)
     }
 
     private fun read(p: Preferences, s: Preferences): ProviderSnapshot {
