@@ -178,6 +178,41 @@ fn a_dialog_lists_only_dispatchable_taps_and_does_not_silently_remember_them() {
 }
 
 #[test]
+fn share_targets_and_ambiguous_choosers_are_not_open_with_prompts() {
+    for (title, extra) in [
+        ("选择一个应用", "分享至"),
+        ("选择其他应用", "发送到"),
+        ("Complete action using", "Share with"),
+        ("打开方式", "分享到微信"),
+        ("选择一个应用", ""),
+    ] {
+        let mut o = chooser();
+        o.targets = [
+            ("1".into(), title.into()),
+            ("2".into(), "阅读器".into()),
+            ("3".into(), extra.into()),
+        ]
+        .into();
+        assert!(aries_policy::handoff(&o).is_none(), "{title} {extra}");
+    }
+    let mut ordinary = chooser();
+    ordinary.targets.insert("1".into(), "选择一个应用".into());
+    dispatched(bound(task(false), ordinary).advance(tap(2)), "tap");
+}
+
+#[test]
+fn a_named_app_row_cannot_hide_a_different_action_from_smart_mode() {
+    for (hint, description) in [("btn_send", ""), ("", "阅读器 立即支付")] {
+        let mut o = chooser();
+        let c = o.controls.get_mut("2").unwrap();
+        c.action_hint = Some(hint.into());
+        c.description = Some(description.into());
+        let dialog = aries_policy::handoff(&o).expect("ordinary one-time button");
+        assert!(!dialog.permits("2"));
+    }
+}
+
+#[test]
 fn no_disclosure_or_input_on_unknown_system_windows_or_permission_prompts() {
     for level in [Level::Smart, Level::Full, Level::Balanced] {
         for problem in [

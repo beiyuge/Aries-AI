@@ -1,6 +1,9 @@
 //! A focused OS window is not a general-purpose app surface. Admit only
 //! recognisable app routing prompts, never the window behind a modal.
-use super::{Action, Decision, Level, Observation, confirmation, credentials, smart::compact};
+use super::{
+    Action, Decision, Impact, Level, Observation, confirmation, credentials,
+    smart::{compact, control_impact},
+};
 
 fn has(s: &str, markers: &[&str]) -> bool {
     markers.iter().any(|m| s.contains(m))
@@ -13,12 +16,11 @@ fn chooser(s: &str) -> bool {
             "打开方式",
             "选择应用打开",
             "选择打开方式",
-            "选择一个应用",
+            "选择一个应用打开",
             "选择要打开的应用",
             "使用以下应用打开",
             "使用其他应用打开",
             "选择打开此链接的应用",
-            "选择其他应用",
             "选择浏览器",
             "openwith",
             "completeactionusing",
@@ -188,16 +190,29 @@ pub fn handoff(o: &Observation) -> Option<Handoff<'_>> {
     }
     let mut title = false;
     let mut picker = false;
-    let mut positive = false;
+    let mut generic_picker = false;
+    let mut once_option = false;
     for raw in std::iter::once(&o.text)
         .chain(o.targets.values())
         .chain(o.controls.values().filter_map(|c| c.caption.as_ref()))
     {
         let s = compact(raw);
+        // ResolverActivity also handles ACTION_SEND. A share target can send
+        // immediately, so a generic app picker alone is not proof of navigation.
         if credentials(&s)
+            || matches!(s.as_str(), "分享" | "共享" | "share" | "sendto")
             || has(
                 &s,
                 &[
+                    "分享至",
+                    "分享到",
+                    "分享给",
+                    "发送至",
+                    "发送到",
+                    "sharewith",
+                    "sharevia",
+                    "shareto",
+                    "directshare",
                     "权限",
                     "授权",
                     "允许访问",
@@ -257,24 +272,22 @@ pub fn handoff(o: &Observation) -> Option<Handoff<'_>> {
         }
         title |= prompt(&s);
         picker |= chooser(&s);
+        generic_picker |= matches!(s.as_str(), "选择一个应用" | "选择其他应用");
+        once_option |= matches!(
+            s.as_str(),
+            "仅此一次" | "仅限这一次" | "仅一次" | "本次打开" | "justonce" | "onlyonce"
+        );
     }
-    if !title {
+    picker |= generic_picker && once_option;
+    if !title && !picker {
         return None;
     }
-    for (id, c) in &o.controls {
-        if c.clickable
-            && !c.disabled
-            && c.checked.is_none()
-            && let Some(label) = o.action_label(id)
-        {
-            let s = compact(label);
-            if once(&s) || (picker && !s.is_empty() && !cancel(&s) && !persistent(&s)) {
-                positive = true;
-                break;
-            }
-        }
-    }
-    positive.then_some(Handoff { screen: o, picker })
+    let dialog = Handoff { screen: o, picker };
+    let positive = o.controls.keys().any(|id| {
+        let label = compact(o.action_label(id).unwrap_or_default());
+        !cancel(&label) && !persistent(&label) && dialog.permits(id)
+    });
+    positive.then_some(dialog)
 }
 
 impl Handoff<'_> {
@@ -283,14 +296,14 @@ impl Handoff<'_> {
             return false;
         };
         let label = compact(self.screen.action_label(id).unwrap_or_default());
-        control.clickable
-            && !control.disabled
-            && control.checked.is_none()
-            && !label.is_empty()
-            && (once(&label)
-                || cancel(&label)
-                || persistent(&label)
-                || self.picker && !super::smart::critical_label(&label))
+        if !control.clickable || control.disabled || control.checked.is_some() || label.is_empty() {
+            return false;
+        }
+        match control_impact(self.screen, id) {
+            Impact::Ordinary => once(&label) || cancel(&label) || persistent(&label) || self.picker,
+            Impact::Grant => persistent(&label),
+            _ => false,
+        }
     }
 }
 

@@ -21,6 +21,7 @@ import android.app.Application
 import android.graphics.Rect
 import android.view.accessibility.AccessibilityNodeInfo
 import com.ai.phoneagent.PhoneAgentAccessibilityService
+import com.ai.phoneagent.core.config.AgentConfiguration
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -461,6 +462,23 @@ class ScreenModelBuilderTest {
         assertNotEquals(before.treeIdentity, hidden.treeIdentity)
         assertTrue(!before.protectedContent)
         assertTrue(hidden.protectedContent)
+    }
+
+    @Test
+    fun ordinaryWordsContainingOtpAreNotProtectedCodePrompts() {
+        val bounds = Rect(0, 0, 100, 100)
+        fun isProtected(root: AccessibilityNodeInfo) =
+            buildScreenSnapshot(root, 100, 100, AgentConfiguration.credentials, bindActions = true).protectedContent
+
+        for (word in listOf("Hotpot", "HOTPOT RESTAURANT", "footprint", "Hot picks")) {
+            assertFalse(word, isProtected(node(word, bounds)))
+        }
+        for (code in listOf("OTP", "输入otp", "Your OTP is 123456", "OTP123456", "TOTP", "otpCode", "sendOTPCode")) {
+            assertTrue(code, isProtected(node(code, bounds)))
+            assertTrue(code, isProtected(node(bounds = null).apply { hintText = code }))
+            assertTrue(code, isProtected(node("Hotpot", bounds).apply { stateDescription = code }))
+        }
+        assertTrue(isProtected(node("Hotpot", bounds, password = true)))
     }
 
     @Test

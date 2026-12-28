@@ -259,25 +259,36 @@ fn immediate(label: &str) -> Impact {
     Impact::Ordinary
 }
 
-pub(super) fn critical_label(text: &str) -> bool {
-    immediate(text) != Impact::Ordinary
+// Match the code label, including common field suffixes, without blocking
+// a search for "hotpot". Check before and after whitespace folding.
+fn otp_marker(text: &str) -> bool {
+    text.split(|c: char| !c.is_ascii_alphabetic()).any(|word| {
+        word.starts_with("otp")
+            || word.ends_with("otp")
+            || has(
+                word,
+                &[
+                    "otpcode",
+                    "otpinput",
+                    "otptoken",
+                    "otppassword",
+                    "otpverification",
+                ],
+            )
+    })
 }
 
 /// An approval question must be replaced by an actual, bound tool call.
 /// Do not ask the user to type a credential into a conversation.
 pub fn credential_request(text: &str) -> bool {
+    let otp = otp_marker(&text.to_ascii_lowercase());
     let text = compact(text);
     (credentials(&text)
+        || otp
+        || otp_marker(&text)
         || has(
             &text,
-            &[
-                "otp",
-                "securitycode",
-                "passcode",
-                "助记词",
-                "动态码",
-                "口令",
-            ],
+            &["securitycode", "passcode", "助记词", "动态码", "口令"],
         ))
         && has(
             &text,
@@ -481,7 +492,7 @@ fn context(o: &Observation, label: &str) -> Impact {
 
 // An icon can have no visible text. Only recognise specific action
 // identifiers; strings such as "order_status" or "payment_method" are inert.
-fn control_impact(o: &Observation, id: &str) -> Impact {
+pub(super) fn control_impact(o: &Observation, id: &str) -> Impact {
     let label = o.action_label(id).unwrap_or_default();
     let primary = immediate(label);
     let Some(c) = o.controls.get(id) else {

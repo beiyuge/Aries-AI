@@ -139,12 +139,6 @@ internal class AndroidTaskDevice(
                                 if (node.editable) put("editable", true)
                                 if (spec.level == AutomationLevel.SMART || o.target.systemWindow) {
                                     node.caption?.let { put("caption", it) }
-                                }
-                                if (spec.level == AutomationLevel.SMART) {
-                                    if (spec.reviewEnabled && !o.target.systemWindow) {
-                                        screen.fixedTaps[node.id]?.let { put("tapKey", it) }
-                                    }
-                                    if (node.focused) put("focused", true)
                                     if (node.clickable || node.longClickable || node.editable) {
                                         // Only local policy sees these extra clues for generic or icon buttons.
                                         node.viewId?.substringAfterLast('/')?.takeIf { it.length in 1..96 }
@@ -153,6 +147,12 @@ internal class AndroidTaskDevice(
                                             put("description", node.fullText)
                                         }
                                     }
+                                }
+                                if (spec.level == AutomationLevel.SMART) {
+                                    if (spec.reviewEnabled && !o.target.systemWindow) {
+                                        screen.fixedTaps[node.id]?.let { put("tapKey", it) }
+                                    }
+                                    if (node.focused) put("focused", true)
                                     // A passive child can be tapped by ID inside a consequential parent.
                                     node.bounds?.let { rect ->
                                         put("bounds", buildJsonArray {

@@ -539,6 +539,21 @@ fn critical_approval_must_rebind_and_is_single_use() {
 }
 
 #[test]
+fn approval_questions_do_not_turn_food_names_into_credentials() {
+    for ordinary in ["请输入 Hotpot", "Please type Hot picks", "输入 footprint"] {
+        assert!(!aries_policy::credential_request(ordinary), "{ordinary}");
+    }
+    for prompt in [
+        "请输入 OTP",
+        "Please give your OTP code",
+        "输入TOTP",
+        "输入 otpCode",
+    ] {
+        assert!(aries_policy::credential_request(prompt), "{prompt}");
+    }
+}
+
+#[test]
 fn typing_a_draft_is_free_but_credentials_and_secret_editors_require_takeover() {
     let mut o = reader();
     o.focused = true;

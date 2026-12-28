@@ -108,6 +108,13 @@ data class ScreenSnapshot(
 
 internal const val SCREEN_TEXT_LIMIT = 300
 
+// OTP can be adjacent to digits, CJK text or a field suffix. It also
+// occurs inside unrelated words such as "hotpot" and "footprint".
+private val otpMarker = Regex("(?i)(?<![a-z])otp|otp(?![a-z])|otp(?:code|input|token|password|verification)")
+
+private fun String.hasSensitiveWord(word: String): Boolean =
+    contains(word, ignoreCase = true) && (!word.equals("otp", ignoreCase = true) || otpMarker.containsMatchIn(this))
+
 /** Use the exact same text during collection and click revalidation.
  * This is called for every node, including those with no text or description. */
 internal fun AccessibilityNodeInfo.automationText(): String {
@@ -223,7 +230,7 @@ private class TreeWalker(
         val state = node.stateDescription?.toString().orEmpty()
         val hint = node.hintText?.toString().orEmpty()
         if (node.isPassword || (!protectedContent && sensitive.any { word ->
-                text.contains(word, true) || state.contains(word, true) || hint.contains(word, true)
+                text.hasSensitiveWord(word) || state.hasSensitiveWord(word) || hint.hasSensitiveWord(word)
             })
         ) protectedContent = true
         val hash = digest ?: return
