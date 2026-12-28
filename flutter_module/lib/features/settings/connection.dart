@@ -68,7 +68,10 @@ class _ConnectionState extends State<_Connection> {
     }
     final choices = <(String, String)>[
       for (final s in connection.services) (s.id, s.name),
-      if (connection.unlocked) ...[('local', '本地模型'), ('aries', 'Aries 托管')],
+      if (connection.unlocked) ...[
+        ('local', ProviderCopy.local),
+        ('aries', ProviderCopy.hosted),
+      ],
     ];
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
@@ -79,7 +82,7 @@ class _ConnectionState extends State<_Connection> {
       spacing: frame.palette.gap,
       children: [
         AriesSection(
-          title: '模型提供商',
+          title: ProviderCopy.providers,
           icon: Icons.hub_outlined,
           palette: frame.palette,
           featured: true,
@@ -105,7 +108,7 @@ class _ConnectionState extends State<_Connection> {
                   ),
                 ActionChip(
                   avatar: const Icon(Icons.add_rounded),
-                  label: const Text('添加提供商'),
+                  label: const Text(ProviderCopy.addProvider),
                   onPressed: connection.signingIn
                       ? null
                       : () => open(_Edit.create),
@@ -118,7 +121,7 @@ class _ConnectionState extends State<_Connection> {
                   Expanded(
                     child: Text(
                       service.endpoint.isEmpty
-                          ? '原服务地址无效，请重新配置'
+                          ? ProviderCopy.addressMissing
                           : service.endpoint,
                       style: theme.textTheme.bodyMedium?.copyWith(
                         color: colors.onSurfaceVariant,
@@ -127,12 +130,12 @@ class _ConnectionState extends State<_Connection> {
                   ),
                   if (provider == SettingsProvider.custom) ...[
                     IconButton(
-                      tooltip: '编辑提供商',
+                      tooltip: ProviderCopy.editProvider,
                       onPressed: () => open(_Edit.update),
                       icon: const Icon(Icons.edit_outlined),
                     ),
                     IconButton(
-                      tooltip: '删除提供商',
+                      tooltip: ProviderCopy.removeProvider,
                       onPressed: () => open(_Edit.remove),
                       icon: const Icon(Icons.delete_outline_rounded),
                     ),
@@ -142,9 +145,9 @@ class _ConnectionState extends State<_Connection> {
             _Status(frame),
             if (service != null) ...[
               Divider(color: colors.outlineVariant, height: 1),
-              Text('API 密钥', style: theme.textTheme.titleMedium),
+              Text(ProviderCopy.keys, style: theme.textTheme.titleMedium),
               if (connection.keys.isEmpty)
-                const Text('密钥加密保存在本机，仅用于这个提供商。添加后会自动获取模型列表。')
+                const Text(ProviderCopy.emptyKeys)
               else ...[
                 Column(
                   spacing: Expressive.gap,
@@ -162,7 +165,7 @@ class _ConnectionState extends State<_Connection> {
                   ],
                 ),
                 Text(
-                  hasKey ? '聊天和自动化使用选中的密钥。' : '点按一把密钥来启用它。',
+                  hasKey ? ProviderCopy.activeKey : ProviderCopy.selectKey,
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: colors.onSurfaceVariant,
                   ),
@@ -176,13 +179,13 @@ class _ConnectionState extends State<_Connection> {
                         ? null
                         : () => open(_Edit.addKey),
                     icon: const Icon(Icons.add_rounded),
-                    label: const Text('添加密钥'),
+                    label: const Text(ProviderCopy.addKey),
                   ),
                   if (provider == SettingsProvider.official)
                     TextButton.icon(
                       onPressed: () => submit(SettingsCommand.keyPortal),
                       icon: const Icon(Icons.open_in_new_rounded),
-                      label: const Text('获取智谱密钥'),
+                      label: const Text(ProviderCopy.getOfficialKey),
                     ),
                 ],
               ),
@@ -191,28 +194,28 @@ class _ConnectionState extends State<_Connection> {
         ),
         if (service != null) ...[
           AriesSection(
-            title: '当前模型',
+            title: ProviderCopy.currentModel,
             icon: Icons.auto_awesome_rounded,
             palette: frame.palette,
             children: [
               Text(
-                selected.isEmpty ? '未选择模型' : selected,
+                selected.isEmpty ? ProviderCopy.noSelection : selected,
                 style: theme.textTheme.titleLarge?.copyWith(
                   fontWeight: FontWeight.w700,
                 ),
               ),
               if (connection.loadingModels) ...[
                 const LinearProgressIndicator(),
-                const Text('正在获取当前密钥可见的模型…'),
+                const Text(ProviderCopy.loadingForKey),
               ] else if (connection.discoveryHint case final hint?)
                 Text(hint, style: TextStyle(color: colors.onSurfaceVariant))
               else if (connection.enabledModels case final enabled?)
-                Text('已启用 ${enabled.length} 个模型，可在聊天输入框上方切换')
+                Text(ProviderCopy.enabledModels(enabled.length))
               else if (connection.modelCount case final count?)
-                Text('发现 $count 个模型'),
+                Text(ProviderCopy.discoveredModels(count)),
               if (service.endpoint.startsWith('http://'))
                 Text(
-                  '此服务使用 HTTP，密钥和消息可能被读取。',
+                  ProviderCopy.httpWarning,
                   style: TextStyle(color: colors.error),
                 ),
               Wrap(
@@ -225,11 +228,13 @@ class _ConnectionState extends State<_Connection> {
                         : null,
                     icon: const Icon(Icons.manage_search_rounded),
                     label: Text(
-                      connection.enabledModels == null ? '选择模型' : '管理启用模型',
+                      connection.enabledModels == null
+                          ? ProviderCopy.selectModel
+                          : ProviderCopy.manageModels,
                     ),
                   ),
                   IconButton.filledTonal(
-                    tooltip: '刷新模型列表',
+                    tooltip: ProviderCopy.refreshModels,
                     icon: const Icon(Icons.refresh_rounded),
                     onPressed: !hasKey || connection.loadingModels
                         ? null
@@ -237,7 +242,7 @@ class _ConnectionState extends State<_Connection> {
                   ),
                   TextButton(
                     onPressed: () => open(_Edit.model),
-                    child: const Text('手动填写'),
+                    child: const Text(ProviderCopy.manualEntry),
                   ),
                 ],
               ),
@@ -252,7 +257,11 @@ class _ConnectionState extends State<_Connection> {
                     ? null
                     : () => submit(SettingsCommand.verifyConnection),
                 icon: const Icon(Icons.network_check_rounded),
-                label: Text(frame.checking ? '正在测试…' : '测试连接'),
+                label: Text(
+                  frame.checking
+                      ? ProviderCopy.testing
+                      : ProviderCopy.testConnection,
+                ),
               ),
               if (connection.testModel case final target?)
                 Semantics(
@@ -272,20 +281,17 @@ class _ConnectionState extends State<_Connection> {
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(
-                          '$target · ${frame.checking
-                              ? "正在测试"
-                              : connection.testPassed == true
-                              ? "连接成功"
-                              : "连接失败"}',
+                          ProviderCopy.testResult(
+                            target,
+                            checking: frame.checking,
+                            passed: connection.testPassed == true,
+                          ),
                         ),
                       ),
                     ],
                   ),
                 ),
-              Text(
-                '测试连接会发送一次简短的模型请求，可能产生费用。',
-                style: theme.textTheme.bodySmall,
-              ),
+              Text(ProviderCopy.testCost, style: theme.textTheme.bodySmall),
             ],
           ),
         ],
@@ -295,30 +301,30 @@ class _ConnectionState extends State<_Connection> {
             icon: Icons.memory_rounded,
             palette: frame.palette,
             children: [
-              const Text('模型文件由系统下载管理器保存。请预留足够空间，建议连接 Wi-Fi。'),
+              const Text(ProviderCopy.downloadHint),
               FilledButton.icon(
                 onPressed: connection.canDownload
                     ? () => submit(SettingsCommand.download)
                     : null,
                 icon: const Icon(Icons.download_rounded),
-                label: Text(connection.downloadLabel ?? '下载模型'),
+                label: Text(connection.downloadLabel ?? ProviderCopy.download),
               ),
             ],
           ),
         if (provider == SettingsProvider.aries)
           AriesSection(
-            title: frame.account.isEmpty ? '登录 Aries' : frame.account,
+            title: frame.account.isEmpty ? ProviderCopy.signIn : frame.account,
             icon: Icons.account_circle_outlined,
             palette: frame.palette,
             children: [
               if (connection.signingIn) ...[
                 const LinearProgressIndicator(),
-                const Text('请在浏览器中完成登录，结束后将自动返回。'),
+                const Text(ProviderCopy.finishSignIn),
               ] else if (frame.positive) ...[
                 _Group([
                   _Row(
                     Icons.auto_awesome_rounded,
-                    '选择模型',
+                    ProviderCopy.selectModel,
                     detail: frame.model,
                     tap: () => submit(SettingsCommand.showModels),
                   ),
@@ -326,14 +332,14 @@ class _ConnectionState extends State<_Connection> {
                 OutlinedButton.icon(
                   onPressed: () => submit(SettingsCommand.logout),
                   icon: const Icon(Icons.logout_rounded),
-                  label: const Text('退出 Aries 账号'),
+                  label: const Text(ProviderCopy.signOut),
                 ),
               ] else ...[
-                const Text('使用 Aries 通行证授权后即可选择托管模型。'),
+                const Text(ProviderCopy.hostedHint),
                 FilledButton.icon(
                   onPressed: () => submit(SettingsCommand.login),
                   icon: const Icon(Icons.open_in_new_rounded),
-                  label: const Text('使用 Aries SSO 登录'),
+                  label: const Text(ProviderCopy.sso),
                 ),
               ],
             ],
@@ -342,8 +348,10 @@ class _ConnectionState extends State<_Connection> {
           _Group([
             _Row(
               Icons.badge_outlined,
-              '账号与会员',
-              detail: frame.account.isEmpty ? '查看账号与服务状态' : frame.account,
+              ProviderCopy.account,
+              detail: frame.account.isEmpty
+                  ? ProviderCopy.accountHint
+                  : frame.account,
               tap: () => submit(SettingsCommand.openMembership),
             ),
           ]),

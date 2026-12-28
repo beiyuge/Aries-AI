@@ -8,6 +8,7 @@ import '../../design_system/page.dart';
 
 import '../automation/automation_copy.dart';
 import '../automation/effort_options.dart';
+import 'provider_copy.dart';
 
 part 'appearance.dart';
 part 'automation.dart';

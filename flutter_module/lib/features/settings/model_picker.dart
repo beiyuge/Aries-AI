@@ -48,14 +48,14 @@ class _ModelPickerState extends State<_ModelPicker> {
               if (MediaQuery.viewInsetsOf(context).bottom == 0)
                 Text(
                   testing
-                      ? '选择要测试的模型'
+                      ? ProviderCopy.selectTestModel
                       : multiple
-                      ? '启用模型'
-                      : '选择模型',
+                      ? ProviderCopy.enableModels
+                      : ProviderCopy.selectModel,
                   style: Theme.of(context).textTheme.headlineSmall,
                 ),
               if (testing && MediaQuery.viewInsetsOf(context).bottom == 0)
-                const Text('只测试所选模型，保留当前聊天模型。'),
+                const Text(ProviderCopy.testHint),
               if (widget.models.isNotEmpty)
                 TextField(
                   key: const ValueKey('model-search'),
@@ -64,7 +64,7 @@ class _ModelPickerState extends State<_ModelPicker> {
                   onChanged: (text) =>
                       setState(() => query = text.trim().toLowerCase()),
                   decoration: InputDecoration(
-                    hintText: '搜索 ${widget.models.length} 个模型',
+                    hintText: ProviderCopy.searchModels(widget.models.length),
                     filled: true,
                     prefixIcon: const Icon(Icons.search_rounded),
                     border: const OutlineInputBorder(
@@ -74,14 +74,16 @@ class _ModelPickerState extends State<_ModelPicker> {
                   ),
                 ),
               if (connection.loadingModels)
-                const LinearProgressIndicator(semanticsLabel: '正在获取模型')
+                const LinearProgressIndicator(
+                  semanticsLabel: ProviderCopy.loadingModels,
+                )
               else if (items.isEmpty)
                 Flexible(
                   child: SingleChildScrollView(
                     child: Text(
                       query.isNotEmpty
-                          ? '没有匹配的模型'
-                          : connection.discoveryHint ?? '暂时没有可用模型，请重试。',
+                          ? ProviderCopy.noMatches
+                          : connection.discoveryHint ?? ProviderCopy.noModels,
                     ),
                   ),
                 )
@@ -158,13 +160,17 @@ class _ModelPickerState extends State<_ModelPicker> {
                   TextButton(
                     onPressed: () =>
                         widget.submit(SettingsCommand.dismissModels),
-                    child: const Text('取消'),
+                    child: const Text(ProviderCopy.cancel),
                   ),
                   if (!connection.loadingModels)
                     FilledButton.tonal(
                       onPressed: () =>
                           widget.submit(SettingsCommand.refreshModels),
-                      child: Text(widget.models.isEmpty ? '重试' : '刷新'),
+                      child: Text(
+                        widget.models.isEmpty
+                            ? ProviderCopy.retry
+                            : ProviderCopy.refresh,
+                      ),
                     ),
                   if (multiple && widget.models.isNotEmpty)
                     FilledButton(
@@ -176,7 +182,7 @@ class _ModelPickerState extends State<_ModelPicker> {
                                 enabled.toList(),
                               ),
                             ),
-                      child: Text('保存 (${enabled.length})'),
+                      child: Text(ProviderCopy.saveSelection(enabled.length)),
                     ),
                 ],
               ),

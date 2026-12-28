@@ -340,6 +340,26 @@ void main() {
   );
 
   testWidgets(
+    'provider validation explains each rejected field without saving',
+    (tester) async {
+      final host = await _show(tester, _frame());
+      await _tap(tester, '添加提供商');
+      await _tap(tester, '保存并启用');
+      expect(find.text('请输入 1 至 64 个字符的名称'), findsOneWidget);
+      expect(find.textContaining('不含账号'), findsOneWidget);
+      final name = find.byKey(const ValueKey('provider-name'));
+      final url = find.byKey(const ValueKey('provider-url'));
+      await tester.enterText(name, ' 工作服务 ');
+      await tester.enterText(url, 'http://models.example/v1');
+      await _tap(tester, '保存并启用');
+      expect(find.text('提供商名称已使用'), findsOneWidget);
+      expect(find.textContaining('请使用 HTTPS'), findsOneWidget);
+      expect(host.services, isEmpty);
+      expect(host.keys, isEmpty);
+    },
+  );
+
+  testWidgets(
     'a new service can be saved with its first key before choosing a model',
     (tester) async {
       final host = await _show(tester, _frame());
