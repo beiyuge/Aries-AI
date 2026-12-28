@@ -18,7 +18,9 @@
 package com.ai.phoneagent.data.preferences
 
 import android.app.Application
+import android.app.DownloadManager
 import android.content.Context
+import android.database.MatrixCursor
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
@@ -27,6 +29,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.test.core.app.ApplicationProvider
 import com.ai.phoneagent.data.security.SecretStore
+import com.ai.phoneagent.home.finishedDownloads
 import java.io.File
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -56,6 +59,35 @@ class AppPreferencesSecretsTest {
     private lateinit var secretsStore: DataStore<Preferences>
     private lateinit var legacyStore: DataStore<Preferences>
     private lateinit var repo: AppPreferencesRepository
+
+    @Test
+    fun missingSystemDownloadsReleaseTheBatchWithoutClearingNewOrPausedJobs() = runBlocking {
+        val columns = arrayOf(DownloadManager.COLUMN_ID, DownloadManager.COLUMN_STATUS)
+        repo.trackDownloads(listOf(10L, 11L, 12L, 13L, 14L, 15L))
+        val pending = repo.getQwenPendingDownloadIds()
+        assertTrue(finishedDownloads(pending) { null }.isEmpty())
+        val cursor = MatrixCursor(columns).apply {
+            // The system removed cancelled download 10 without a final status.
+            newRow().add(11L).add(DownloadManager.STATUS_FAILED)
+            newRow().add(12L).add(DownloadManager.STATUS_SUCCESSFUL)
+            newRow().add(13L).add(DownloadManager.STATUS_PAUSED)
+            newRow().add(14L).add(DownloadManager.STATUS_RUNNING)
+            newRow().add(15L).add(DownloadManager.STATUS_PENDING)
+        }
+        val finished = finishedDownloads(pending) { ids ->
+            assertEquals(pending, ids.map(Long::toString).toSet())
+            cursor
+        }
+        assertTrue(cursor.isClosed)
+        assertEquals(setOf("10", "11", "12"), finished)
+        repo.trackDownloads(listOf(16L))
+        assertFalse(repo.removeCompletedDownloads(finished))
+        val restored = newRepo(secretStore)
+        val remaining = restored.getQwenPendingDownloadIds()
+        assertEquals(setOf("13", "14", "15", "16"), remaining)
+        assertTrue(restored.removeCompletedDownloads(finishedDownloads(remaining) { MatrixCursor(columns) }))
+        assertTrue(restored.qwenPendingDownloadIdsFlow.first().isEmpty())
+    }
 
     @Test
     fun providerSelectionIsReadyBeforeSettingsOpens() = runBlocking {

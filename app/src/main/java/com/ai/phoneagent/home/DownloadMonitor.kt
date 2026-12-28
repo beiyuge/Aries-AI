@@ -5,6 +5,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.database.Cursor
 import android.widget.Toast
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.DefaultLifecycleObserver
@@ -63,21 +64,34 @@ internal class DownloadMonitor(
     }
 
     private suspend fun checkDownloads(): String? {
-        val ids = preferences.getQwenPendingDownloadIds().mapNotNull(String::toLongOrNull)
-        if (ids.isEmpty()) return null
+        val pending = preferences.getQwenPendingDownloadIds()
+        if (pending.isEmpty()) return null
         val manager = context.getSystemService(DownloadManager::class.java) ?: return null
-        val finished = mutableSetOf<String>()
-        manager.query(DownloadManager.Query().setFilterById(*ids.toLongArray()))?.use { cursor ->
-            val id = cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_ID)
-            val status = cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS)
-            while (cursor.moveToNext()) {
-                when (cursor.getInt(status)) {
-                    DownloadManager.STATUS_FAILED, DownloadManager.STATUS_SUCCESSFUL -> finished += cursor.getLong(id).toString()
-                }
-            }
+        val finished = finishedDownloads(pending) { ids ->
+            manager.query(DownloadManager.Query().setFilterById(*ids))
         }
         if (finished.isEmpty() || !preferences.removeCompletedDownloads(finished)) return null
         return if (downloader.isQwen35ModelReady(context)) context.getString(R.string.m3t_sidebar_qwen_download_complete)
         else context.getString(R.string.m3t_sidebar_qwen_download_failed_format, context.getString(R.string.update_download_failed_unknown))
     }
+}
+
+/** Cancelled downloads may disappear from the system cursor. Only reconcile a
+ * complete query against its own snapshot, never against newly enqueued IDs. */
+internal fun finishedDownloads(pending: Set<String>, query: (LongArray) -> Cursor?): Set<String> {
+    val ids = pending.mapNotNull(String::toLongOrNull).toLongArray()
+    if (ids.isEmpty()) return pending
+    val finished = pending.toMutableSet()
+    val rows = query(ids) ?: return emptySet()
+    rows.use { cursor ->
+        val id = cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_ID)
+        val status = cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS)
+        while (cursor.moveToNext()) {
+            when (cursor.getInt(status)) {
+                DownloadManager.STATUS_FAILED, DownloadManager.STATUS_SUCCESSFUL -> Unit
+                else -> finished.remove(cursor.getLong(id).toString())
+            }
+        }
+    }
+    return finished
 }
